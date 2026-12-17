@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+
+namespace OpenUad.Core;
+
+/// <summary>
+/// Turns warships decoded from a campaign save into battle-ready <see cref="FleetShip"/>s using the shipped
+/// catalog: armour zones by name, gun mounts at their recorded positions and turret data from <c>guns.csv</c>.
+/// Gun grade, technology bonuses and crew are not in the decoded fields yet, so they stay neutral.
+/// </summary>
+public static class CampaignFleet
+{
+    private const float MainGunArc = 140f, SideGunArc = 75f, CasemateArc = 60f, TorpedoArc = 60f;
+
+    public static FleetShip? ToFleetShip(SavedShip saved, ShipCatalog catalog, TorpedoTech? torpedo = null)
+    {
+        if (!catalog.ShipTypes.TryGetValue(saved.ShipClass, out var type)) return null;
+        float length = saved.Length > 1f ? saved.Length : 150f;
+        float beam = saved.Beam > 1f ? saved.Beam : length * 0.13f;
+
+        var gunSpecs = new List<(BattleGunSpec Spec, float Caliber)>();
+        var torpedoes = new List<TorpedoTubeSpec>();
+        float maxCaliber = 0f;
+        foreach (var part in saved.Parts)
+        {
+            if (!catalog.Parts.TryGetValue(part.Name, out var spec)) continue;
+            if (spec.Type == "gun")
+            {
+                float inches = spec.Caliber > 25f ? spec.Caliber / 25.4f : spec.CaliberInches;
+                if (inches <= 0f) continue;
+                maxCaliber = MathF.Max(maxCaliber, inches);
+            }
+        }
+        foreach (var part in saved.Parts)
+        {
+            if (!catalog.Parts.TryGetValue(part.Name, out var spec)) continue;
+            if (spec.Type == "gun")
+            {
+                float inches = spec.Caliber > 25f ? spec.Caliber / 25.4f : spec.CaliberInches;
+                string key = ((int)MathF.Round(inches)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!catalog.Guns.TryGetValue(key, out var baseGun)) continue;
+                bool main = inches >= maxCaliber - 0.05f;
+                var gun = catalog.ResolveGun(baseGun, inches);
+                gunSpecs.Add((new BattleGunSpec(part.Name, gun, 1, Math.Max(1, spec.Barrels), main,
+                    part.X, part.Z, part.Yaw, spec.Type == "gun" && !main ? SideGunArc : MainGunArc), inches));
+            }
+            else if (spec.Type == "torpedo" && torpedo is not null)
+            {
+                torpedoes.Add(new TorpedoTubeSpec(part.Name, part.X, part.Z, part.Yaw, TorpedoArc,
+                    Math.Max(1, spec.Barrels), torpedo.SpeedKnots, torpedo.RangeMeters)
+                {
+                    DamageMod = torpedo.DamageMod, DudMod = torpedo.DudMod, AccuracyMod = torpedo.AccuracyMod,
+                    BothSides = MathF.Abs(part.X) < 0.5f,
+                });
+            }
+        }
+
+        var armor = saved.Armor;
+        float Inches(string zone) => armor.TryGetValue(zone, out float mm) ? mm / 25.4f : 0f;
+        var scheme = new ArmorScheme(
+            BeltInches: Inches("Belt"),
+            BeltExtendedInches: (Inches("BeltBow") + Inches("BeltStern")) * 0.5f,
+            DeckInches: Inches("Deck"),
+            DeckExtendedInches: (Inches("DeckBow") + Inches("DeckStern")) * 0.5f,
+            ConningTowerInches: Inches("ConningTower"),
+            SuperstructureInches: Inches("Superstructure"),
+            TurretInches: Inches("TurretSide"),
+            TurretTopInches: Inches("TurretTop"),
+            BarbetteInches: Inches("Barbette"),
+            SecondaryTurretInches: Inches("TurretSide"));
+
+        var battle = new BattleShipSpec(saved.Name, 0, type, saved.Tonnage, length, beam, 20f, scheme,
+            -0.3f * length, 0.3f * length, gunSpecs.Select(g => g.Spec).ToArray())
+        {
+            Survivability = 0.5f,
+            Torpedoes = torpedoes,
+        };
+        return new FleetShip(saved.Name, saved.ShipClass, battle);
+    }
+
+    /// <summary>All readable ships of a nation as fleet ships, skipping ones the catalog cannot describe.</summary>
+    public static List<FleetShip> FleetOf(SavedCampaign campaign, string nation, ShipCatalog catalog, TorpedoTech? torpedo = null) =>
+        campaign.Ships.Where(s => s.Nation == nation)
+            .Select(s => ToFleetShip(s, catalog, torpedo))
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .ToList();
+}

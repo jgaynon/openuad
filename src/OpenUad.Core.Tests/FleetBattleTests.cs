@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Core.Tests;
+
+/// <summary>Checks that a resolved fleet battle feeds back into the campaign fleets.</summary>
+internal static class FleetBattleTests
+{
+    public static IEnumerable<(string Name, Action Body)> All()
+    {
+        yield return ("BattleResolver is deterministic and reports every ship", Deterministic);
+        yield return ("ResolveFleetBattle removes sunk ships and wears down survivors", AppliesLosses);
+        yield return ("A campaign turn fights and applies fleet battles", CampaignTurnFightsBattles);
+        yield return ("A strong fleet beats a weak one", Lopsided);
+        yield return ("No battle without ships on both sides", NoFleets);
+    }
+
+    private static BattleRules Rules() => new(
+        new ParamStore(new Dictionary<string, string>
+        {
+            ["section_damage_gun"] = "1035",
+            ["ap_damage_mod"] = "1",
+            ["he_damage_mod"] = "1.66",
+            ["section_damage_torpedo"] = "1750",
+            ["section_fire_chance_gun"] = "8",
+            ["section_fire_chance_torpedo"] = "15",
+            ["section_flooding_chance_gun"] = "0.25",
+            ["section_flooding_chance_torpedo"] = "10",
+            ["structure_sink"] = "100",
+            ["fire_sink"] = "95",
+            ["flooding_sink"] = "85",
+            ["damage_section_spread_mod"] = "0.975",
+            ["over_penetration_threshold"] = "2",
+            ["over_penetration_min_armor"] = "12.7",
+            ["armor_damage_threshold"] = "0.603",
+            ["armor_damage"] = "0.42",
+            ["over_penetration"] = "0.32",
+            ["no_ricochet_threshold"] = "1.5",
+            ["ricochet_angle_from"] = "30",
+            ["ricochet_angle_to"] = "50",
+            ["ricochet_chance"] = "55",
+            ["main_gun_ricochet_chance"] = "75",
+        }),
+        new PenetrationTable(new[]
+        {
+            new PenetrationRow(1f, Enumerable.Repeat(1f, 11).ToArray(), Enumerable.Repeat(1f, 9).ToArray()),
+        }));
+
+    private static GunSpec Gun(string name, float caliber, float damageMod, float fireRate) =>
+        new(name, caliber, damageMod, 1f, 1f)
+        {
+            Ammo = 500,
+            Marks = new[] { new GunMark(0f, fireRate, 100f, 800f, 12000f, 1f, 1f) },
+        };
+
+    private static FleetShip Ship(string name, int side, float caliber, float damageMod, float armorInches)
+    {
+        var type = new ShipTypeSpec("bb", "Battleship", 4f, 3f, 0.00002f, 1e-16f, 0f, 0f, 0f) { GunDamageTaken = 1f };
+        var armor = new ArmorScheme(BeltInches: armorInches, DeckInches: armorInches * 0.5f);
+        var guns = new[]
+        {
+            new BattleGunSpec("a", Gun("g", caliber, damageMod, 12f), 1, 3, true, 0f, 20f, 0f, 180f),
+            new BattleGunSpec("b", Gun("g", caliber, damageMod, 12f), 1, 3, true, 0f, -20f, 0f, 180f),
+        };
+        return new FleetShip(name, "bb", new BattleShipSpec(name, side, type, 30000f, 180f, 25f, 22f, armor, -50f, 50f, guns));
+    }
+
+    private static void Deterministic()
+    {
+        var rules = Rules();
+        var a = new[] { Ship("A", 0, 12f, 1f, 2f) };
+        var b = new[] { Ship("B", 1, 12f, 1f, 2f) };
+        var one = BattleResolver.Resolve(rules, a, b, 4000f, 99, maxSeconds: 900f);
+        var two = BattleResolver.Resolve(rules, a, b, 4000f, 99, maxSeconds: 900f);
+        Assert(one.Winner == two.Winner && one.Duration == two.Duration, "the same seed must give the same battle");
+        Assert(one.Ships.Count == 2, "every ship must be reported");
+        Assert(one.Ships.Select(s => s.Side).OrderBy(x => x).SequenceEqual(new[] { 0, 1 }), "ships must keep their sides");
+
+        // Two against two: the resolver assigns each fleet its own side, whatever side the spec was built with.
+        var mixed = BattleResolver.Resolve(rules,
+            new[] { Ship("A1", 0, 12f, 1f, 2f), Ship("A2", 0, 12f, 1f, 2f) },
+            new[] { Ship("B1", 7, 12f, 1f, 2f), Ship("B2", 7, 12f, 1f, 2f) }, 4000f, 3, maxSeconds: 900f);
+        Assert(mixed.Ships.Count == 4, "four ships must fight");
+        Assert(mixed.Ships.Count(s => s.Side == 0) == 2 && mixed.Ships.Count(s => s.Side == 1) == 2,
+            "the resolver must give each fleet its own side");
+        Assert(one.Ships.All(s => s.DamageTaken >= 0f && s.DamageShare >= 0f), "damage must be reported");
+    }
+
+    private static void AppliesLosses()
+    {
+        var rules = Rules();
+        var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var britain = new NationState("britain", "Britain", true, 1000, 1000);
+        var germany = new NationState("germany", "Germany", false, 1000, 1000);
+        // A gun-armed battleship against a nearly unarmed one: the second should sink.
+        britain.Fleet.Add(Ship("Strong", 0, 14f, 2f, 8f));
+        germany.Fleet.Add(Ship("Weak", 1, 2f, 0.05f, 0.2f));
+
+        var result = sim.ResolveFleetBattle(britain, germany, rules, 3000f, 7);
+        Assert(result is not null, "a battle between two non-empty fleets must resolve");
+        var sunk = result!.Sunk.ToList();
+        Assert(sunk.Count >= 1 && sunk.All(s => s.Side == 1), "the weak ship should sink");
+        Assert(germany.Fleet.Count == 0, "the sunk ship must leave the German fleet");
+        Assert(britain.Fleet.Count == 1 && !britain.Fleet[0].IsSunk, "the strong ship survives");
+        Assert(britain.Fleet[0].Condition <= 1f, "survivors keep their condition");
+
+        // Repairs raise a survivor's condition over the next turns.
+        float worn = britain.Fleet[0].Condition;
+        britain.Fleet[0] = britain.Fleet[0] with { Condition = MathF.Min(worn, 0.4f) };
+        float before = britain.Fleet[0].Condition;
+        sim.Nations.Add(britain);
+        sim.Nations.Add(germany);
+        sim.NextTurn();
+        Assert(britain.Fleet[0].Condition > before, "a survivor must repair over a turn");
+    }
+
+    private static void CampaignTurnFightsBattles()
+    {
+        var rules = Rules();
+        var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()))
+        {
+            BattleRules = rules,
+        };
+        var britain = new NationState("britain", "Britain", true, 1000, 1000);
+        var germany = new NationState("germany", "Germany", false, 1000, 1000);
+        sim.Nations.Add(britain);
+        sim.Nations.Add(germany);
+        var war = new DiplomaticRelation("britain", "germany") { AtWar = true };
+        sim.Relations.Add(war);
+        britain.Fleet.Add(Ship("Strong", 0, 14f, 2f, 8f));
+        germany.Fleet.Add(Ship("Weak", 1, 2f, 0.05f, 0.2f));
+
+        var summary = sim.NextTurn();
+        Assert(summary.Battles.Count == 1, $"expected one battle, got {summary.Battles.Count}");
+        var (attacker, defender, result) = summary.Battles[0];
+        Assert(attacker == "britain" && defender == "germany", "the battle must name both nations");
+        Assert(result.Winner == 0, $"Britain should win, got {result.Winner}");
+        Assert(germany.Fleet.Count == 0, "Germany lost its only ship");
+        Assert(war.VictoryPointsA > 0f, "a win awards victory points");
+
+        // Without battle rules, a war turn fights nothing.
+        var quiet = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        quiet.Nations.Add(new NationState("a", "A", true, 0, 0));
+        quiet.Nations.Add(new NationState("b", "B", false, 0, 0));
+        quiet.Relations.Add(new DiplomaticRelation("a", "b") { AtWar = true });
+        Assert(quiet.NextTurn().Battles.Count == 0, "no battle rules, no battle");
+    }
+
+    private static void Lopsided()
+    {
+        var rules = Rules();
+        var strong = Enumerable.Range(0, 3).Select(i => Ship($"S{i}", 0, 14f, 2f, 8f)).ToArray();
+        var weak = Enumerable.Range(0, 2).Select(i => Ship($"W{i}", 1, 3f, 0.1f, 0.3f)).ToArray();
+        var result = BattleResolver.Resolve(rules, strong, weak, 3000f, 5, maxSeconds: 1800f);
+        Assert(result.Winner == 0, $"the strong fleet should win, got {result.Winner}");
+        Assert(result.Sunk.All(s => s.Side == 1), "only the weak side loses ships");
+    }
+
+    private static void NoFleets()
+    {
+        var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var a = new NationState("a", "A", true, 0, 0);
+        var b = new NationState("b", "B", false, 0, 0);
+        Assert(sim.ResolveFleetBattle(a, b, Rules(), 5000f, 1) is null, "no fleet, no battle");
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+}

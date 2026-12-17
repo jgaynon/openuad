@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Generic;
+
+namespace OpenUad.Core;
+
+public enum CampaignDifficulty
+{
+    Normal = 0,
+    Hard = 1,
+    Legendary = 2,
+    Easy = 3,
+}
+
+public sealed record OpenUadRuleset(
+    bool FixCampaignDurationTurn12 = true,
+    bool FixTechPrereqNumericMax = true,
+    bool FixPeaceCooldownMinOne = true);
+
+public sealed class TechState
+{
+    public string Id { get; }
+    public string TechType { get; }
+    public int Year { get; }
+    public int Level { get; }
+    public string? PrerequisiteType { get; }
+    public int PrerequisiteLevel { get; }
+    public float Cost { get; }
+    public float Progress { get; set; }
+
+    public bool IsResearched => Progress >= 100f;
+
+    public TechState(
+        string id,
+        string techType,
+        int year,
+        int level,
+        float cost = 1f,
+        string? prerequisiteType = null,
+        int prerequisiteLevel = 0,
+        float progress = 0f)
+    {
+        Id = id;
+        TechType = techType;
+        Year = year;
+        Level = level;
+        Cost = cost > 0f ? cost : 1f;
+        PrerequisiteType = prerequisiteType;
+        PrerequisiteLevel = prerequisiteLevel;
+        Progress = Math.Clamp(progress, 0f, 100f);
+    }
+}
+
+public sealed class ProvinceState
+{
+    public string Id { get; }
+    public string ControllerId { get; set; }
+    public double Population { get; set; }
+    public float Development { get; set; }
+    public float OilPerCapita { get; set; }
+
+    public ProvinceState(string id, string controllerId, double population, float development = 1f, float oilPerCapita = 0f)
+    {
+        Id = id;
+        ControllerId = controllerId;
+        Population = Math.Max(0.0, population);
+        Development = Math.Max(0f, development);
+        OilPerCapita = Math.Max(0f, oilPerCapita);
+    }
+}
+
+public sealed class NationState
+{
+    public string Id { get; }
+    public string DisplayName { get; }
+    public bool IsHuman { get; }
+    public double Cash { get; set; }
+    public double StateBudget { get; set; }
+    public float TechBudgetPercent { get; set; } = 10f;
+    public float IntelBudgetPercent { get; set; } = 2f;
+    public float TrainingBudgetPercent { get; set; } = 5f;
+    public float ShipyardBudgetPercent { get; set; } = 5f;
+    public float TransportCapacity { get; set; } = 100f;
+    public float Unrest { get; set; }
+    public double ShipMaintenanceExpense { get; set; }
+    public double ShipBuildingExpense { get; set; }
+    public double ShipRepairExpense { get; set; }
+    public double ShipCommissioningExpense { get; set; }
+    public double ShipRefitExpense { get; set; }
+    public double AmmunitionExpense { get; set; }
+    public double FuelExpense { get; set; }
+    public HashSet<string> PriorityTechTypes { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, float> TechModifiers { get; } = new(StringComparer.Ordinal);
+    public List<TechState> Technologies { get; } = new();
+    /// <summary>The nation's warships, in battle order.</summary>
+    public List<OpenUad.Core.Battle.FleetShip> Fleet { get; } = new();
+
+    public NationState(string id, string displayName, bool isHuman, double initialCash, double stateBudget)
+    {
+        Id = id;
+        DisplayName = displayName;
+        IsHuman = isHuman;
+        Cash = initialCash;
+        StateBudget = stateBudget;
+    }
+}
+
+public sealed class DiplomaticRelation
+{
+    public string NationA { get; }
+    public string NationB { get; }
+    /// <summary>The relation score from <c>relationMatrix</c>: positive is friendly, negative hostile.</summary>
+    public float Tension { get; set; }
+    public bool AtWar { get; set; }
+    public int WarMonths { get; set; }
+    public float VictoryPointsA { get; set; }
+    public float VictoryPointsB { get; set; }
+    public bool ABlockadesB { get; set; }
+    public bool BBlockadesA { get; set; }
+    public int PeaceOfferCooldownTurns { get; set; }
+
+    public DiplomaticRelation(string nationA, string nationB)
+    {
+        NationA = nationA;
+        NationB = nationB;
+    }
+}

@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using OpenUad.Assets;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Assets.Tests;
+
+/// <summary>Assembles real ships from the player's installation. Skipped where the game is not installed.</summary>
+internal static class ShipAssemblyTests
+{
+    private static readonly string[] Sample = { "bb_2_britain", "bb_7_bismarck", "bc_5_britain", "ca_3", "cl_2_medium", "dd_2", "dd_4_japan" };
+
+    public static IEnumerable<(string Name, Action Body)> All()
+    {
+        yield return ("Prefab hulls grow by whole midsections and carry mounts and decks if present", () => WithGame(Hulls));
+        yield return ("ShipOutfitter respects mounts, gun limits and footprints on real hulls if present", () => WithGame(Outfits));
+        yield return ("Default designs are valid and weigh in under their displacement if present", () => WithGame(Designs));
+        yield return ("Outfitted ships become battle ships whose guns face the right way if present", () => WithGame(BattleSpecs));
+        yield return ("A battle between real ships replays identically and ends if present", () => WithGame(Battle));
+    }
+
+    private sealed record Game(LoadedGameData Data, ShipCatalog Catalog, ShipModelBuilder Builder, ShipOutfitter Outfitter)
+    {
+        public IEnumerable<PartSpec> Hulls => Sample.Select(n => Catalog.Parts[n]);
+
+        public OutfittedShip Outfit(PartSpec hull) => Outfitter.Outfit(hull, Tonnage(hull)) ?? throw new Exception($"{hull.Name}: no hull model");
+
+        public ShipBlueprint Design(OutfittedShip ship) => OutfittedDesign.Fit(ship, ship.Tonnage, OutfittedDesign.DefaultSpeed(ship.Hull, Catalog),
+            DesignTech.ForYear(Data, OutfittedDesign.YearOf(ship.Hull)), Catalog, Data.Params);
+
+        public BattleShipSpec Spec(string hull, int side)
+        {
+            var ship = Outfit(Catalog.Parts[hull]);
+            return OutfittedDesign.ToBattleSpec(ship, Design(ship), Catalog, TorpedoTech.ForYear(Data, OutfittedDesign.YearOf(ship.Hull)), side);
+        }
+    }
+
+    private static float Tonnage(PartSpec hull) => (hull.TonnageMin + hull.TonnageMax) * 0.5f;
+
+    private static void WithGame(Action<Game> test)
+    {
+        string resources = Path.Combine(UadInstallLocator.DefaultSteamPath, "Ultimate Admiral Dreadnoughts_Data", "resources.assets");
+        if (!File.Exists(resources)) return;
+        var data = VanillaAssetsDataLoader.LoadFromInstall(UadInstallLocator.DefaultSteamPath);
+        var catalog = ShipCatalog.FromGameData(data);
+        using var reader = UnityAssetsReader.Open(resources);
+        var builder = new ShipModelBuilder(reader);
+        test(new Game(data, catalog, builder, new ShipOutfitter(catalog, builder)));
+    }
+
+    private static void True(bool condition, string what)
+    {
+        if (!condition) throw new Exception(what);
+    }
+
+    private static void Hulls(Game game)
+    {
+        foreach (var hull in game.Hulls)
+        {
+            int few = ShipModelBuilder.MiddleSectionCount(hull, hull.TonnageMin), many = ShipModelBuilder.MiddleSectionCount(hull, hull.TonnageMax);
+            True(few == hull.SectionsMin && many == hull.SectionsMax, $"{hull.Name}: {few} to {many} midsections, expected {hull.SectionsMin} to {hull.SectionsMax}");
+            var small = game.Builder.BuildHull(hull, hull.TonnageMin)!;
+            var big = game.Builder.BuildHull(hull, hull.TonnageMax)!;
+            True(small.Mounts.Count > 0 && small.Decks.Count > 0 && small.Pieces.Count > 0, $"{hull.Name}: empty model");
+            True(many == few || big.Size.Z > small.Size.Z + 1f, $"{hull.Name}: no longer with more midsections");
+            True(small.Size.Z > 4f * small.Size.X, $"{hull.Name}: {small.Size} is not shaped like a ship");
+            True(MathF.Abs(small.Min.X + small.Max.X) < 1.5f, $"{hull.Name}: not symmetrical");
+        }
+    }
+
+    private static void Outfits(Game game)
+    {
+        foreach (var hull in game.Hulls)
+        {
+            var ship = game.Outfit(hull);
+            True(ship.Fittings.Count(f => f.Role == FittingRole.MainGun) >= 2, $"{hull.Name}: fewer than two main turrets");
+            True(ship.Fittings.Any(f => f.Role == FittingRole.MainTower) && ship.Fittings.Any(f => f.Role == FittingRole.Funnel), $"{hull.Name}: no tower or funnel");
+            True(ship.Fittings.Select(f => f.MountKey).Distinct().Count() == ship.Fittings.Count, $"{hull.Name}: a mount is used twice");
+            foreach (var f in ship.Fittings)
+            {
+                True(hull.MaxAllowedCaliber <= 0f || f.Part.Barrels == 0 || f.Part.Type != "gun" || f.Part.CaliberInches <= hull.MaxAllowedCaliber, $"{hull.Name}: {f.Part.Name} is too big");
+                True(MathF.Abs(f.Position.X) <= ship.HullModel.Size.X * 0.5f + 1f && f.Position.Z >= ship.HullModel.Min.Z && f.Position.Z <= ship.HullModel.Max.Z, $"{hull.Name}: {f.Part.Name} is off the ship");
+            }
+            var solid = ship.Fittings.Where(f => f.Role != FittingRole.Casemate).ToList();
+            for (int i = 0; i < solid.Count; i++)
+            {
+                for (int j = i + 1; j < solid.Count; j++)
+                {
+                    bool nested = solid[i].MountKey.StartsWith(solid[j].MountKey + ">", StringComparison.Ordinal) || solid[j].MountKey.StartsWith(solid[i].MountKey + ">", StringComparison.Ordinal);
+                    True(nested || !Feet(solid[i]).Any(a => Feet(solid[j]).Any(b => Overlap(a, b))), $"{hull.Name}: {solid[i].Part.Name} overlaps {solid[j].Part.Name}");
+                }
+            }
+        }
+        True(game.Outfit(game.Catalog.Parts["dd_4_japan"]).Fittings.Any(f => f.Role == FittingRole.Torpedo), "a destroyer needs torpedoes");
+    }
+
+    private static IEnumerable<(float X0, float X1, float Z0, float Z1)> Feet(ShipFitting f) => f.Model.Footprints.Select(r =>
+    {
+        var a = Vector3.Transform(new Vector3(r.MinX, r.Y, r.MinZ), f.World);
+        var b = Vector3.Transform(new Vector3(r.MaxX, r.Y, r.MaxZ), f.World);
+        return (MathF.Min(a.X, b.X), MathF.Max(a.X, b.X), MathF.Min(a.Z, b.Z), MathF.Max(a.Z, b.Z));
+    });
+
+    private static bool Overlap((float X0, float X1, float Z0, float Z1) a, (float X0, float X1, float Z0, float Z1) b) =>
+        a.X0 < b.X1 - 0.01f && b.X0 < a.X1 - 0.01f && a.Z0 < b.Z1 - 0.01f && b.Z0 < a.Z1 - 0.01f;
+
+    private static void Designs(Game game)
+    {
+        foreach (var hull in game.Hulls)
+        {
+            var ship = game.Outfit(hull);
+            var design = game.Design(ship);
+            var result = ShipDesignEvaluator.Evaluate(design, game.Catalog, game.Data.Params);
+            True(result.IsValid, $"{hull.Name}: {string.Join(" ", result.Issues.Select(i => i.Message))}");
+            True(result.PartsWeightTons > 0f && result.PropulsionWeightTons > 0f && result.TotalCost > 0f, $"{hull.Name}: missing weights");
+            True(hull.Params.ShipType is "dd" || design.Armor.BeltInches > 0f, $"{hull.Name}: no armour");
+        }
+    }
+
+    private static void BattleSpecs(Game game)
+    {
+        var spec = game.Spec("bb_2_britain", 0);
+        True(spec.Guns.Where(g => g.IsMain).All(g => MathF.Abs(g.RestBearing) < 1f == g.Z > 0f), "bow turrets face forward and stern turrets aft");
+        True(spec.Guns.Where(g => !g.IsMain && MathF.Abs(g.X) > 3f && MathF.Abs(MathF.Abs(g.RestBearing) - 90f) < 30f).All(g => MathF.Sign(g.RestBearing) == MathF.Sign(g.X)), "side guns face outboard");
+        True(spec.CitadelMaxZ > spec.CitadelMinZ && spec.CitadelMaxZ - spec.CitadelMinZ < spec.Length, "citadel");
+        var destroyer = game.Spec("dd_4_japan", 0);
+        True(destroyer.Torpedoes.Count > 0 && destroyer.Torpedoes.All(t => t.BothSides && t.RangeMeters > 5000f), "destroyer torpedoes");
+    }
+
+    private static void Battle(Game game)
+    {
+        var rules = new BattleRules(game.Data.Params, PenetrationTable.FromGameData(game.Data));
+        var first = game.Spec("bb_2_britain", 0);
+        var second = game.Spec("bb_2_britain", 1);
+        BattleSimulation Run()
+        {
+            var sim = new BattleSimulation(rules, 7);
+            sim.AddShip(first, 0f, 0f, 0f, 15f);
+            sim.AddShip(second, 9000f, 0f, 0f, 15f);
+            while (sim.Winner is null && sim.Time < 4f * 3600f) sim.NextTick();
+            return sim;
+        }
+        var a = Run();
+        var b = Run();
+        True(a.Winner is not null, "no result after four hours");
+        True(a.Checksum() == b.Checksum(), "the same seed gave two different battles");
+        True(a.Ships.Any(s => s.StructureRatio > 0.1f), "nobody was damaged");
+    }
+}

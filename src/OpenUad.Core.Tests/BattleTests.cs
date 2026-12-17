@@ -1,0 +1,1068 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Core.Tests;
+
+/// <summary>
+/// Independent test design for the OpenUAD battle core. Every expected number below was computed
+/// separately (Python) from the clean-room spec text and the shipped parameter table, so these
+/// values do not depend on the implementation under test.
+///
+/// Known spec ambiguities are marked with "AMBIGUITY" and are also listed in the delivery summary.
+/// </summary>
+internal static class BattleTests
+{
+    // ---------------------------------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------------------------------
+
+    private static void Assert(bool cond, string msg)
+    {
+        if (!cond) throw new Exception(msg);
+    }
+
+    /// <summary>Relative tolerance 1e-4 (with an absolute floor of 1e-4 for values near zero).</summary>
+    private static void Close(double actual, double expected, double relTol = 1e-4, string msg = "")
+    {
+        double tol = relTol * Math.Max(1.0, Math.Abs(expected));
+        if (Math.Abs(actual - expected) > tol)
+            throw new Exception($"{msg}: expected {expected}, got {actual}");
+    }
+
+    private static void AssertFinite(float v, string what)
+    {
+        if (float.IsNaN(v) || float.IsInfinity(v)) throw new Exception($"{what} is not finite: {v}");
+    }
+
+    // Shipped parameter values used by the tested formulas (from params.tsv, "shipped" column).
+    private static Dictionary<string, string> ParamValues() => new()
+    {
+        ["he_penetration_mod"] = "0.25",
+        ["no_ricochet_threshold"] = "1.5",
+        ["ricochet_angle_from"] = "30",
+        ["ricochet_angle_to"] = "50",
+        ["ricochet_chance"] = "55",
+        ["main_gun_ricochet_chance"] = "75",
+        ["over_penetration_min_armor"] = "12.7",
+        ["over_penetration_threshold"] = "2",
+        ["armor_damage_threshold"] = "0.603",
+        ["armor_damage"] = "0.42",
+        ["over_penetration"] = "0.32",
+        ["section_damage_gun"] = "1035",
+        ["ap_damage_mod"] = "1",
+        ["he_damage_mod"] = "1.66",
+        ["section_damage_torpedo"] = "1750",
+        ["torpedo_dud_base_chance"] = "55",
+        ["section_fire_chance_gun"] = "8",
+        ["section_fire_chance_gun_deck"] = "12.5",
+        ["section_fire_chance_torpedo"] = "15",
+        ["ap_fire_mod"] = "0.8",
+        ["he_fire_mod"] = "4.5",
+        ["section_flooding_chance_gun"] = "0.25",
+        ["section_flooding_chance_torpedo"] = "10",
+        ["flooding_mod_chance_from_damage"] = "1000",
+        ["section_damage_ammo_detonation"] = "2150",
+        ["surv_ammo_detonation_dam_decrease"] = "40",
+        ["ammo_detonation_maxdamage"] = "17500",
+        ["section_multiplier_hitpoints_weight_min"] = "5",
+        ["section_multiplier_hitpoints_weight_max"] = "32",
+        ["structure_sink"] = "100",
+        ["damage_section_spread_mod"] = "0.975",
+        ["destroyed_section_damage_penalty"] = "0.25",
+        ["shell_kinetic_energy_mod"] = "29.2",
+        ["air_drag_coef"] = "8.45",
+        ["ap_base_weight_modifier"] = "1.25",
+        ["he_base_weight_modifier"] = "0.9",
+        ["he_use_threshold_low"] = "0.125",
+        ["he_use_threshold_low_anglemodifier"] = "2.5",
+        ["he_use_threshold_high"] = "6",
+        ["gun_length_deck_hit_ratio_max"] = "1.25",
+        ["torpedo_inaccuracy"] = "0.0025",
+        ["torpedo_premature_explosion_chance_mod"] = "0.1",
+        ["torpedo_deviation_chance_mod"] = "0.3",
+        ["torpedo_reload"] = "110",
+    };
+
+    private static ParamStore Params() => new ParamStore(ParamValues());
+
+    // Penetration table: a 1-inch row carrying the section 9 worked example (vert km1/km5), plus
+    // two clean linear synthetic rows (2-inch and 3-inch) for interpolation/extrapolation checks.
+    // Vertical keys: km 0,1,5,10,15,20,25,30,35,40,50 (11). Horizontal keys: km 5..50 (9).
+    private static PenetrationTable Table() => new PenetrationTable(new PenetrationRow[]
+    {
+        new PenetrationRow(1.0f,
+            new float[] { 200f, 170.0569214f, 98.14429755f, 60f, 45f, 35f, 28f, 23f, 20f, 17f, 12f },
+            new float[] { 60f, 45f, 35f, 28f, 23f, 20f, 17f, 12f, 10f }),
+        new PenetrationRow(2.0f,
+            new float[] { 200f, 196f, 180f, 160f, 140f, 120f, 100f, 80f, 60f, 40f, 0f },
+            new float[] { 90f, 80f, 70f, 60f, 50f, 40f, 30f, 20f, 0f }),
+        new PenetrationRow(3.0f,
+            new float[] { 300f, 296f, 280f, 260f, 240f, 220f, 200f, 180f, 160f, 140f, 100f },
+            new float[] { 140f, 130f, 120f, 110f, 100f, 90f, 80f, 70f, 50f }),
+    });
+
+    private static BattleRules Rules() => new BattleRules(Params(), Table());
+
+    private static BattleRules RulesWith(params (string Key, string Value)[] changes)
+    {
+        var values = ParamValues();
+        foreach (var (key, value) in changes) values[key] = value;
+        return new BattleRules(new ParamStore(values), Table());
+    }
+
+    // A gun whose marks can be configured.
+    private static GunSpec Gun(string name, float caliberInch, float damageMod = 1f,
+        float hitChanceMult = 1f, float k = 0.01f, float b = 1f, int ammo = 100,
+        float muzzleVelocity = 800f, float rangeMeters = 15000f, float penetration = 1f,
+        float fireRate = 10f, float shellWeightKg = 100f)
+    {
+        return new GunSpec(name, caliberInch, damageMod, 1f, hitChanceMult)
+        {
+            Ammo = ammo,
+            HitChanceMaxRange = k,
+            HitChanceCurver = b,
+            Marks = new[] { new GunMark(0f, fireRate, shellWeightKg, muzzleVelocity, rangeMeters, 1f, penetration) },
+        };
+    }
+
+    private static ShipTypeSpec ShipType(string name = "bb", float gunDamage = 1f, float torpedoDamage = 1f) =>
+        new(name, name, 4f, 3f, 0.00002f, 1e-16f, 0f, 0f, 0f)
+        {
+            GunDamageTaken = gunDamage,
+            TorpedoDamageTaken = torpedoDamage,
+        };
+
+    private static BattleGunSpec BattleGun(string name, GunSpec gun, float z, float restBearing, float arcHalfAngle, int barrels = 3) =>
+        new BattleGunSpec(name, gun, 1, barrels, true, 0f, z, restBearing, arcHalfAngle);
+
+    private static BattleShipSpec Battleship(string name, int side, ShipTypeSpec type, float tonnage,
+        ArmorScheme armor, IReadOnlyList<BattleGunSpec> guns)
+    {
+        return new BattleShipSpec(name, side, type, tonnage, 200f, 30f, 25f,
+            armor, 4f, 7f, guns)
+        {
+            Torpedoes = Array.Empty<TorpedoTubeSpec>(),
+            Survivability = 0.5f,
+        };
+    }
+
+    // A battleship tuned so that two of them reliably damage each other (low armour, wide arcs,
+    // decent base hit chance) for the simulation invariant tests.
+    private static BattleShipSpec SimShip(string name, int side)
+    {
+        var type = ShipType("bb", gunDamage: 1f, torpedoDamage: 1f);
+        var armor = new ArmorScheme(BeltInches: 1f, DeckInches: 1f);
+        var gun = Gun("sim_gun", caliberInch: 2.0f, damageMod: 1f, hitChanceMult: 1f, k: 0.001f, b: 1f,
+            ammo: 500, muzzleVelocity: 800f, rangeMeters: 10000f, penetration: 1f, fireRate: 15f);
+        var guns = new BattleGunSpec[]
+        {
+            BattleGun("a", gun, z: 2f, restBearing: 0f, arcHalfAngle: 180f),
+            BattleGun("b", gun, z: 5f, restBearing: 0f, arcHalfAngle: 180f),
+            BattleGun("c", gun, z: 8f, restBearing: 0f, arcHalfAngle: 180f),
+        };
+        return Battleship(name, side, type, 30000f, armor, guns);
+    }
+
+    private static BattleSimulation TwoShipSim(ulong seed, float separation)
+    {
+        var sim = new BattleSimulation(Rules(), seed);
+        sim.AddShip(SimShip("A", 0), 0f, 0f, 0f, 15f);
+        sim.AddShip(SimShip("B", 1), 0f, separation, 180f, 15f);
+        return sim;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Test registry
+    // ---------------------------------------------------------------------------------------------
+
+    public static IEnumerable<(string Name, Action Body)> All()
+    {
+        yield return ("BattleRules.SizeRatio", TestSizeRatio);
+        yield return ("BattleRules.HitScale", TestHitScale);
+        yield return ("BattleRules.TargetSizeFactor", TestTargetSizeFactor);
+        yield return ("PenetrationTable.Lookup", TestPenetrationLookup);
+        yield return ("BattleRules.Penetration", TestPenetration);
+        yield return ("BattleRules.BaseHitChance", TestBaseHitChance);
+        yield return ("BattleRules.SideHitChance", TestSideHitChance);
+        yield return ("BattleRules.SlopedArmor", TestSlopedArmor);
+        yield return ("BattleRules.RicochetChance", TestRicochetChance);
+        yield return ("BattleRules.OverPenetrates", TestOverPenetrates);
+        yield return ("BattleRules.PartiallyPenetrates", TestPartiallyPenetrates);
+        yield return ("BattleRules.Classify", TestClassify);
+        yield return ("BattleRules.DamageFactor", TestDamageFactor);
+        yield return ("BattleRules.GunDamage", TestGunDamage);
+        yield return ("BattleSimulation applies gun damage multipliers", TestSimGunDamageMultipliers);
+        yield return ("BattleRules.TorpedoDamage", TestTorpedoDamage);
+        yield return ("BattleRules.TorpedoArmorFactor", TestTorpedoArmorFactor);
+        yield return ("BattleRules.TorpedoExplodeChance", TestTorpedoExplodeChance);
+        yield return ("BattleRules.FireChance", TestFireChance);
+        yield return ("BattleRules.FloodingChance", TestFloodingChance);
+        yield return ("BattleRules.AmmoDetonationDamage", TestAmmoDetonationDamage);
+        yield return ("BattleRules.SectionMaxHp", TestSectionMaxHp);
+        yield return ("BattleRandom distribution and determinism", TestBattleRandom);
+        yield return ("BattleRandom.Skewed mean", TestSkewedMean);
+        yield return ("BattleArc path", TestBattleArc);
+        yield return ("BattleRules.Arc", TestRulesArc);
+        yield return ("BattleRules.ChooseShell", TestChooseShell);
+        yield return ("BattleSimulation shell flights", TestShellFlights);
+        yield return ("BattleSimulation torpedo expiry", TestTorpedoExpiry);
+        yield return ("BattleSimulation torpedo lead", TestTorpedoLead);
+        yield return ("BattleSimulation torpedo fan", TestTorpedoFan);
+        yield return ("BattleSimulation torpedo hits", TestTorpedoHits);
+        yield return ("BattleSimulation torpedo arming", TestTorpedoArming);
+        yield return ("BattleSimulation torpedo faults", TestTorpedoFaults);
+        yield return ("BattleSection.AddDamage overflow", TestSectionAddDamage);
+        yield return ("BattleSimulation damage spread factors", TestSimDamageSpread);
+        yield return ("BattleSimulation spread skips full sections", TestSimSpreadSkipsFullSections);
+        yield return ("BattleSimulation stops after a winner", TestSimStopsAfterWinner);
+        yield return ("BattleSimulation ends a battle without contact", TestSimStalemate);
+        yield return ("BattleSimulation checksum covers orders", TestChecksumState);
+        yield return ("BattleRandom.Skewed draws the downside first", TestSkewedOrder);
+        yield return ("BattleSimulation water spread", TestWaterSpread);
+        yield return ("BattleSimulation determinism", TestSimDeterminism);
+        yield return ("BattleSimulation battle invariants", TestSimBattle);
+        yield return ("BattleSimulation out-of-range no fire", TestSimOutOfRange);
+        yield return ("BattleSimulation structure sink", TestSimStructureSink);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Formula tests
+    // ---------------------------------------------------------------------------------------------
+
+    private static void TestSizeRatio()
+    {
+        Close(BattleRules.SizeRatio(10000f), 0.6, msg: "SizeRatio(10000)");
+        Close(BattleRules.SizeRatio(20000f), 1.0, msg: "SizeRatio(20000)");
+        Close(BattleRules.SizeRatio(45000f), 2.0, msg: "SizeRatio(45000)");
+        Close(BattleRules.SizeRatio(0f), 0.2, msg: "SizeRatio(0)");
+    }
+
+    private static void TestHitScale()
+    {
+        Close(BattleRules.HitScale(20000f), 1.0, msg: "HitScale(20000)");
+        Close(BattleRules.HitScale(45000f), 0.6597539553864471, msg: "HitScale(45000)");
+        Close(BattleRules.HitScale(10000f), 1.3586551826765378, msg: "HitScale(10000)");
+    }
+
+    private static void TestTargetSizeFactor()
+    {
+        // hit_size stat is 0, so Remap(0,0,3,1,1.2) = 1.0.
+        Close(BattleRules.TargetSizeFactor(0f), 0.125, msg: "TargetSizeFactor(0)");
+        Close(BattleRules.TargetSizeFactor(32500f), 2.4328125, msg: "TargetSizeFactor(32500)");
+        Close(BattleRules.TargetSizeFactor(100000f), 2.8125, msg: "TargetSizeFactor(100000)");
+        Close(BattleRules.TargetSizeFactor(200000f), 3.375, msg: "TargetSizeFactor(200000)");
+    }
+
+    private static void TestPenetrationLookup()
+    {
+        var table = Table();
+        // Section 9 worked example 8: 1-inch gun, side, 2.5 km.
+        Close(table.Lookup(1.0f, 2.5f, true), 143.08968745625, msg: "Lookup(1in,2.5km,side)");
+        Close(table.Lookup(1.0f, 1.0f, true), 170.0569214, msg: "Lookup(1in,1km,side) exact key");
+        // Synthetic linear row (200-4*km): between km 1 (196) and km 5 (180).
+        Close(table.Lookup(2.0f, 2.5f, true), 190.0, msg: "Lookup(2in,2.5km,side)");
+        // Extrapolation beyond last key (km 50): uses km 40 (40) and km 50 (0) -> negative -> clamp 0.
+        Close(table.Lookup(2.0f, 60f, true), 0.0, msg: "Lookup(2in,60km,side) never below 0");
+        // Horizontal (deck) below first key km 5: uses km 5 (90) and km 10 (80) -> extrapolate.
+        Close(table.Lookup(2.0f, 2.5f, false), 95.0, msg: "Lookup(2in,2.5km,deck)");
+        // Fractional calibre 2.5: lerp between 2-inch (190) and 3-inch (290) rows.
+        Close(table.Lookup(2.5f, 2.5f, true), 240.0, msg: "Lookup(2.5in,2.5km,side)");
+    }
+
+    private static void TestPenetration()
+    {
+        var rules = Rules();
+        var gun1 = Gun("g1", caliberInch: 1.0f, penetration: 1.0f);
+        // table(1in,2.5km,side)=143.0896875; mark.Penetration=1; caliberMod=Lerp(0.125,1.25,1/21)=0.17857143
+        Close(rules.Penetration(gun1, 1, true, 2500f, ShellType.AP),
+            25.551729902901787, msg: "Penetration 1in AP side 2500m");
+        Close(rules.Penetration(gun1, 1, true, 2500f, ShellType.HE),
+            6.387932475725447, msg: "Penetration 1in HE side 2500m (he_penetration_mod)");
+        // impact velocity 625 -> Lerp(1,1.25,0.5)=1.125
+        Close(rules.Penetration(gun1, 1, true, 2500f, ShellType.AP, 625f),
+            28.74569614076451, msg: "Penetration 1in AP side 2500m v=625");
+
+        var gun2 = Gun("g2", caliberInch: 2.0f, penetration: 1.5f);
+        // table(2in,2.5km,side)=190; mark.Penetration=1.5; caliberMod=Lerp(0.125,1.25,2/21)=0.23214286
+        Close(rules.Penetration(gun2, 1, true, 2500f, ShellType.AP),
+            66.16071428571429, msg: "Penetration 2in AP side 2500m mark=1.5");
+    }
+
+    private static void TestBaseHitChance()
+    {
+        // Section 9 worked example 12 values.
+        var gun = Gun("h12", caliberInch: 12f, hitChanceMult: 1.529304623f, k: 0.00001638748361f, b: 0.437170367f,
+            muzzleVelocity: 696.7485f, rangeMeters: 10000f);
+        var rules = Rules();
+        Close(rules.BaseHitChance(gun, 1, distanceMeters: 5000f), 0.01806789700243662, 1e-3, "BaseHitChance x=0.5");
+        Close(rules.BaseHitChance(gun, 1, distanceMeters: 10000f), 0.003755310146064082, 1e-3, "BaseHitChance x=1.0");
+        Close(rules.BaseHitChance(gun, 1, distanceMeters: 12000f), 0.0, msg: "BaseHitChance beyond range");
+    }
+
+    private static void TestSideHitChance()
+    {
+        // Section 9 example 6.
+        Close(BattleRules.SideHitChance(0f), 99.00990099009901, msg: "SideHitChance 0deg");
+        Close(BattleRules.SideHitChance(90f), 0.9900990099009901, msg: "SideHitChance 90deg");
+        Close(BattleRules.SideHitChance(45f), 41.42135623730951, msg: "SideHitChance 45deg");
+        Close(BattleRules.SideHitChance(45f, 0.5f), 50.0, msg: "SideHitChance 45deg deckRatio 0.5");
+    }
+
+    private static void TestSlopedArmor()
+    {
+        Close(BattleRules.SlopedArmor(300f, true, 0f, 0f), 300.0, msg: "SlopedArmor side flat");
+        Close(BattleRules.SlopedArmor(300f, true, 30f, 20f), 368.64199404275047, msg: "SlopedArmor side desc30 obl20");
+        Close(BattleRules.SlopedArmor(300f, false, 30f, 0f), 346.4101615137755, msg: "SlopedArmor deck desc30");
+        // deck at 0 descent: sin(clamp(0,0.1,90)) = sin(0.1 deg).
+        Close(BattleRules.SlopedArmor(300f, false, 0f, 0f), 171887.42580574058, msg: "SlopedArmor deck desc0");
+        // section damage 400 -> Lerp(1,1.55,1) = 1.55.
+        Close(BattleRules.SlopedArmor(300f, true, 0f, 0f, 1f, 400f), 193.54838709677418,
+            msg: "SlopedArmor side sectionDamage 400");
+        // sloping 0 -> obliquity folded to 0.
+        Close(BattleRules.SlopedArmor(300f, true, 0f, 0f, 0f), 300.0, msg: "SlopedArmor side sloping 0");
+    }
+
+    private static void TestRicochetChance()
+    {
+        // AMBIGUITY: the spec's "random" and the "ricochet_chance" stat effect terms are not applied here;
+        // this function returns the deterministic base percent (chance * clamp01((angle-30)/20)).
+        var rules = Rules();
+        Close(rules.RicochetChance(200f, 100f, 40f, false), 0.0, msg: "RicochetChance above no_ricochet_threshold");
+        Close(rules.RicochetChance(100f, 100f, 40f, false), 27.5, msg: "RicochetChance side 40deg");
+        Close(rules.RicochetChance(100f, 100f, 40f, true), 37.5, msg: "RicochetChance turret 40deg");
+        Close(rules.RicochetChance(100f, 100f, 25f, false), 0.0, msg: "RicochetChance below ricochet_angle_from");
+        Close(rules.RicochetChance(100f, 100f, 60f, false), 55.0, msg: "RicochetChance side 60deg");
+    }
+
+    private static void TestOverPenetrates()
+    {
+        // Section 9 example 9.
+        var rules = Rules();
+        Assert(rules.OverPenetrates(200f, 100f, 0f, 1f), "OverPenetrates(200,100,0,1) must be true");
+        Assert(!rules.OverPenetrates(199.0f, 100f, 0f, 1f), "OverPenetrates(199,100,0,1) must be false");
+        Assert(rules.OverPenetrates(215f, 100f, 10f, 1f), "OverPenetrates(215,100,10,1) must be true (req 214.5688)");
+        Assert(!rules.OverPenetrates(214f, 100f, 10f, 1f), "OverPenetrates(214,100,10,1) must be false");
+        // sizeRatio 2 -> req * 2^0.25 = 237.8414.
+        Assert(!rules.OverPenetrates(220f, 100f, 0f, 2f), "OverPenetrates(220,100,0,2) must be false");
+        Assert(rules.OverPenetrates(238f, 100f, 0f, 2f), "OverPenetrates(238,100,0,2) must be true");
+    }
+
+    private static void TestPartiallyPenetrates()
+    {
+        // Section 9 example 10.
+        var rules = Rules();
+        Assert(rules.PartiallyPenetrates(ShellType.AP, 30f, 30.15f, 100f), "Partial AP 30deg pen 30.15 must be true");
+        Assert(!rules.PartiallyPenetrates(ShellType.AP, 30f, 30.0f, 100f), "Partial AP 30deg pen 30 must be false");
+        Assert(rules.PartiallyPenetrates(ShellType.AP, 30f, 10f, 0f), "Partial with zero armour must be true");
+        // HE triples the angle before sin.
+        Assert(rules.PartiallyPenetrates(ShellType.HE, 10f, 30.15f, 100f), "Partial HE 10deg pen 30.15 must be true");
+        // At angle 0 the required pen is 0, so even pen 0 is a partial penetration.
+        Assert(rules.PartiallyPenetrates(ShellType.AP, 0f, 0f, 100f), "Partial AP 0deg pen 0 must be true");
+    }
+
+    private static void TestClassify()
+    {
+        var rules = Rules();
+        Assert(rules.Classify(ShellType.AP, 250f, 100f, 0f, 1f) == HitResult.OverPenetration, "Classify over");
+        Assert(rules.Classify(ShellType.AP, 150f, 100f, 0f, 1f) == HitResult.Penetration, "Classify penetration");
+        Assert(rules.Classify(ShellType.AP, 50f, 100f, 30f, 1f) == HitResult.Partial, "Classify partial");
+        Assert(rules.Classify(ShellType.AP, 20f, 100f, 30f, 1f) == HitResult.Blocked, "Classify blocked");
+    }
+
+    private static void TestDamageFactor()
+    {
+        var rules = Rules();
+        Close(rules.DamageFactor(HitResult.Blocked, ShellType.AP, 30f), 0.0, msg: "DamageFactor blocked");
+        Close(rules.DamageFactor(HitResult.Penetration, ShellType.AP, 30f), 1.0, msg: "DamageFactor penetration");
+        Close(rules.DamageFactor(HitResult.Ricochet, ShellType.AP, 30f), 0.0, msg: "DamageFactor ricochet");
+        // Section 9 example 11.
+        Close(rules.DamageFactor(HitResult.Partial, ShellType.AP, 30f), 0.36373066958946426, msg: "DamageFactor partial AP 30");
+        Close(rules.DamageFactor(HitResult.Partial, ShellType.AP, 45f), 0.29698484809834996, msg: "DamageFactor partial AP 45");
+        Close(rules.DamageFactor(HitResult.Partial, ShellType.HE, 45f), 0.42, msg: "DamageFactor partial HE 45");
+        Close(rules.DamageFactor(HitResult.OverPenetration, ShellType.AP, 0f), 0.336, msg: "DamageFactor over 0");
+        Close(rules.DamageFactor(HitResult.OverPenetration, ShellType.AP, 30f), 1.288, msg: "DamageFactor over 30");
+        Close(rules.DamageFactor(HitResult.OverPenetration, ShellType.AP, 90f), 2.24, msg: "DamageFactor over 90");
+    }
+
+    private static void TestGunDamage()
+    {
+        var rules = Rules();
+        var gun = Gun("d", caliberInch: 12f, damageMod: 1.2f);
+        var target = ShipType("bb", gunDamage: 1f) with { GunDamageTaken = 1.05f };
+        Close(rules.GunDamage(gun, ShellType.AP, target), 1304.1, msg: "GunDamage AP");
+        Close(rules.GunDamage(gun, ShellType.HE, target), 2164.806, msg: "GunDamage HE");
+        // Captured vanilla formula: attacker part bonus and target's defensive gun_damage stat both multiply.
+        Close(rules.GunDamage(gun, ShellType.AP, target, weaponDamageBonus: 1.225f, gunDamageReceived: 0.745297f), 1190.629, 1e-4, "GunDamage AP captured multipliers");
+        Close(rules.GunDamage(gun, ShellType.HE, target, weaponDamageBonus: 1.125f, gunDamageReceived: 0.290374f), 707.179, 1e-4, "GunDamage HE captured multipliers");
+    }
+
+    private static void TestSimGunDamageMultipliers()
+    {
+        (float Damage, int Hits) Run(float weaponBonus, float gunDamageReceived)
+        {
+            var gun = Gun("g", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
+                ammo: 1000, muzzleVelocity: 50f, rangeMeters: 10000f, fireRate: 10f);
+            var shooter = Battleship("A", 0, ShipType(), 30000f, new ArmorScheme(),
+                new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 1) with { WeaponDamageBonus = weaponBonus } });
+            var target = Battleship("B", 1, ShipType(), 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>())
+                with { GunDamageReceived = gunDamageReceived };
+            var sim = new BattleSimulation(Rules(), 17ul) { AutoOrders = false };
+            sim.AddShip(shooter, 0f, 0f, 0f, 0f);
+            sim.AddShip(target, 0f, 6000f, 180f, 0f);
+            float damage = 0f;
+            int hits = 0;
+            for (int i = 0; i < 10; i++)
+            {
+                foreach (var e in sim.NextTick())
+                {
+                    if (e.Kind != BattleEventKind.Hit || e.Source?.Spec.Name != "A") continue;
+                    hits++;
+                    damage += e.Damage;
+                }
+            }
+            return (damage, hits);
+        }
+
+        var baseline = Run(1f, 1f);
+        var boosted = Run(1.5f, 1.25f);
+        Assert(baseline.Hits > 0 && boosted.Hits == baseline.Hits, $"Hit count changed: {baseline.Hits} vs {boosted.Hits}");
+        Close(boosted.Damage, baseline.Damage * 1.5 * 1.25, 1e-5, "weapon bonus and gun_damage received");
+    }
+
+    private static void TestTorpedoDamage()
+    {
+        var rules = Rules();
+        var target = ShipType("bb");
+        Close(rules.TorpedoDamage(20000f, target), 1750.0, msg: "TorpedoDamage 20000t");
+        Close(rules.TorpedoDamage(45000f, target), 2562.1499679048443, msg: "TorpedoDamage 45000t (SizeRatio^0.55)");
+        var target2 = ShipType("bb") with { TorpedoDamageTaken = 1.1f };
+        Close(rules.TorpedoDamage(20000f, target2), 1925.0, msg: "TorpedoDamage 20000t taken 1.1");
+    }
+
+    private static void TestTorpedoArmorFactor()
+    {
+        Close(BattleRules.TorpedoArmorFactor(0f), 1.0, msg: "TorpedoArmorFactor 0deg");
+        Close(BattleRules.TorpedoArmorFactor(60f), 0.5, msg: "TorpedoArmorFactor 60deg");
+        Close(BattleRules.TorpedoArmorFactor(85f), 0.1, msg: "TorpedoArmorFactor 85deg (clamped)");
+        Close(BattleRules.TorpedoArmorFactor(90f), 0.1, msg: "TorpedoArmorFactor 90deg (clamped)");
+    }
+
+    private static void TestTorpedoExplodeChance()
+    {
+        var rules = Rules();
+        Close(rules.TorpedoExplodeChance(0f), 100.0, msg: "TorpedoExplodeChance 0deg");
+        Close(rules.TorpedoExplodeChance(30f), 72.5, msg: "TorpedoExplodeChance 30deg");
+        Close(rules.TorpedoExplodeChance(90f), 45.0, msg: "TorpedoExplodeChance 90deg");
+    }
+
+    private static void TestFireChance()
+    {
+        var rules = Rules();
+        Close(rules.FireChance(HitResult.Penetration, ShellType.AP, 1250f, 20000f), 5.312, msg: "FireChance pen AP");
+        Close(rules.FireChance(HitResult.Penetration, ShellType.HE, 1250f, 20000f), 29.88, msg: "FireChance pen HE");
+        Close(rules.FireChance(HitResult.Ricochet, ShellType.AP, 1250f, 20000f), 0.0, msg: "FireChance ricochet");
+        Close(rules.FireChance(HitResult.Torpedo, ShellType.AP, 1250f, 20000f), 15.0, msg: "FireChance torpedo");
+        Close(rules.FireChance(HitResult.Penetration, ShellType.AP, 2500f, 20000f), 8.512, msg: "FireChance pen AP d2500");
+        Close(rules.FireChance(HitResult.Penetration, ShellType.AP, 1250f, 45000f), 3.504613011012808,
+            msg: "FireChance pen AP hitScale");
+        Close(rules.FireChance(HitResult.Penetration, ShellType.AP, 1250f, 20000f, deck: true), 8.3,
+            msg: "FireChance deck parameter");
+        Close(rules.FireChance(HitResult.Penetration, ShellType.AP, 1250f, 20000f, antiFire: 0.5f), 2.656,
+            msg: "FireChance anti_fire stat");
+    }
+
+    private static void TestFloodingChance()
+    {
+        // AMBIGUITY: "flooding_mod_chance_from_damage" ships at 1000, producing very large chances for
+        // damaged sections; the small damageRatio points below keep the numbers bounded.
+        var rules = Rules();
+        Close(rules.FloodingChance(HitResult.Penetration, 20000f, 1f, 0f), 0.25, msg: "Flooding pen");
+        Close(rules.FloodingChance(HitResult.Penetration, 20000f, 0.5f, 0.001f), 0.249875, msg: "Flooding pen dr0.001");
+        Close(rules.FloodingChance(HitResult.Blocked, 20000f, 1f, 0f), 0.00025, msg: "Flooding blocked (*0.001)");
+        Close(rules.FloodingChance(HitResult.Partial, 20000f, 1f, 0f), 0.00025, msg: "Flooding partial (*0.001)");
+        Close(rules.FloodingChance(HitResult.Torpedo, 20000f, 0.5f, 0f), 5.0, msg: "Flooding torpedo");
+        Close(rules.FloodingChance(HitResult.Penetration, 20000f, 1f, 0f, 0.5f), 0.125, msg: "Flooding defensive stat");
+    }
+
+    private static void TestAmmoDetonationDamage()
+    {
+        var rules = Rules();
+        var gun12 = Gun("a12", caliberInch: 12f, damageMod: 1.0f);
+        Close(rules.AmmoDetonationDamage(gun12, 20000f, 0.5f), 1505.0, msg: "AmmoDet survivability 0.5");
+        Close(rules.AmmoDetonationDamage(gun12, 20000f, 0f), 1720.0, msg: "AmmoDet survivability 0");
+        Close(rules.AmmoDetonationDamage(gun12, 20000f, 1f), 1290.0, msg: "AmmoDet survivability 1");
+        // Big caliber (>=21 -> max = 17500) with small target (SizeAntiRatio = 5) -> clamped to 17500.
+        var gun30 = Gun("a30", caliberInch: 30f, damageMod: 2.5f);
+        Close(rules.AmmoDetonationDamage(gun30, 0f, 0f), 17500.0, msg: "AmmoDet clamped to max");
+    }
+
+    private static void TestSectionMaxHp()
+    {
+        // The native code measures from the nearer end of the citadel, so the middle is strongest.
+        var rules = Rules();
+        Close(rules.SectionMaxHp(2f, 3f, 7f), 100.0, msg: "SectionMaxHp outside citadel");
+        Close(rules.SectionMaxHp(5f, 3f, 7f), 2800.0, msg: "SectionMaxHp citadel centre");
+        Close(rules.SectionMaxHp(4f, 3f, 7f), 1450.0, msg: "SectionMaxHp citadel mid");
+        Close(rules.SectionMaxHp(7f, 3f, 7f), 500.0, msg: "SectionMaxHp citadel edge");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // BattleRandom
+    // ---------------------------------------------------------------------------------------------
+
+    private static void TestBattleRandom()
+    {
+        var rng = new BattleRandom(12345ul);
+        float min = float.MaxValue, max = float.MinValue;
+        for (int i = 0; i < 20000; i++)
+        {
+            float v = rng.NextFloat();
+            Assert(v >= 0f && v < 1f, $"NextFloat out of [0,1): {v}");
+            min = Math.Min(min, v);
+            max = Math.Max(max, v);
+        }
+        Assert(min < 0.01f && max > 0.99f, $"NextFloat did not spread across [0,1): min {min} max {max}");
+
+        var range = new BattleRandom(999ul);
+        for (int i = 0; i < 10000; i++)
+        {
+            float v = range.Range(10f, 20f);
+            Assert(v >= 10f && v < 20f, $"Range(10,20) out of bounds: {v}");
+        }
+
+        var chance = new BattleRandom(7ul);
+        int zeroHits = 0, hundredMisses = 0, fiftyHits = 0;
+        const int fiftyN = 20000;
+        for (int i = 0; i < fiftyN; i++)
+        {
+            if (chance.Chance(0f)) zeroHits++;
+            if (!chance.Chance(100f)) hundredMisses++;
+            if (chance.Chance(50f)) fiftyHits++;
+        }
+        Assert(zeroHits == 0, "Chance(0) must never succeed");
+        Assert(hundredMisses == 0, "Chance(100) must always succeed");
+        double frac = (double)fiftyHits / fiftyN;
+        Assert(frac > 0.45 && frac < 0.55, $"Chance(50) frequency {frac} out of expected ~0.5");
+
+        var a = new BattleRandom(424242ul);
+        var b = new BattleRandom(424242ul);
+        var c = new BattleRandom(424243ul);
+        bool same = true, diff = false;
+        for (int i = 0; i < 1000; i++)
+        {
+            float va = a.NextFloat(), vb = b.NextFloat(), vc = c.NextFloat();
+            if (va != vb) same = false;
+            if (va != vc) diff = true;
+        }
+        Assert(same, "BattleRandom same seed must produce identical sequence");
+        Assert(diff, "BattleRandom different seed must produce a different sequence");
+    }
+
+    private static void TestSkewedMean()
+    {
+        var rng = new BattleRandom(20241217ul);
+        const int n = 200000;
+        double sum = 0.0;
+        for (int i = 0; i < n; i++) sum += rng.Skewed(1f, 0.99f, 9f);
+        double mean = sum / n;
+        // Theoretical mean factor = 1 + 0.99 * 0.4 * (1 + 9/2) = 3.178.
+        Assert(mean > 3.08 && mean < 3.28, $"Skewed(1,0.99,9) mean {mean} out of ~3.178 +-3%");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Shell flight, choice of shell and torpedoes
+    // ---------------------------------------------------------------------------------------------
+
+    private static void TestBattleArc()
+    {
+        const double speed = 800, k = 0.02, terminal = 440;
+        // The range at a given elevation, straight from the path: y = 0 at t = vy / (k * terminal).
+        double Range(double degrees)
+        {
+            double vx = speed * Math.Cos(degrees * Math.PI / 180), vy = speed * Math.Sin(degrees * Math.PI / 180), t = vy / (k * terminal);
+            return vx * t / (1 + k * t);
+        }
+        foreach (double angle in new[] { 1.0, 5, 12, 25 })
+        {
+            var arc = BattleArc.Solve(speed, k, terminal, Range(angle))!;
+            Close(arc.LaunchDegrees, angle, msg: $"launch angle {angle}");
+            Close(arc.FlightTime, speed * Math.Sin(angle * Math.PI / 180) / (k * terminal), msg: $"flight time {angle}");
+            Assert(arc.DescentDegrees > angle && arc.ImpactVelocity < speed, "a shell must fall steeper and slower than it leaves");
+            var (along, height) = arc.At(arc.FlightTime);
+            Close(along, 1, msg: "end of the path");
+            Close(height, 0, 1e-2, "height at the end");
+            Close(arc.At(0f).Along, 0, msg: "start of the path");
+            float highest = Enumerable.Range(0, 2001).Max(i => arc.At(arc.FlightTime * i / 2000f).Height);
+            Close(highest, arc.ApexMeters, 1e-3, "apex");
+            // The slope and speed at the end of the drawn path are the impact's.
+            var (a0, h0) = arc.At(arc.FlightTime * 0.999f);
+            double dx = (1 - a0) * arc.DistanceMeters, dt = arc.FlightTime * 0.001;
+            Close(Math.Atan2(h0, dx) * 180 / Math.PI, arc.DescentDegrees, 2e-2, "descent");
+            Close(Math.Sqrt(dx * dx + h0 * h0) / dt, arc.ImpactVelocity, 1e-2, "impact speed");
+        }
+        double longest = Enumerable.Range(1, 8900).Max(i => Range(i / 100.0));
+        Assert(BattleArc.Solve(speed, k, terminal, longest * 0.999) is not null, "the longest range must be reachable");
+        Assert(BattleArc.Solve(speed, k, terminal, longest * 1.001) is null, "nothing beyond the longest range is reachable");
+        AssertFinite(BattleArc.Solve(speed, k, terminal, 0)!.FlightTime, "flight to a target alongside");
+        foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+        {
+            try { BattleArc.Solve(speed, k, terminal, bad); }
+            catch (ArgumentOutOfRangeException) { continue; }
+            throw new Exception($"a distance of {bad} must be rejected");
+        }
+        Assert(BattleArc.Solve(speed, k, terminal, 1e300) is null, "an extreme distance is out of reach");
+        BattleArc.Solve(speed, 1e-300, 1e-300, 1e300); // must return at all
+    }
+
+    private static void TestRulesArc()
+    {
+        var rules = Rules();
+        var gun = Gun("12", 12f, muzzleVelocity: 800f, rangeMeters: 20000f, shellWeightKg: 390f);
+        // By hand: weight 487.5 kg, ratio 487.5 * 9.81 * 0.78 / 1.44 = 2590.45; v = 75641; k = 7.6518 / (2590.45 * 25.35) = 1.16524e-4.
+        var arc = rules.Arc(gun, 1, ShellType.AP, 15000f)!;
+        var expected = BattleArc.Solve(800, 1.165238e-4, 75641.1, 15000)!;
+        Close(arc.FlightTime, expected.FlightTime, msg: "flight time from the gun's data");
+        Close(arc.DescentDegrees, expected.DescentDegrees, msg: "descent from the gun's data");
+        Assert(rules.Arc(gun, 1, ShellType.HE, 15000f)!.FlightTime != arc.FlightTime, "HE shells are lighter");
+        Assert(rules.Arc(gun with { DragX = 3f }, 1, ShellType.AP, 15000f)!.ImpactVelocity < arc.ImpactVelocity, "drag slows shells");
+        Assert(rules.Arc(gun, 1, ShellType.AP, 500000f) is null, "500 km is out of reach");
+        var bare = new BattleRules(new ParamStore(new Dictionary<string, string>()), Table());
+        Assert(bare.Arc(gun, 1, ShellType.HE, 5000f)!.FlightTime != bare.Arc(gun, 1, ShellType.AP, 5000f)!.FlightTime, "HE is lighter by default too");
+        // Missing data must not break a battle.
+        AssertFinite(rules.Arc(Gun("bare", 2f, shellWeightKg: 0f), 1, ShellType.AP, 5000f)!.ImpactVelocity, "impact speed without a shell weight");
+    }
+
+    private static void TestChooseShell()
+    {
+        var rules = Rules();
+        var gun = Gun("2", 2f, muzzleVelocity: 900f, shellWeightKg: 1000f);
+        var flat = rules.Arc(gun, 1, ShellType.AP, 5000f)!;
+        Assert(BattleRules.SideHitChance(BattleRules.ImpactSlope(flat.DescentDegrees), 1.25f) >= 50f, "a flat shot counts as a side hit");
+        float pen = rules.Penetration(gun, 1, true, 5000f, ShellType.AP, flat.ImpactVelocity);
+        ShellType Choose(float belt, float eastWest) => rules.ChooseShell(gun, 1, flat, belt, 1f, eastWest);
+        Assert(Choose(pen / 5.9f, 0f) == ShellType.AP && Choose(pen / 6.1f, 0f) == ShellType.HE, "HE against thin armour");
+        Assert(Choose(pen / 0.13f, 0f) == ShellType.AP && Choose(pen / 0.12f, 0f) == ShellType.HE, "HE against armour AP cannot scratch");
+        Assert(Choose(pen / 2.6f, 1f) == ShellType.AP && Choose(pen / 2.4f, 1f) == ShellType.HE, "the angle raises the lower limit");
+        Assert(Choose(pen / 2.4f, -0.5f) == ShellType.AP, "the angle's sign does not matter");
+        Assert(Choose(0f, 0f) == ShellType.HE, "HE against no armour");
+
+        // Plunging fire is judged by the deck.
+        var slow = Gun("2s", 2f, muzzleVelocity: 400f, shellWeightKg: 1000f);
+        var steep = rules.Arc(slow, 1, ShellType.AP, 8000f)!;
+        Assert(BattleRules.SideHitChance(BattleRules.ImpactSlope(steep.DescentDegrees), 1.25f) < 50f, "a plunging shot counts as a deck hit");
+        float deckPen = rules.Penetration(slow, 1, false, 8000f, ShellType.AP, steep.ImpactVelocity);
+        Assert(rules.ChooseShell(slow, 1, steep, 0f, deckPen / 3f, 0f) == ShellType.AP, "the deck decides, not the belt");
+        Close(BattleRules.ImpactSlope(10f), 30, msg: "slope");
+        Close(BattleRules.ImpactSlope(60f), 89, msg: "steepest slope");
+    }
+
+    private static void TestShellFlights()
+    {
+        // HE keeps the flight that was solved for AP.
+        var gun = Gun("g", 2f, k: 1f, rangeMeters: 10000f, shellWeightKg: 1f, ammo: 100000);
+        BattleSimulation Sim(GunSpec g)
+        {
+            var sim = new BattleSimulation(Rules(), 3ul) { AutoOrders = false };
+            sim.AddShip(Battleship("a", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", g, 5f, 0f, 180f, barrels: 50) }), 0f, 0f, 0f, 0f);
+            sim.AddShip(Battleship("b", 1, ShipType(), 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>()), 0f, 6000f, 90f, 0f);
+            return sim;
+        }
+        var fight = Sim(gun);
+        fight.NextTick();
+        var shell = fight.Shells[0];
+        Assert(shell.Type == ShellType.HE, "an unarmoured ship draws HE");
+        Close(shell.Arc.FlightTime, Rules().Arc(gun, 1, ShellType.AP, 6000f)!.FlightTime, 1e-6, "HE flight time");
+
+        // A gun that cannot throw that far hits at once or not at all.
+        var weak = Sim(gun with { Marks = new[] { gun.Marks[0] with { MuzzleVelocity = 50f } } });
+        var events = weak.NextTick();
+        Assert(weak.Shells.Count == 0 && !events.Any(e => e.Kind == BattleEventKind.Splash), "no shell may fly or splash");
+        Assert(events.Any(e => e.Kind == BattleEventKind.Hit), "hits land at once");
+    }
+
+    private static void TestTorpedoExpiry()
+    {
+        // Stop the torpedo on the very tick it would touch the ship.
+        BattleSimulation Sim() => TorpedoSim(RulesWith(NoPremature, NoDeviation, ("torpedo_inaccuracy", "0"), ("torpedo_dud_base_chance", "0")), 1000f, tubes: 1);
+        var sim = Sim();
+        var hit = RunTorpedoes(sim, 100f).Single(e => e.Kind == BattleEventKind.TorpedoHit);
+        sim = Sim();
+        RunTorpedoes(sim, hit.Time - BattleSimulation.TickSeconds);
+        sim.TorpedoesInWater[0].TimeLeft = BattleSimulation.TickSeconds;
+        Assert(!sim.NextTick().Any(e => e.Kind == BattleEventKind.TorpedoHit) && sim.TorpedoesInWater.Count == 0, "a spent torpedo must not hit");
+    }
+
+    private static void TestTorpedoLead()
+    {
+        foreach (var (dx, dz, vx, vz) in new[] { (0f, 5000f, 10f, 0f), (3000f, 4000f, -5f, 8f), (-2000f, 1000f, 0f, -14f), (0f, 4000f, 0f, 0f), (0f, 4000f, 0f, 10f) })
+        {
+            float time = BattleSimulation.TorpedoRunTime(dx, dz, vx, vz, 20f)!.Value;
+            double x = dx + vx * time, z = dz + vz * time;
+            Close(Math.Sqrt(x * x + z * z), 20 * time, 1e-2, $"torpedo and target must meet ({dx}, {dz}, {vx}, {vz})");
+        }
+        Assert(BattleSimulation.TorpedoRunTime(0f, 4000f, 0f, 25f, 20f) is null, "a faster ship running away cannot be caught");
+    }
+
+    private static BattleSimulation TorpedoSim(BattleRules rules, float distance, float targetHeading = 90f, int tubes = 3, ulong seed = 11ul)
+    {
+        var none = Array.Empty<BattleGunSpec>();
+        var type = ShipType();
+        var sim = new BattleSimulation(rules, seed) { AutoOrders = false };
+        var boat = Battleship("boat", 0, type, 1000f, new ArmorScheme(), none) with
+        {
+            Torpedoes = new[] { new TorpedoTubeSpec("tube", 0f, 0f, 0f, 180f, tubes, 40f, 8000f) },
+        };
+        sim.AddShip(boat, 0f, 0f, 0f, 0f);
+        var target = sim.AddShip(Battleship("target", 1, type, 20000f, new ArmorScheme(), none), 0f, distance, targetHeading, 20f);
+        target.OrderedSpeedKnots = 20f;
+        return sim;
+    }
+
+    private static readonly (string, string) NoPremature = ("torpedo_premature_explosion_chance_mod", "0"), NoDeviation = ("torpedo_deviation_chance_mod", "0");
+
+    private static void TestTorpedoFan()
+    {
+        var sim = TorpedoSim(RulesWith(NoPremature, NoDeviation, ("torpedo_inaccuracy", "0")), 4000f, targetHeading: 0f);
+        sim.NextTick();
+        var fan = sim.TorpedoesInWater;
+        Assert(fan.Count == 3, $"three tubes must launch three torpedoes, got {fan.Count}");
+        double edge = Math.Atan(0.05) * 180 / Math.PI;
+        Close(Angles.Delta(fan[0].Heading), -edge, 1e-3, "left tube");
+        Close(Angles.Delta(fan[1].Heading), 0, 1e-3, "middle tube");
+        Close(Angles.Delta(fan[2].Heading), edge, 1e-3, "right tube");
+        Assert(fan[0].X < -2.9f && fan[2].X > 2.9f, "the outer tubes sit three metres off the middle");
+        float listed = 8000f / fan[1].SpeedMps;
+        Assert(fan[1].TimeLeft > listed * 1.225f + 59f && fan[1].TimeLeft < listed * 1.275f + 61f, "torpedoes run on past their listed range");
+
+        var single = TorpedoSim(RulesWith(NoPremature, NoDeviation, ("torpedo_inaccuracy", "0")), 4000f, targetHeading: 0f, tubes: 1);
+        single.NextTick();
+        Close(Angles.Delta(single.TorpedoesInWater[0].Heading), 0, 1e-3, "a single tube shoots straight");
+
+        var loose = TorpedoSim(Rules(), 4000f, targetHeading: 0f, tubes: 200);
+        loose.NextTick();
+        Assert(loose.TorpedoesInWater.All(t => MathF.Abs(Angles.Delta(t.Heading)) < edge + 0.15), "the random error is small");
+    }
+
+    private static List<BattleEvent> RunTorpedoes(BattleSimulation sim, float seconds)
+    {
+        var events = new List<BattleEvent>();
+        while (sim.Time < seconds)
+        {
+            events.AddRange(sim.NextTick());
+            sim.Ships[0].Torpedoes[0].ReloadLeft = 1000f;
+        }
+        return events;
+    }
+
+    private static void TestTorpedoHits()
+    {
+        // A steady target abeam, a perfect torpedo: the middle one must hit close to amidships.
+        var events = RunTorpedoes(TorpedoSim(RulesWith(NoPremature, NoDeviation, ("torpedo_inaccuracy", "0"), ("torpedo_dud_base_chance", "0")), 4000f), 400f);
+        var hits = events.Where(e => e.Kind == BattleEventKind.TorpedoHit).ToList();
+        Assert(hits.Count >= 1, "a steady target must be hit");
+        Assert(hits.Any(e => e.Index is 4 or 5), $"the aimed torpedo must hit amidships, not sections {string.Join(",", hits.Select(e => e.Index))}");
+    }
+
+    private static void TestTorpedoArming()
+    {
+        var sim = TorpedoSim(RulesWith(NoPremature, NoDeviation, ("torpedo_dud_base_chance", "0")), 40f);
+        var events = RunTorpedoes(sim, 30f);
+        Assert(events.Any(e => e.Kind == BattleEventKind.TorpedoLaunched) && sim.TorpedoesInWater.Count == 0, "the torpedoes must have reached the ship");
+        Assert(!events.Any(e => e.Kind is BattleEventKind.TorpedoHit or BattleEventKind.TorpedoDud), "torpedoes need two seconds to arm");
+    }
+
+    private static void TestTorpedoFaults()
+    {
+        Close(Rules().TorpedoPrematureChance, 5.5, msg: "premature chance");
+        Close(Rules().TorpedoDeviationChance, 16.5, msg: "deviation chance");
+
+        var bad = TorpedoSim(RulesWith(("torpedo_premature_explosion_chance_mod", "10"), NoDeviation), 4000f);
+        var events = RunTorpedoes(bad, 5f);
+        Assert(events.Count(e => e.Kind == BattleEventKind.TorpedoPremature) == 3 && bad.TorpedoesInWater.Count == 0, "faulty torpedoes must explode at once");
+        Assert(bad.Ships[1].Sections.All(x => x.Damage == 0f), "an early explosion harms nobody");
+
+        // Roughly 5.5% of torpedoes fail per roll, at 0, 20 and 40 seconds.
+        var many = TorpedoSim(RulesWith(NoDeviation), 4000f, tubes: 10000);
+        int lost = RunTorpedoes(many, 45f).Count(e => e.Kind == BattleEventKind.TorpedoPremature);
+        Close(lost, 10000 * (1 - Math.Pow(0.945, 3)), 0.06, "torpedoes lost in 45 seconds");
+
+        var stray = TorpedoSim(RulesWith(NoPremature, ("torpedo_deviation_chance_mod", "1.9"), ("torpedo_inaccuracy", "0")), 4000f, targetHeading: 0f, tubes: 1);
+        stray.NextTick();
+        var torpedo = stray.TorpedoesInWater[0];
+        float start = torpedo.Heading, wanted = torpedo.TargetHeading;
+        Assert(wanted != start, "a deviating torpedo must get a new course");
+        for (int i = 0; i < 12; i++) stray.NextTick();
+        // After one time constant of three seconds it has made 63% of the turn.
+        Close(Angles.Delta(torpedo.Heading - start) / Angles.Delta(wanted - start), 1 - Math.Exp(-1), 1e-2, "turn after three seconds");
+
+        // Wide turns are slower: compare with the game's normalized rotation blend in steps of a fiftieth of a second.
+        torpedo.TargetHeading = Angles.Wrap360(torpedo.Heading + 90f);
+        float x = torpedo.X, course = torpedo.Heading;
+        double half = Math.PI / 4;
+        for (int i = 0; i < 150; i++) half -= Math.Atan2(0.02 / 3 * Math.Sin(half), 1 - 0.02 / 3 + 0.02 / 3 * Math.Cos(half));
+        stray.NextTick();
+        Close(torpedo.X - x, Math.Sin(course * Math.PI / 180) * torpedo.SpeedMps * BattleSimulation.TickSeconds, 1e-2, "it moves before it turns");
+        for (int i = 0; i < 11; i++) stray.NextTick();
+        Close(Angles.Delta(torpedo.TargetHeading - torpedo.Heading), 2 * half * 180 / Math.PI, 1e-2, "a 90 degree turn after three seconds");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // BattleSection / BattleSimulation damage
+    // ---------------------------------------------------------------------------------------------
+
+    private static void TestSectionAddDamage()
+    {
+        var sim = TwoShipSim(seed: 1ul, separation: 2000f);
+        var ship = sim.Ships[0];
+        var s0 = ship.Sections[0]; // lower row z=1, outside citadel -> MaxHp 100
+        Close(s0.MaxHp, 100.0, msg: "section 0 MaxHp (outside citadel)");
+
+        float o1 = s0.AddDamage(70f);
+        Close(s0.Damage, 70.0, msg: "AddDamage(70) damage");
+        Close(o1, 0.0, msg: "AddDamage(70) overflow");
+
+        float o2 = s0.AddDamage(70f);
+        Close(s0.Damage, 100.0, msg: "AddDamage(70)+70 clamped to max");
+        Close(o2, 40.0, msg: "AddDamage second overflow");
+
+        float o3 = s0.AddDamage(10f);
+        Close(s0.Damage, 100.0, msg: "AddDamage on full section stays full");
+        Close(o3, 10.0, msg: "AddDamage on full section returns full overflow");
+    }
+
+    private static void TestSimDamageSpread()
+    {
+        // Spread factors: first overflow uses damage_section_spread_mod (0.975), later damage into an
+        // already-full section uses destroyed_section_damage_penalty (0.25). We assert total damage,
+        // which is destination-independent.
+        var sim = TwoShipSim(seed: 2ul, separation: 2000f);
+        var ship = sim.Ships[0];
+
+        static double Total(BattleShip s) => s.Sections.Sum(x => (double)x.Damage);
+
+        // Fresh: exactly fill section 0 (MaxHp 100) -> no overflow, no spread.
+        sim.DamageShip(ship, 0, 100f);
+        Close(ship.Sections[0].Damage, 100.0, msg: "exact-fill section damage");
+        Close(Total(ship), 100.0, msg: "exact-fill total damage (no spread)");
+
+        // Overfill a fresh ship: section 0 fills, overflow (150-100)*0.975 = 48.75 spreads.
+        var sim2 = TwoShipSim(seed: 3ul, separation: 2000f);
+        var ship2 = sim2.Ships[0];
+        sim2.DamageShip(ship2, 0, 150f);
+        Close(ship2.Sections[0].Damage, 100.0, msg: "overfill section damage");
+        Close(Total(ship2), 148.75, msg: "overfill total damage (spread_mod 0.975)");
+
+        // Damage into an already-full section: overflow 100 * 0.25 = 25 spreads, and fits whichever neighbour it goes to.
+        sim2.DamageShip(ship2, 0, 100f);
+        Close(Total(ship2), 173.75, msg: "destroyed-section overflow (penalty 0.25)");
+    }
+
+    private static void TestSimSpreadSkipsFullSections()
+    {
+        // With every section full but one, damage must reach that one without losing the penalty on the way.
+        var sim = TwoShipSim(seed: 4ul, separation: 2000f);
+        var ship = sim.Ships[0];
+        foreach (var section in ship.Sections.Where(x => x.Index != 19)) section.AddDamage(section.MaxHp);
+        sim.DamageShip(ship, 0, 100f);
+        Close(ship.Sections[19].Damage, 25.0, msg: "the only open section takes the spread damage");
+    }
+
+    private static void TestSimStopsAfterWinner()
+    {
+        var sim = TwoShipSim(seed: 5ul, separation: 2000f);
+        for (int i = 0; i < 8; i++) sim.NextTick();
+        foreach (var section in sim.Ships[1].Sections) sim.DamageShip(sim.Ships[1], section.Index, 10f * section.MaxHp);
+        sim.NextTick();
+        Assert(sim.Winner == sim.Ships[0].Spec.Side, $"expected the first ship to win, got {sim.Winner}");
+        double damage = sim.Ships[0].Sections.Sum(x => (double)x.Damage);
+        for (int i = 0; i < 2000; i++) Assert(sim.NextTick().Count == 0, "nothing may happen after the battle");
+        Close(sim.Ships[0].Sections.Sum(x => (double)x.Damage), damage, msg: "the winner takes no more damage");
+    }
+
+    private static void TestSimStalemate()
+    {
+        var sim = TwoShipSim(seed: 6ul, separation: 500000f);
+        sim.AutoOrders = false;
+        while (sim.Winner is null && sim.Time < 7200f) sim.NextTick();
+        Assert(sim.Winner == -1, "two ships that never meet must end in a draw");
+    }
+
+    private static void TestSkewedOrder()
+    {
+        var rng = new BattleRandom(42ul);
+        var same = new BattleRandom(42ul);
+        double sum = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            double down = same.NextFloat() - 1.0, downSkew = 1.0 + 9.0 * same.NextFloat();
+            double up = same.NextFloat(), upSkew = 1.0 + 9.0 * same.NextFloat();
+            sum += 0.2 * down * downSkew + up * upSkew;
+        }
+        Close(rng.Skewed(1f, 0.5f, 9f), 1.0 + 0.5 * sum / 3.0, msg: "one skewed sample");
+    }
+
+    private static void TestWaterSpread()
+    {
+        var sim = TwoShipSim(seed: 8ul, separation: 2000f);
+        var (wet, dry) = (sim.Ships[0], sim.Ships[1]);
+        // Sections 1 and 3 leak alike, but only 3 is next to section 4. Section 4 spreads although its own leak has stopped, into both lower neighbours.
+        foreach (var ship in new[] { wet, dry }) ship.Sections[4].Water = 90f;
+        wet.Sections[1].Water = wet.Sections[3].Water = 10f;
+        wet.Sections[1].Flooding = wet.Sections[3].Flooding = true;
+        sim.Upkeep(wet);
+        sim.Upkeep(dry);
+        Assert(wet.Sections[5].Water > 0f, "a wet section must run over into a dry neighbour");
+        Assert(wet.Sections[3].Water > wet.Sections[1].Water, "a leaking neighbour also takes the spread");
+        Assert(wet.Sections[6].Water == 0f, "water moves one section at a time");
+        Assert(dry.Sections[3].Water == 0f && dry.Sections[5].Water == 0f, "no spread without a leak");
+    }
+
+    private static void TestChecksumState()
+    {
+        var sim = TwoShipSim(seed: 7ul, separation: 2000f);
+        ulong before = sim.Checksum();
+        sim.AutoOrders = !sim.AutoOrders;
+        Assert(sim.Checksum() != before, "the checksum must cover AutoOrders");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // BattleSimulation behaviour
+    // ---------------------------------------------------------------------------------------------
+
+    private static void TestSimDeterminism()
+    {
+        var sim1 = TwoShipSim(seed: 12345ul, separation: 2000f);
+        var sim2 = TwoShipSim(seed: 12345ul, separation: 2000f);
+        var sim3 = TwoShipSim(seed: 99999ul, separation: 2000f);
+        ulong[] s1 = RunChecksums(sim1, 2000);
+        ulong[] s2 = RunChecksums(sim2, 2000);
+        ulong[] s3 = RunChecksums(sim3, 2000);
+        bool diff = false;
+        for (int i = 0; i < s1.Length; i++)
+        {
+            Assert(s1[i] == s2[i], $"same seed must give identical Checksum at tick {(i + 1) * 100}");
+            if (s1[i] != s3[i]) diff = true;
+        }
+        Assert(diff, "different seed must give a different Checksum somewhere in 2000 ticks");
+    }
+
+    private static ulong[] RunChecksums(BattleSimulation sim, int ticks)
+    {
+        var sums = new ulong[ticks / 100];
+        for (int t = 0; t < ticks; t++)
+        {
+            sim.NextTick();
+            if ((t + 1) % 100 == 0) sums[(t + 1) / 100 - 1] = sim.Checksum();
+        }
+        return sums;
+    }
+
+    private static void TestSimBattle()
+    {
+        var sim = TwoShipSim(seed: 777ul, separation: 2000f);
+        var ships = sim.Ships;
+        int n = ships.Count;
+        var initialAmmo = ships.Select(s => s.Guns.Select(g => g.Ammo).ToArray()).ToArray();
+        var prevAmmo = ships.Select(s => s.Guns.Select(g => g.Ammo).ToArray()).ToArray();
+        bool[] sunk = new bool[n];
+        var sunkAmmo = ships.Select(s => s.Guns.Select(g => -1).ToArray()).ToArray();
+
+        int maxTicks = (int)Math.Ceiling(14400.0 / BattleSimulation.TickSeconds);
+        int ticks = 0;
+        for (; ticks < maxTicks; ticks++)
+        {
+            sim.NextTick();
+            AssertFinite(sim.Time, "simulation time");
+            for (int i = 0; i < n; i++)
+            {
+                var ship = ships[i];
+                AssertFinite(ship.X, "ship X");
+                AssertFinite(ship.Z, "ship Z");
+
+                for (int si = 0; si < ship.Sections.Count; si++)
+                {
+                    var sec = ship.Sections[si];
+                    AssertFinite(sec.Damage, "section damage");
+                    AssertFinite(sec.Water, "section water");
+                    AssertFinite(sec.MaxHp, "section max hp");
+                    Assert(sec.Water >= 0f && sec.Water <= 100f, $"water out of [0,100]: {sec.Water}");
+                    Assert(sec.Damage >= 0f && sec.Damage <= sec.MaxHp + 1e-3f,
+                        $"damage {sec.Damage} exceeds MaxHp {sec.MaxHp}");
+                }
+
+                for (int gi = 0; gi < ship.Guns.Count; gi++)
+                {
+                    int ammo = ship.Guns[gi].Ammo;
+                    Assert(ammo >= 0, $"ammo negative: {ammo}");
+                    Assert(ammo <= initialAmmo[i][gi], $"ammo rose above initial: {ammo} > {initialAmmo[i][gi]}");
+                    Assert(ammo <= prevAmmo[i][gi], $"ammo increased between ticks: {prevAmmo[i][gi]} -> {ammo}");
+                    prevAmmo[i][gi] = ammo;
+                }
+
+                if (ship.IsSunk)
+                {
+                    if (!sunk[i])
+                    {
+                        sunk[i] = true;
+                        for (int gi = 0; gi < ship.Guns.Count; gi++) sunkAmmo[i][gi] = ship.Guns[gi].Ammo;
+                    }
+                    else
+                    {
+                        for (int gi = 0; gi < ship.Guns.Count; gi++)
+                            Assert(ship.Guns[gi].Ammo == sunkAmmo[i][gi], "a sunk ship must stop firing");
+                    }
+                }
+                else
+                {
+                    Assert(!sunk[i], "a sunk ship must stay sunk");
+                }
+            }
+
+            if (sim.Winner != null) break;
+        }
+
+        Assert(sim.Winner != null, $"battle did not produce a Winner within 4 simulated hours ({ticks} ticks)");
+    }
+
+    private static void TestSimOutOfRange()
+    {
+        // Ships 60 km apart (gun range 10 km). Over 100 ticks they cannot close into range, so no gun
+        // may fire and no shell may be in flight.
+        var sim = TwoShipSim(seed: 5ul, separation: 60000f);
+        var ships = sim.Ships;
+        var initialAmmo = ships.Select(s => s.Guns.Select(g => g.Ammo).ToArray()).ToArray();
+
+        for (int t = 0; t < 100; t++)
+        {
+            sim.NextTick();
+            Assert(sim.Shells.Count == 0, "no shells should be in flight while out of range");
+        }
+        for (int i = 0; i < ships.Count; i++)
+        {
+            for (int gi = 0; gi < ships[i].Guns.Count; gi++)
+            {
+                Assert(ships[i].Guns[gi].Ammo == initialAmmo[i][gi],
+                    "out-of-range guns must not expend ammo");
+            }
+        }
+    }
+
+    private static void TestSimStructureSink()
+    {
+        var sim = TwoShipSim(seed: 6ul, separation: 2000f);
+        var ship = sim.Ships[0];
+        // Fill every section directly so that structure ratio reaches 1.
+        for (int i = 0; i < ship.Sections.Count; i++)
+        {
+            sim.DamageShip(ship, i, 100000f);
+        }
+        // Give the per-tick loop a chance to evaluate the structure sink.
+        sim.NextTick();
+        Assert(ship.IsSunk, "ship with all sections full must be sunk");
+        Assert(ship.SinkReason == "structure", $"SinkReason must be 'structure', got '{ship.SinkReason}'");
+    }
+}

@@ -1,0 +1,168 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Core.Tests;
+
+/// <summary>The numeric fixtures of <c>docs/research/openuad-ship-weight-formulas.md</c> and the part rules the designer relies on.</summary>
+internal static class ShipDesignTests
+{
+    public static IEnumerable<(string Name, Action Body)> All()
+    {
+        yield return ("ShipWeightModel reproduces the twelve documented weight and cost fixtures", WeightFixtures);
+        yield return ("ShipWeightModel prices and weighs whole designs row by row", WeightRows);
+        yield return ("PartParams parses tags, calls, needs, generations and stats", Params);
+        yield return ("ShipCatalog picks gun models by nation, ship type and mark", GunModels);
+        yield return ("DesignTech and TorpedoTech take the newest technology of a year", Technologies);
+        yield return ("ShipDesignEvaluator does not treat a barbette's capacity as a gun", BarbetteCapacity);
+    }
+
+    private static readonly ParamStore Shipped = new(new Dictionary<string, string>
+    {
+        ["w_turret_barrels_2"] = "1.6",
+        ["w_hull_weight_modifier"] = "0.4",
+        ["w_citadel_length"] = "0.00585",
+        ["w_armor_belt"] = "0.011",
+        ["w_armor_deck"] = "0.019",
+        ["price_armor"] = "578.29668",
+        ["crew_weight_min"] = "0.25",
+        ["crew_weight_max"] = "0.6",
+        ["quarters_weight_expfactor"] = "0.5",
+        ["quarters_weight_linearfactor"] = "0.015",
+        ["hull_crew_base_factor"] = "1",
+    });
+
+    private static readonly ShipTypeSpec Battleship = new("bb", "Battleship", 1.1f, 2.6f, 0.00016f, 3.5f, 15f, 39f, 0f);
+
+    private static readonly GunSpec TwelveInch = new("12", 12f, 1f, 0f, 1f)
+    {
+        BaseWeight = 99.7f, Ammo = 63, Marks = new[] { new GunMark(BarrelWeight: 21.9f, ShellWeightKg: 388f) },
+    };
+
+    private static readonly PartSpec Hull = new("hull", "hull", "hull", 0f, 0f, 920f, 0f, 0, 55000f, 65000f, 18f)
+    {
+        HullWeightRatio = 0.225f, SpeedLimiter = 32f, CostMod = 1.55f, Params = PartParams.Parse("type(bb), g4"),
+    };
+
+    private static readonly PartSpec Turret = new("gun_12_x2", "gun", "", 0f, 0f, 90f, 305f, 2, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+    private static readonly PartSpec Funnel = new("funnel", "funnel", "funnel", 880f, 5_200_000f, 75f, 0f, 0, 0f, 0f, 0f);
+    private static readonly PartSpec Barbette = new("barbette", "barbette", "barbette", 100f, 0f, 0f, 508f, 0, 0f, 0f, 0f);
+
+    private static ShipCatalog Catalog() => new(
+        new[] { Hull, Turret, Funnel, Barbette }.ToDictionary(p => p.Name), new Dictionary<string, GunSpec> { ["12"] = TwelveInch },
+        new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+    {
+        ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship },
+    };
+
+    private static ShipBlueprint Design(params PlacedPart[] parts) =>
+        new("Test", "hull", 60000f, 20f, new ArmorScheme(BeltInches: 10f, DeckInches: 4f), Array.Empty<string>(), parts) { CitadelLength = 100f };
+
+    private static void Near(float expected, float actual, string what)
+    {
+        if (!(MathF.Abs(actual - expected) <= MathF.Abs(expected) * 1e-5f)) throw new Exception($"{what}: expected {expected}, got {actual}");
+    }
+
+    private static void True(bool condition, string what)
+    {
+        if (!condition) throw new Exception(what);
+    }
+
+    private static void WeightFixtures()
+    {
+        var tech = new DesignTech();
+        Near(159.52f, ShipWeightModel.TurretWeight(TwelveInch, 2, false, 1f, Shipped), "turret");
+        Near(67.9f, ShipWeightModel.AmmoWeight(TwelveInch, 1, Shipped), "ammo");
+        True(ShipWeightModel.AmmoSplit(63, Shipped) == (38, 25), "ammo split");
+        Near(8293.671f, ShipWeightModel.HullWeight(0.225f, 60000f, 100f, tech, Shipped), "hull");
+        Near(69624.861906f, ShipWeightModel.Horsepower(Battleship, 60000f, 20f), "power");
+        Near(2416.223699f, ShipWeightModel.EngineWeight(Battleship, 60000f, 20f, 32f, tech), "engines");
+        Near(2915.342714f, ShipWeightModel.BeltWeight(10f, 60000f, 0.6f, "bb", tech, Shipped), "belt");
+        Near(1130.555792f, ShipWeightModel.DeckWeight(4f, 60000f, 0.6f, "bb", tech, Shipped), "deck");
+        int crew = ShipWeightModel.TotalCrew(Design(), Hull, Catalog(), Shipped);
+        True(crew == 722, $"crew: expected 722, got {crew}");
+        var (people, quarters) = ShipWeightModel.CrewWeight(crew, 60000f, 0.225f, 2, 1, tech, Shipped);
+        Near(306.85f, people, "crew weight");
+        Near(454.572539f, quarters, "quarters");
+    }
+
+    private static void WeightRows()
+    {
+        var rows = ShipWeightModel.Rows(Design(new PlacedPart("a", "gun_12_x2") { IsMainGun = true }, new PlacedPart("b", "funnel")), Hull, Catalog(), Shipped);
+        WeightRow Row(string name, string part) => rows.Single(r => r.Name == name && r.Part == part);
+        Near(43.8f, Row("turret_barrels", "gun_12_x2").Weight, "barrels");
+        Near(1100f, Row("part", "funnel").Weight, "funnel");
+        Near(9_880_000f, Row("part", "funnel").Cost, "funnel cost");
+        Near(17_769_733.952419f, Row("armor_belt", "hull").Cost, "belt cost");
+
+        var plain = ShipDesignEvaluator.Evaluate(Design(), Catalog(), Shipped);
+        var armed = ShipDesignEvaluator.Evaluate(Design(new PlacedPart("a", "gun_12_x2")), Catalog(), Shipped);
+        True(armed.TotalWeightTons > plain.TotalWeightTons + 250f && armed.TotalCost > plain.TotalCost, "a turret must add weight and cost");
+        True(MathF.Abs(armed.TotalWeightTons + armed.RemainingTonnage - 60000f) < 1f, "weight and remaining tonnage must add up");
+    }
+
+    private static void Params()
+    {
+        var hull = PartParams.Parse("type(bb), BB_Modern, var(a;b), g2, g4");
+        True(hull.ShipType == "bb" && hull.Generation == 4 && hull.Variations.SequenceEqual(new[] { "a", "b" }), "hull parameters");
+        True(PartParams.Parse("need(bc;bb), need(g3;g4)").AreNeedsMetBy(hull), "one option of each need is enough");
+        True(!PartParams.Parse("need(bc;bb), need(g3)").AreNeedsMetBy(hull), "every need must be met");
+        True(PartParams.Parse("").AreNeedsMetBy(hull), "no needs");
+        var stats = PartParams.ParseStats("size(6.5), gun_damage(-92.5), smoke");
+        True(stats["gun_damage"] == -92.5f && stats.Count == 2, "stats");
+    }
+
+    private static void GunModels()
+    {
+        GunModelGrade G(string model) => new(model, 1f, 1f, 1f, 1f);
+        var none = new HashSet<string>();
+        var catalog = new ShipCatalog(new Dictionary<string, PartSpec>(), new Dictionary<string, GunSpec>(), new Dictionary<string, ComponentSpec>(),
+            new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+        {
+            GunModels = new[]
+            {
+                new GunModelSpec("gun_6_x1", "", none, none, new[] { G("base1"), G("base2"), G("base3"), G("base4"), G("base5") }),
+                new GunModelSpec("gun_6_x1_uk", "gun_6_x1", new HashSet<string> { "britain" }, new HashSet<string> { "dd" }, new[] { G("uk1"), G(""), G("uk3"), G("uk4"), G("uk5") }),
+            },
+        };
+        True(catalog.FindGunModel("gun_6_x1", "britain", "dd", 1)?.Model == "uk1", "national model");
+        True(catalog.FindGunModel("gun_6_x1", "britain", "bb", 1)?.Model == "base1", "other ship type");
+        True(catalog.FindGunModel("gun_6_x1_side", "france", "dd", 3)?.Model == "base3", "side suffix and other nation");
+        True(catalog.FindGunModel("gun_6_x1", "britain", "dd", 2)?.Model == "base2", "override without this mark");
+        True(catalog.FindGunModel("gun_9_x1", "britain", "dd", 1) is null, "unknown gun");
+    }
+
+    private static void Technologies()
+    {
+        const string csv = "@name,type,year,effect,component\n"
+            + "default,,,,\n"
+            + "e1,engine_engine,1890,\"hp(24)\"\n"
+            + "e2,engine_engine,1910,\"hp(40), engine(10), boiler(20)\"\n"
+            + "e3,engine_engine,1920,\"hp(60)\"\n"
+            + "p1,torpedo_prop,1890,\"start, torpedo_range(850), torpedo_speed(25), torpedo_dud(1), torpedo_accuracy(3)\"\n"
+            + "p2,torpedo_prop,1906,\"torpedo_range(6000), torpedo_speed(32), torpedo_dud(2.5), torpedo_accuracy(75)\"\n"
+            + "p3,torpedo_prop,1909,\"end, torpedo_range(1), torpedo_speed(1)\"\n"
+            + "p4,torpedo_prop,1893,\"torpedo_dud(-50), torpedo_accuracy(-50)\",torpedo_prop_fast\n"
+            + "x1,projectile_explosive,1900,\"torpedo_dud(5)\"\n"
+            + "x2,projectile_explosive,1920,\"torpedo_dud(5)\"\n"
+            + "s0,torpedo_size,1899,\"torpedo_damage(60), torpedo_dud(-4.5)\",torpedo_diameter_3\n"
+            + "s1,torpedo_size,1909,\"torpedo_damage(120), torpedo_dud(-5.5)\",torpedo_diameter_4\n";
+        var table = UadCsvParser.ParseVanilla("technologies", System.Text.Encoding.UTF8.GetBytes(csv), "technologies.csv");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["technologies"] = table }, Shipped, Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var tech = DesignTech.ForYear(data, 1912);
+        True(tech.HpPerTon == 40f && MathF.Abs(tech.EngineWeight - 0.9f) < 1e-6f && MathF.Abs(tech.BoilerWeight - 0.8f) < 1e-6f, $"engine of 1912: {tech}");
+        True(DesignTech.ForYear(data, 1800).HpPerTon == new DesignTech().HpPerTon, "no engine yet");
+        var torpedo = TorpedoTech.ForYear(data, 1912);
+        True(torpedo.SpeedKnots == 32f && torpedo.RangeMeters == 6000f && MathF.Abs(torpedo.DamageMod - 2.2f) < 1e-6f, $"torpedo of 1912: {torpedo}");
+        // 1 + 2.5 + 5 for the known technologies, -5.5 for the chosen size, nothing for the optional fast propulsion.
+        True(MathF.Abs(torpedo.DudMod - 0.97f) < 1e-5f && MathF.Abs(torpedo.AccuracyMod - 1.78f) < 1e-5f, $"reliability of 1912: {torpedo}");
+    }
+
+    private static void BarbetteCapacity()
+    {
+        var result = ShipDesignEvaluator.Evaluate(Design(new PlacedPart("a", "barbette")), Catalog(), Shipped);
+        True(result.IsValid, string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
+}

@@ -1,0 +1,20 @@
+# .NET build output
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Godot
+.godot/
+*.translation
+export_presets.cfg
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Parity data is supplied out-of-tree (see README) and must never be committed
+testdata/

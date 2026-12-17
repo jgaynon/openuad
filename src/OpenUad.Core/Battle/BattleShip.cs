@@ -1,0 +1,235 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenUad.Core.ShipDesign;
+
+namespace OpenUad.Core.Battle;
+
+/// <param name="Z">Metres forward of amidships.</param>
+/// <param name="RestBearing">Degrees clockwise from the bow.</param>
+/// <param name="ArcHalfAngle">How far the gun trains to either side of its rest bearing.</param>
+public sealed record BattleGunSpec(string Name, GunSpec Gun, int Mark, int Barrels, bool IsMain, float X, float Z, float RestBearing, float ArcHalfAngle)
+{
+    /// <summary>The gun part's <c>WeaponDamageBonus</c>: its shell and gun damage technology bonuses.</summary>
+    public float WeaponDamageBonus { get; init; } = 1f;
+    /// <summary>Actual seconds between shots when known; 0 uses 60 / fire rate.</summary>
+    public float ReloadSeconds { get; init; }
+}
+
+public sealed record TorpedoTubeSpec(string Name, float X, float Z, float RestBearing, float ArcHalfAngle, int Tubes, float SpeedKnots, float RangeMeters)
+{
+    /// <summary>Scales the torpedoes' damage, for bigger or newer warheads.</summary>
+    public float DamageMod { get; init; } = 1f;
+    /// <summary>Scales every chance of a fault. Better technology lowers it.</summary>
+    public float DudMod { get; init; } = 1f;
+    /// <summary>Divides the random error at launch.</summary>
+    public float AccuracyMod { get; init; } = 1f;
+    /// <summary>On the centreline: also covers the same arc on the other side.</summary>
+    public bool BothSides { get; init; }
+}
+
+public sealed record BattleShipSpec(
+    string Name,
+    int Side,
+    ShipTypeSpec Type,
+    float Tonnage,
+    float Length,
+    float Beam,
+    float MaxSpeedKnots,
+    ArmorScheme Armor,
+    float CitadelMinZ,
+    float CitadelMaxZ,
+    IReadOnlyList<BattleGunSpec> Guns)
+{
+    public IReadOnlyList<TorpedoTubeSpec> Torpedoes { get; init; } = Array.Empty<TorpedoTubeSpec>();
+    /// <summary>Bulkheads, 0 to 1.</summary>
+    public float Survivability { get; init; } = 0.5f;
+    /// <summary>The ship's defensive <c>"gun_damage"</c> stat effect (Gun Damage Received): 1 is neutral.</summary>
+    public float GunDamageReceived { get; init; } = 1f;
+    /// <summary>The ship's <c>"ricochet_chance"</c> stat effect.</summary>
+    public float RicochetChance { get; init; } = 1f;
+    /// <summary>The ship's <c>"anti_fire"</c> stat effect.</summary>
+    public float AntiFire { get; init; } = 1f;
+    /// <summary>The ship's defensive <c>"flooding_chance"</c> stat effect.</summary>
+    public float FloodingChance { get; init; } = 1f;
+    /// <summary>The ship's offensive <c>"accuracy"</c> stat effect multiplier.</summary>
+    public float Accuracy { get; init; } = 1f;
+    /// <summary>The crew training accuracy multiplier (from the crew-training table).</summary>
+    public float CrewTraining { get; init; } = 1f;
+    /// <summary>The target's <c>"hit_size"</c> stat effect; 0 means neutral (1.0 in the size remap).</summary>
+    public float HitSize { get; init; }
+    /// <summary>The ship's <c>"aim"</c> stat effect multiplier on aiming progress.</summary>
+    public float Aim { get; init; } = 1f;
+}
+
+/// <summary>One tenth of the hull's length in one of the hull's three rows: lower side, upper side or deck.</summary>
+public sealed class BattleSection
+{
+    // All three rows of factors run from stern to bow and come from the game's section definitions.
+    private static readonly float[] UnderwaterFactors = { 0.05f, 0.1f, 0.13f, 0.75f, 1f, 1f, 1f, 0.75f, 0.15f, 0.1f };
+    private static readonly float[] LowerSloping = { 0.45f, 0.55f, 0.75f, 1f, 1f, 1f, 0.85f, 0.75f, 0.65f, 0.35f };
+    private static readonly float[] UpperSloping = { 0.55f, 0.75f, 0.85f, 1f, 1f, 1f, 1f, 0.75f, 0.7f, 0.3f };
+    private static readonly float[] DeckSloping = { 0.55f, 0.75f, 0.85f, 1f, 1f, 1f, 1f, 0.85f, 0.6f, 0.45f };
+
+    internal BattleSection(int index, float centerZ, float maxHp)
+    {
+        Index = index;
+        CenterZ = centerZ;
+        MaxHp = maxHp;
+    }
+
+    /// <summary>0 to 9 lower side, 10 to 19 upper side, 20 to 29 deck; each row runs from stern to bow.</summary>
+    public int Index { get; }
+    public int Row => Index / 10 + 1;
+    public bool IsLower => Row == 1;
+    public bool IsUpper => Row == 2;
+    public bool IsDeck => Row == 3;
+    /// <summary>Outside the main belt and deck.</summary>
+    public bool IsEnd => Index % 10 is < 2 or > 7;
+    public float CenterZ { get; }
+    public float MaxHp { get; }
+    /// <summary>Scales the chance that a hit here lets in water.</summary>
+    public float Underwater => IsLower ? UnderwaterFactors[Index] : 0f;
+    internal float Sloping => Row switch { 1 => LowerSloping[Index], 2 => UpperSloping[Index - 10], _ => DeckSloping[Index - 20] };
+    public float Damage { get; private set; }
+    public float DamageRatio => Damage / MaxHp;
+    /// <summary>0 to 100.</summary>
+    public float Water { get; internal set; }
+    public bool OnFire { get; internal set; }
+    public bool Flooding { get; internal set; }
+    internal float FireStart { get; set; }
+    internal float FloodStart { get; set; }
+
+    /// <summary>Returns the damage that did not fit.</summary>
+    public float AddDamage(float amount)
+    {
+        float total = Damage + MathF.Max(0f, amount);
+        Damage = MathF.Min(total, MaxHp);
+        return MathF.Max(0f, total - MaxHp);
+    }
+}
+
+public sealed class BattleGunState
+{
+    internal BattleGunState(BattleGunSpec spec, int index)
+    {
+        Spec = spec;
+        Index = index;
+        Bearing = spec.RestBearing;
+        Ammo = FullAmmo;
+    }
+
+    public BattleGunSpec Spec { get; }
+    public int Index { get; }
+    /// <summary>Where the gun points, in degrees clockwise from the bow.</summary>
+    public float Bearing { get; internal set; }
+    public float ReloadLeft { get; internal set; }
+    /// <summary>Shells left for all barrels.</summary>
+    public int Ammo { get; internal set; }
+    internal int FullAmmo => Spec.Gun.Ammo * Spec.Barrels;
+    public float Damage { get; internal set; }
+    // The game's hit points for parts were not traced; this scale is OpenUAD's.
+    public float MaxHp => 60f * Spec.Gun.CaliberInch;
+    public bool IsDestroyed { get; internal set; }
+}
+
+public sealed class TorpedoTubeState
+{
+    internal TorpedoTubeState(TorpedoTubeSpec spec, int ammo) => (Spec, Ammo) = (spec, ammo);
+
+    public TorpedoTubeSpec Spec { get; }
+    public int Ammo { get; internal set; }
+    public float ReloadLeft { get; internal set; }
+}
+
+public sealed class BattleShip
+{
+    private readonly float _structureLimit, _floodingLimit, _fireLimit;
+
+    internal BattleShip(BattleRules rules, BattleShipSpec spec, float x, float z, float heading, float speedKnots)
+    {
+        if (!(spec.Length > 0f) || !(spec.Tonnage > 0f)) throw new ArgumentException($"'{spec.Name}' needs a positive length and tonnage.", nameof(spec));
+        Spec = spec;
+        (X, Z, Heading, SpeedKnots) = (x, z, Angles.Wrap360(heading), speedKnots);
+        (OrderedHeading, OrderedSpeedKnots) = (Heading, speedKnots);
+        Sections = Enumerable.Range(0, 30).Select(i =>
+        {
+            float center = ((i % 10 + 0.5f) / 10f - 0.5f) * spec.Length;
+            return new BattleSection(i, center, rules.SectionMaxHp(center, spec.CitadelMinZ, spec.CitadelMaxZ));
+        }).ToArray();
+        Guns = spec.Guns.Select((g, i) => new BattleGunState(g, i)).ToArray();
+        int loads = (int)rules.Param("torpedo_ammo", 3f);
+        Torpedoes = spec.Torpedoes.Select(t => new TorpedoTubeState(t, t.Tubes * loads)).ToArray();
+        TotalHp = Sections.Sum(s => s.MaxHp);
+        _structureLimit = TotalHp * rules.Param("structure_sink", 40f) / 100f;
+        _floodingLimit = 10f * rules.Param("flooding_sink", 80f);
+        _fireLimit = Sections.Count * rules.Param("fire_sink", 80f) / 100f;
+    }
+
+    public BattleShipSpec Spec { get; }
+    public int Id { get; internal init; }
+    public float X { get; internal set; }
+    public float Z { get; internal set; }
+    /// <summary>Degrees clockwise from +Z.</summary>
+    public float Heading { get; internal set; }
+    public float SpeedKnots { get; internal set; }
+    /// <summary>Degrees per second, positive to starboard.</summary>
+    public float TurnRate { get; internal set; }
+    public float OrderedHeading { get; set; }
+    public float OrderedSpeedKnots { get; set; }
+    public BattleShip? Target { get; internal set; }
+    /// <summary>0 to 1: how well the guns have found the target's range.</summary>
+    public float AimProgress { get; internal set; }
+    public IReadOnlyList<BattleSection> Sections { get; }
+    public IReadOnlyList<BattleGunState> Guns { get; }
+    public IReadOnlyList<TorpedoTubeState> Torpedoes { get; }
+    public float TotalHp { get; }
+    public bool IsSunk => SinkReason is not null;
+    public string? SinkReason { get; internal set; }
+    public float SunkAt { get; internal set; }
+
+    // The ship is lost when any of these three reaches 1.
+    public float StructureRatio => Ratio(Sections.Sum(s => s.Damage), _structureLimit);
+    public float FloodingRatio => Ratio(Sections.Sum(s => s.Water), _floodingLimit);
+    public float FireRatio => Ratio(Sections.Count(s => s.OnFire), _fireLimit);
+
+    public bool CanFight => !IsSunk && (Guns.Any(g => !g.IsDestroyed && g.Ammo > 0) || Torpedoes.Any(t => t.Ammo > 0));
+
+    internal float SpeedMps => SpeedKnots * Angles.KnotsToMps;
+
+    /// <summary>
+    /// Places the ship exactly, for capture replays and tests. The simulation still moves it normally
+    /// afterwards, so call this every tick to follow a recorded track.
+    /// </summary>
+    public void SetPose(float x, float z, float heading)
+    {
+        (X, Z, Heading) = (x, z, Angles.Wrap360(heading));
+    }
+
+    /// <summary>The section at this longitudinal position in row 1 (lower side), 2 (upper side) or 3 (deck).</summary>
+    internal int SectionAt(float z, int row) =>
+        Math.Clamp((int)MathF.Floor((z / Spec.Length + 0.5f) * 10f), 0, 9) + (Math.Clamp(row, 1, 3) - 1) * 10;
+
+    private static float Ratio(float value, float limit) => limit <= 0f ? 0f : Math.Clamp(value / limit, 0f, 1f);
+}
+
+internal static class Angles
+{
+    public const float KnotsToMps = 0.514444f;
+
+    public static float Wrap360(float a) => a - 360f * MathF.Floor(a / 360f);
+
+    /// <summary>Into -180 to 180.</summary>
+    public static float Delta(float a) => Wrap360(a + 180f) - 180f;
+
+    public static float Bearing(float dx, float dz) => MathF.Atan2(dx, dz) * 180f / MathF.PI;
+
+    public static (float X, float Z) Forward(float heading)
+    {
+        float r = heading * MathF.PI / 180f;
+        return (MathF.Sin(r), MathF.Cos(r));
+    }
+
+    public static float Approach(float value, float target, float step) =>
+        value < target ? MathF.Min(target, value + step) : MathF.Max(target, value - step);
+}

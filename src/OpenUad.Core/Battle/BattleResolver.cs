@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace OpenUad.Core.Battle;
+
+/// <summary>A warship in a fleet: its battle specification plus how much fight is left in it.</summary>
+public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spec)
+{
+    /// <summary>0 to 1: hull, machinery and crew readiness. Repairs raise it; battle damage lowers it.</summary>
+    public float Condition { get; init; } = 1f;
+    public bool IsSunk { get; init; }
+}
+
+/// <summary>What one ship came through with.</summary>
+public sealed record ShipBattleResult(string Name, int Side, bool Sunk, string? SinkReason, float SunkAt,
+    float StructureRatio, float FloodingRatio, float DamageTaken)
+{
+    /// <summary>0 to 1: the sum of section damage over the ship's sections, spread over its hit points.</summary>
+    public float DamageShare => Math.Clamp(StructureRatio, 0f, 1f);
+}
+
+/// <summary>The outcome of a fleet battle fought by <see cref="BattleResolver"/>.</summary>
+public sealed record FleetBattleResult(int Winner, float Duration, IReadOnlyList<ShipBattleResult> Ships)
+{
+    public IEnumerable<ShipBattleResult> Sunk => Ships.Where(s => s.Sunk);
+}
+
+/// <summary>
+/// Fights two fleets with <see cref="BattleSimulation"/> and reports what each ship took, so a campaign can
+/// apply the losses. The simulation itself is deterministic for a given seed and ship order.
+/// </summary>
+public static class BattleResolver
+{
+    public const float DefaultMaxSeconds = 4f * 3600f;
+
+    /// <param name="first">The ships of side 0.</param>
+    /// <param name="second">The ships of side 1.</param>
+    /// <param name="rangeMeters">How far apart the fleets start.</param>
+    /// <param name="maxSeconds">When nobody has won by then, the side with less damage wins.</param>
+    public static FleetBattleResult Resolve(BattleRules rules, IReadOnlyList<FleetShip> first, IReadOnlyList<FleetShip> second,
+        float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds)
+    {
+        if (first.Count == 0 || second.Count == 0) throw new ArgumentException("Both fleets need at least one ship.");
+        var sim = new BattleSimulation(rules, seed);
+        var byShip = new Dictionary<BattleShip, (FleetShip Fleet, int Side)>();
+        Add(sim, first, 0, 0f, rangeMeters, byShip);
+        Add(sim, second, 1, rangeMeters, 0f, byShip);
+        while (sim.Winner is null && sim.Time < maxSeconds) sim.NextTick();
+
+        var results = new List<ShipBattleResult>();
+        foreach (var ship in sim.Ships)
+        {
+            var (fleet, side) = byShip[ship];
+            float damage = ship.Sections.Sum(s => s.Damage);
+            results.Add(new ShipBattleResult(fleet.Name, side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
+                ship.StructureRatio, ship.FloodingRatio, damage));
+        }
+        int winner = sim.Winner ?? Decide(sim);
+        return new FleetBattleResult(winner, sim.Time, results);
+    }
+
+    /// <summary>Both ships are laid out side by side, broadside to the enemy line.</summary>
+    private static void Add(BattleSimulation sim, IReadOnlyList<FleetShip> fleet, int side, float x, float z,
+        Dictionary<BattleShip, (FleetShip Fleet, int Side)> byShip)
+    {
+        const float spacing = 400f;
+        float start = -(fleet.Count - 1) * spacing * 0.5f;
+        float heading = side == 0 ? 90f : 270f;
+        for (int i = 0; i < fleet.Count; i++)
+        {
+            var ship = fleet[i];
+            // The fleet's side decides, not whatever side the spec was built with.
+            var spec = ship.Spec with { Side = side };
+            var battle = sim.AddShip(spec, x, z + start + i * spacing, heading, MathF.Min(15f, MathF.Max(0f, ship.Spec.MaxSpeedKnots)));
+            byShip[battle] = (ship, side);
+            battle.OrderedHeading = heading;
+            battle.OrderedSpeedKnots = MathF.Min(12f, ship.Spec.MaxSpeedKnots);
+        }
+    }
+
+    /// <summary>The stalemate rule's outcome when the loop hit its time limit before the simulation chose one.</summary>
+    private static int Decide(BattleSimulation sim)
+    {
+        var sides = sim.Ships.GroupBy(s => s.Spec.Side).Select(g =>
+            (Side: g.Key, Harm: g.Average(s => s.IsSunk ? 1f : MathF.Max(s.StructureRatio, s.FloodingRatio)))).ToList();
+        if (sides.Count < 2) return -1;
+        var order = sides.OrderBy(s => s.Harm).ToList();
+        return order[0].Harm == order[1].Harm ? -1 : order[0].Side;
+    }
+}

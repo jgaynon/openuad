@@ -1,0 +1,649 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Godot;
+using OpenUad.Assets;
+using OpenUad.Core;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Client.Godot;
+
+/// <summary>
+/// OpenUAD Milestone 3 main shell: loads vanilla data directly from a local Steam
+/// <c>resources.assets</c> (or synthetic fallback), drives <see cref="CampaignSimulation"/>
+/// turn-by-turn, and hosts an interactive 3D Ship Constructor preview backed by
+/// <see cref="ShipDesignEvaluator"/> and <see cref="UnityToGodot"/>.
+/// </summary>
+public partial class MainShell : Control
+{
+    private CampaignSimulation _sim = null!;
+    private ShipCatalog _shipCatalog = null!;
+    private LoadedGameData? _gameData;
+    private BattleView? _battle;
+    private UnityAssetsReader? _assetsReader;
+    private ShipModelBuilder? _modelBuilder;
+    private ShipOutfitter? _outfitter;
+    private ShipRenderer? _shipRenderer;
+    private List<PartSpec> _hulls = new();
+    private OutfittedShip? _ship;
+    private static readonly string[] ShipClassOrder = { "bb", "bc", "ca", "cl", "dd", "tb", "tr" };
+    private string _dataSourceLabel = "Synthetic Demo";
+
+    // HUD widgets
+    private Label _dateLabel = null!;
+    private Label _cashLabel = null!;
+    private Label _sourceLabel = null!;
+    private RichTextLabel _campaignLog = null!;
+    private RichTextLabel _researchText = null!;
+    private RichTextLabel _designerStats = null!;
+    private RichTextLabel _fleetText = null!;
+    private RichTextLabel _battleLog = null!;
+    private Button _fightButton = null!;
+    private BattleRules? _battleRules;
+    private NationState? _enemyNation;
+
+    // Designer controls + 3D preview
+    private TabContainer _tabs = null!;
+    private OptionButton _hullMeshSelector = null!;
+    private Label _hullInfoLabel = null!;
+    private CheckButton _fittingsToggle = null!;
+    private HSlider _displacementSlider = null!;
+    private HSlider _speedSlider = null!;
+    private HSlider _beltSlider = null!;
+    private Node3D _shipRoot = null!;
+    private Camera3D _previewCamera = null!;
+    private float _cameraAngle = 0.6f;
+    private float _cameraRadius = 26f;
+    private float _cameraHeight = 9f;
+    private Vector3 _cameraTarget = Vector3.Zero;
+    private string? _screenshotPath;
+    private int _screenshotFramesLeft;
+
+    public override void _ExitTree()
+    {
+        _assetsReader?.Dispose();
+        _assetsReader = null;
+    }
+
+    public override void _Ready()
+    {
+        ParseCliArgs();
+        BootstrapSimulation();
+        BuildUi();
+        Rebuild3DShipPreview();
+        SuggestDesign();
+        RefreshAllViews();
+
+        if (!string.IsNullOrEmpty(_screenshotPath))
+        {
+            _tabs.CurrentTab = 2; // 3D Ship Constructor
+            _screenshotFramesLeft = 20;
+        }
+        StartBattleFromCli();
+        PrepareFleets();
+        if (!string.IsNullOrEmpty(_screenshotPath) && CliValue("--tab") is { } tab)
+        {
+            for (int i = 0; i < _tabs.GetChildCount(); i++)
+            {
+                if (_tabs.GetChild(i).Name.ToString().Contains(tab, StringComparison.OrdinalIgnoreCase))
+                {
+                    _tabs.CurrentTab = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary><c>--battle FIRST:SECOND</c> with optional range, seed, seconds to run first, and camera (0, 1 or 2 for both ships).</summary>
+    private void StartBattleFromCli()
+    {
+        if (CliValue("--battle") is not { } ships) return;
+        string[] names = ships.Split(':');
+        if (_battle is null || names.Length != 2)
+        {
+            GD.PushWarning("--battle needs the game's files and two hull names separated by a colon.");
+            return;
+        }
+        float Number(string name, float fallback) =>
+            float.TryParse(CliValue(name), System.Globalization.CultureInfo.InvariantCulture, out float v) && float.IsFinite(v) ? v : fallback;
+        _tabs.CurrentTab = _battle.GetIndex();
+        _battle.Start(names[0], names[1], Number("--battle-range", 12000f), (ulong)Math.Max(1f, Number("--battle-seed", 1f)),
+            Number("--battle-time", 0f), (int)Number("--battle-view", 0f));
+    }
+
+    private void ParseCliArgs()
+    {
+        string[] args = OS.GetCmdlineUserArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == "--screenshot")
+            {
+                _screenshotPath = args[i + 1];
+            }
+        }
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_previewCamera is not null)
+        {
+            if (string.IsNullOrEmpty(_screenshotPath))
+            {
+                _cameraAngle += (float)delta * 0.25f;
+            }
+            _previewCamera.Position = _cameraTarget + new Vector3(
+                MathF.Cos(_cameraAngle) * _cameraRadius,
+                _cameraHeight,
+                MathF.Sin(_cameraAngle) * _cameraRadius);
+            _previewCamera.LookAt(_cameraTarget, Vector3.Up);
+        }
+
+        if (_screenshotFramesLeft > 0)
+        {
+            _screenshotFramesLeft--;
+            if (_screenshotFramesLeft == 0 && !string.IsNullOrEmpty(_screenshotPath))
+            {
+                string? dir = Path.GetDirectoryName(_screenshotPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var img = GetViewport().GetTexture().GetImage();
+                img.SavePng(_screenshotPath);
+                GD.Print($"[OpenUAD] Saved screenshot to {_screenshotPath}");
+                GetTree().Quit(0);
+            }
+        }
+    }
+
+    private void BootstrapSimulation()
+    {
+        string installRoot = UadInstallLocator.DefaultSteamPath;
+        string resPath = Path.Combine(installRoot, "Ultimate Admiral Dreadnoughts_Data", "resources.assets");
+
+        if (File.Exists(resPath))
+        {
+            var gameData = VanillaAssetsDataLoader.LoadFromInstall(installRoot);
+            _sim = CampaignFactory.CreateFromData(gameData, 1900, "britain", CampaignDifficulty.Normal, new OpenUadRuleset());
+            _gameData = gameData;
+            _shipCatalog = ShipCatalog.FromGameData(gameData);
+            _assetsReader = UnityAssetsReader.Open(resPath);
+            _modelBuilder = new ShipModelBuilder(_assetsReader);
+            _outfitter = new ShipOutfitter(_shipCatalog, _modelBuilder);
+            _shipRenderer = new ShipRenderer(_assetsReader, _modelBuilder);
+            _hulls = _shipCatalog.Parts.Values
+                .Where(p => p.Type == "hull" && p.Params.ShipType.Length > 0 && _assetsReader.Prefabs.Contains(p.Model))
+                .OrderBy(p => Array.IndexOf(ShipClassOrder, p.Params.ShipType) is var i && i < 0 ? 99 : i)
+                .ThenBy(p => p.DisplayName, StringComparer.Ordinal).ThenBy(p => p.Name, StringComparer.Ordinal)
+                .ToList();
+            _dataSourceLabel = $"Steam UAD ({gameData.Tables.Count} tables, {_hulls.Count} hulls)";
+            if (_sim.Nations.Count > 0)
+            {
+                return;
+            }
+        }
+
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["research_progress_base"] = "5.0",
+            ["crew_weight_max"] = "0.1",
+        });
+        _dataSourceLabel = "Synthetic Demo Dataset";
+
+        _sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, ps, new OpenUadRuleset());
+        var uk = new NationState("britain", "Britain", isHuman: true, 250_000, 12_000_000) { TechBudgetPercent = 12f };
+        uk.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
+        uk.Technologies.Add(new TechState("boiler_oil", "engines", 1901, 1, cost: 1.2f));
+        var de = new NationState("germany", "Germany", isHuman: false, 200_000, 10_000_000) { TechBudgetPercent = 10f };
+        de.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
+        _sim.Nations.Add(uk);
+        _sim.Nations.Add(de);
+        _sim.Provinces.Add(new ProvinceState("home_uk", "britain", 40_000_000, 8f));
+        _sim.Provinces.Add(new ProvinceState("home_de", "germany", 50_000_000, 7f));
+        _sim.Relations.Add(new DiplomaticRelation("britain", "germany") { Tension = 45f });
+
+        _shipCatalog = new ShipCatalog(
+            parts: new Dictionary<string, PartSpec>
+            {
+                ["bb_demo_hull"] = new("bb_demo_hull", "hull", "bb_demo_hull", 5200f, 1_200_000f, 650f, 0f, 0, 10000f, 28000f, 15f)
+                {
+                    HullWeightRatio = 0.25f,
+                    Params = PartParams.Parse("type(bb)"),
+                },
+                ["turret_12in"] = new("turret_12in", "barbette", "turret_12in", 480f, 140_000f, 45f, 12f, 2, 0f, 0f, 0f),
+                ["funnel_main"] = new("funnel_main", "funnel", "funnel_main", 130f, 30_000f, 12f, 0f, 0, 0f, 0f, 0f),
+            },
+            guns: new Dictionary<string, GunSpec>(),
+            components: new Dictionary<string, ComponentSpec>
+            {
+                ["main_engine_1"] = new("main_engine_1", "engine", 180f),
+            },
+            hullData: new Dictionary<string, HullDataSpec>(),
+            mounts: new Dictionary<string, MountSpec>
+            {
+                ["bb_demo_hull/1"] = new("bb_demo_hull/1", "bb_demo_hull", 1, true, 0f, 1.4f, 6.5f, 0f, "center",
+                    new HashSet<string> { "barbette" }, 8f, 15f, 1, 3, new HashSet<string> { "check_all" }, 0f, 0f),
+                ["bb_demo_hull/2"] = new("bb_demo_hull/2", "bb_demo_hull", 2, true, 0f, 1.4f, -6.5f, 180f, "center",
+                    new HashSet<string> { "barbette" }, 8f, 15f, 1, 3, new HashSet<string> { "check_all" }, 0f, 0f),
+                ["bb_demo_hull/3"] = new("bb_demo_hull/3", "bb_demo_hull", 3, true, 0f, 1.6f, 0f, 0f, "center",
+                    new HashSet<string> { "funnel" }, 0f, 0f, 0, 0, new HashSet<string> { "check_all" }, 0f, 0f),
+            })
+        {
+            ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = new("bb", "Battleship", 1.1f, 2.6f, 0.00016f, 3.5f, 15f, 39f, 0f) },
+        };
+    }
+
+    private void BuildUi()
+    {
+        var root = new VBoxContainer();
+        root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        AddChild(root);
+
+        // Top HUD bar
+        var topBar = new HBoxContainer();
+        root.AddChild(topBar);
+
+        _dateLabel = new Label { Text = "Date: --" };
+        _cashLabel = new Label { Text = "Cash: --" };
+        _sourceLabel = new Label { Text = $"Data: {_dataSourceLabel}" };
+        var nextTurnBtn = new Button { Text = "Next Turn (+1 Month)" };
+        nextTurnBtn.Pressed += OnNextTurnPressed;
+
+        topBar.AddChild(_dateLabel);
+        topBar.AddChild(new VSeparator());
+        topBar.AddChild(_cashLabel);
+        topBar.AddChild(new VSeparator());
+        topBar.AddChild(_sourceLabel);
+        topBar.AddChild(nextTurnBtn);
+
+        // Main Tabs
+        _tabs = new TabContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
+        root.AddChild(_tabs);
+
+        _campaignLog = new RichTextLabel { Name = "Campaign Overview", FitContent = false };
+        _tabs.AddChild(_campaignLog);
+
+        _researchText = new RichTextLabel { Name = "Research & Finances", FitContent = false };
+        _tabs.AddChild(_researchText);
+
+        var designerTab = BuildDesignerTab();
+        designerTab.Name = "3D Ship Constructor";
+        _tabs.AddChild(designerTab);
+
+        if (_gameData is not null && _outfitter is not null && _shipRenderer is not null && _hulls.Count > 0)
+        {
+            _battle = new BattleView(_gameData, _shipCatalog, _outfitter, _shipRenderer, _hulls) { Name = "Battle" };
+            _tabs.AddChild(_battle);
+        }
+
+        var fleetTab = BuildFleetTab();
+        fleetTab.Name = "Fleet & Battles";
+        _tabs.AddChild(fleetTab);
+    }
+
+    private Control BuildFleetTab()
+    {
+        var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var left = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
+        split.AddChild(left);
+
+        _fightButton = new Button { Text = "Fight next battle", Disabled = true };
+        _fightButton.Pressed += OnFightPressed;
+        left.AddChild(_fightButton);
+
+        _fleetText = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, FitContent = false };
+        left.AddChild(_fleetText);
+
+        _battleLog = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill };
+        split.AddChild(_battleLog);
+        return split;
+    }
+
+    /// <summary>
+    /// Gives the player and one rival a small fleet of real outfitted hulls so campaigns can fight battles.
+    /// </summary>
+    private void PrepareFleets()
+    {
+        if (_gameData is null || _outfitter is null || _hulls.Count == 0) return;
+        _battleRules = new BattleRules(_gameData.Params, PenetrationTable.FromGameData(_gameData));
+        _sim.BattleRules = _battleRules;
+
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is null) return;
+        _enemyNation = _sim.Nations.FirstOrDefault(n => !n.IsHuman && n.Id == "germany")
+            ?? _sim.Nations.FirstOrDefault(n => !n.IsHuman);
+        if (_enemyNation is null) return;
+
+        var hulls = _hulls.Where(h => h.Params.ShipType is "bb" or "bc" or "ca" or "cl" or "dd").ToList();
+        if (hulls.Count == 0) return;
+        AddFleetShips(human, hulls, 0, 2, side: 0);
+        AddFleetShips(_enemyNation, hulls, 2, 2, side: 1);
+        _fightButton.Disabled = human.Fleet.Count == 0 || _enemyNation.Fleet.Count == 0;
+        RefreshFleetView();
+    }
+
+    private void AddFleetShips(NationState nation, List<PartSpec> hulls, int offset, int count, int side)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            var hull = hulls[(offset + i) % hulls.Count];
+            try
+            {
+                float tonnage = (hull.TonnageMin + hull.TonnageMax) * 0.5f;
+                var outfit = _outfitter!.Outfit(hull, tonnage);
+                if (outfit is null) continue;
+                int year = OutfittedDesign.YearOf(hull);
+                var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _shipCatalog),
+                    DesignTech.ForYear(_gameData!, year), _shipCatalog, _sim.Params);
+                string name = $"{nation.DisplayName} {hull.DisplayName}";
+                var spec = OutfittedDesign.ToBattleSpec(outfit, design, _shipCatalog,
+                    TorpedoTech.ForYear(_gameData!, year), side, name);
+                nation.Fleet.Add(new FleetShip(name, hull.Params.ShipType, spec));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException)
+            {
+                GD.PushWarning($"Cannot build a fleet ship from {hull.Name}: {ex.Message}");
+            }
+        }
+    }
+
+    private void OnFightPressed()
+    {
+        if (_battleRules is null || _enemyNation is null) return;
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is null) return;
+        var result = _sim.ResolveFleetBattle(human, _enemyNation, _battleRules, 8000f, (ulong)(_sim.CurrentTurn + 1));
+        if (result is null)
+        {
+            _battleLog.Text = "No ships left on both sides.";
+        }
+        else
+        {
+            string winner = result.Winner < 0 ? "a draw" : result.Winner == 0 ? human.DisplayName : _enemyNation.DisplayName;
+            var lines = new List<string> { $"Battle after {result.Duration / 60f:F0} minutes: {winner}." };
+            foreach (var sunk in result.Sunk) lines.Add($"  {sunk.Name} sank ({sunk.SinkReason}).");
+            foreach (var ship in result.Ships.Where(s => !s.Sunk))
+                lines.Add($"  {ship.Name}: {ship.DamageShare:P0} damaged.");
+            _battleLog.Text = string.Join("\n", lines);
+        }
+        _fightButton.Disabled = human.Fleet.Count == 0 || _enemyNation.Fleet.Count == 0;
+        RefreshFleetView();
+    }
+
+    private void RefreshFleetView()
+    {
+        if (_fleetText is null) return;
+        var lines = new List<string>();
+        foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman))
+        {
+            lines.Add($"=== {nation.DisplayName} ===");
+            if (nation.Fleet.Count == 0) lines.Add("  (no ships)");
+            foreach (var ship in nation.Fleet)
+                lines.Add($"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}");
+        }
+        _fleetText.Text = string.Join("\n", lines);
+    }
+
+    private Control BuildDesignerTab()
+    {
+        var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+
+        // Left: sliders + evaluation stats
+        var controls = new VBoxContainer { CustomMinimumSize = new Vector2(380, 0) };
+        split.AddChild(controls);
+
+        controls.AddChild(new Label { Text = "Hull" });
+        _hullMeshSelector = new OptionButton { FitToLongestItem = false, ClipText = true };
+        _hullMeshSelector.AddItem("(Demo hull without game assets)");
+        foreach (var hull in _hulls)
+            _hullMeshSelector.AddItem($"{hull.Params.ShipType.ToUpperInvariant()}  {hull.DisplayName}  [{hull.Name}]");
+        string wanted = CliValue("--hull") ?? "bc_5_britain";
+        int start = _hulls.FindIndex(h => h.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase));
+        if (start < 0 && CliValue("--hull") is not null) GD.PushWarning($"Hull '{wanted}' is not in the catalog.");
+        _hullMeshSelector.Selected = OS.GetCmdlineUserArgs().Contains("--demo-hull") || _hulls.Count == 0 ? 0 : Math.Max(0, start) + 1;
+        _hullMeshSelector.ItemSelected += _ => OnHullSelected();
+        controls.AddChild(_hullMeshSelector);
+
+        _hullInfoLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        controls.AddChild(_hullInfoLabel);
+        _fittingsToggle = new CheckButton { Text = "Superstructure and guns", ButtonPressed = !OS.GetCmdlineUserArgs().Contains("--bare-hull") };
+        _fittingsToggle.Toggled += _ => Rebuild3DShipPreview();
+        controls.AddChild(_fittingsToggle);
+
+        controls.AddChild(new Label { Text = "Target Displacement (tons)" });
+        _displacementSlider = new HSlider { MinValue = 10000, MaxValue = 28000, Step = 250, Value = 18000 };
+        _displacementSlider.ValueChanged += _ =>
+        {
+            // The game adds or removes midsections as tonnage changes, so only rebuild when that count changes.
+            if (SelectedHull is { } h && (_ship is null || ShipModelBuilder.MiddleSectionCount(h, (float)_displacementSlider.Value)
+                    != ShipModelBuilder.MiddleSectionCount(h, _ship.Tonnage)))
+                Rebuild3DShipPreview();
+            RefreshDesignerStats();
+        };
+        controls.AddChild(_displacementSlider);
+
+        controls.AddChild(new Label { Text = "Design Speed (knots)" });
+        _speedSlider = new HSlider { MinValue = 10, MaxValue = 45, Step = 0.5, Value = 21 };
+        _speedSlider.ValueChanged += _ => RefreshDesignerStats();
+        controls.AddChild(_speedSlider);
+
+        controls.AddChild(new Label { Text = "Main Belt Armor (inches)" });
+        _beltSlider = new HSlider { MinValue = 0, MaxValue = 18, Step = 0.25, Value = 11 };
+        _beltSlider.ValueChanged += _ => RefreshDesignerStats();
+        controls.AddChild(_beltSlider);
+
+        _designerStats = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill };
+        controls.AddChild(_designerStats);
+
+        // Right: 3D SubViewport
+        var vpContainer = new SubViewportContainer
+        {
+            Stretch = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        var vp = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
+        vpContainer.AddChild(vp);
+        split.AddChild(vpContainer);
+
+        SeaScene.AddTo(vp, 20000f, 900f);
+        _previewCamera = new Camera3D { Position = new Vector3(22, 9, 14), Far = 8000f };
+        vp.AddChild(_previewCamera);
+
+        _shipRoot = new Node3D();
+        vp.AddChild(_shipRoot);
+
+        ApplyHullLimits();
+        if (CliValue("--tonnage") is { } raw && double.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture, out double tons))
+            _displacementSlider.SetValueNoSignal(tons);
+        if (CliValue("--camera") is { } angle && float.TryParse(angle, System.Globalization.CultureInfo.InvariantCulture, out float degrees))
+            _cameraAngle = Mathf.DegToRad(degrees);
+        return split;
+    }
+
+    private PartSpec? SelectedHull =>
+        _hullMeshSelector.Selected > 0 && _hullMeshSelector.Selected <= _hulls.Count ? _hulls[_hullMeshSelector.Selected - 1] : null;
+
+    private static string? CliValue(string name)
+    {
+        string[] args = OS.GetCmdlineUserArgs();
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    private void OnHullSelected()
+    {
+        ApplyHullLimits();
+        Rebuild3DShipPreview();
+        SuggestDesign();
+        RefreshDesignerStats();
+    }
+
+    private DesignTech TechFor(PartSpec hull) => _gameData is null ? new DesignTech() : DesignTech.ForYear(_gameData, OutfittedDesign.YearOf(hull));
+
+    /// <summary>Sets the sliders to a speed and armour that the new hull can carry.</summary>
+    private void SuggestDesign()
+    {
+        if (_ship is null) return;
+        var design = OutfittedDesign.Fit(_ship, (float)_displacementSlider.Value, OutfittedDesign.DefaultSpeed(_ship.Hull, _shipCatalog),
+            TechFor(_ship.Hull), _shipCatalog, _sim.Params);
+        _speedSlider.SetValueNoSignal(design.DesignSpeedKnots);
+        _beltSlider.SetValueNoSignal(design.Armor.BeltInches);
+    }
+
+    private void ApplyHullLimits()
+    {
+        if (SelectedHull is not { } hull || hull.TonnageMax <= hull.TonnageMin) return;
+        // Widen first: setting a minimum above the current maximum would be clamped.
+        _displacementSlider.MinValue = 0;
+        _displacementSlider.MaxValue = hull.TonnageMax;
+        _displacementSlider.MinValue = hull.TonnageMin;
+        _displacementSlider.Step = hull.TonnageMax > 5000f ? 50 : 5;
+        _displacementSlider.SetValueNoSignal((hull.TonnageMin + hull.TonnageMax) * 0.5);
+    }
+
+    private void Rebuild3DShipPreview()
+    {
+        foreach (Node child in _shipRoot.GetChildren())
+        {
+            child.QueueFree();
+        }
+        _ship = null;
+
+        if (SelectedHull is { } hull && _outfitter is not null && _shipRenderer is not null)
+        {
+            try
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                _ship = _outfitter.Outfit(hull, (float)_displacementSlider.Value);
+                if (_ship is null) throw new InvalidDataException($"Prefab '{hull.Model}' has no hull sections.");
+                var shown = _fittingsToggle.ButtonPressed ? _ship : _ship with { Fittings = Array.Empty<ShipFitting>() };
+                _shipRoot.AddChild(_shipRenderer.Build(shown, out _));
+                var size = _ship.HullModel.Size;
+                int guns = _ship.Fittings.Count(f => f.Role == FittingRole.MainGun);
+                _hullInfoLabel.Text = $"{size.Z:F0} m x {size.X:F0} m, {ShipModelBuilder.MiddleSectionCount(hull, _ship.Tonnage)} midsections, " +
+                    $"{guns} main turrets, {_ship.Fittings.Count - guns} other parts";
+                GD.Print($"[OpenUAD] {hull.Name}: {_hullInfoLabel.Text} ({watch.ElapsedMilliseconds} ms)");
+                _cameraRadius = size.Z * 0.62f;
+                _cameraHeight = size.Z * 0.2f;
+                _cameraTarget = new Vector3(0f, _ship.HullModel.Max.Y * 0.35f, 0f);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _ship = null;
+                GD.PushError($"Cannot build hull '{hull.Name}': {ex.Message}");
+            }
+        }
+
+        // Without game assets: a procedural hull and fittings.
+        _hullInfoLabel.Text = "Procedural stand-in (no game assets loaded)";
+        _shipRoot.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(3.4f, 1.8f, 18.0f) },
+            Position = new Vector3(0, 0.6f, 0),
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.45f, 0.48f, 0.52f) },
+        });
+        if (_fittingsToggle.ButtonPressed)
+            DeckPreview.Add(_shipRoot, 18, 3.4f, _ => 1.5f, new Dictionary<DeckComponentKind, DeckMesh>(), allowNaturalScale: false);
+        _cameraRadius = 14;
+        _cameraHeight = 5;
+        _cameraTarget = new Vector3(0, 1.6f, 0);
+    }
+
+    private void OnNextTurnPressed()
+    {
+        var snap = _sim.NextTurn();
+        RefreshAllViews(snap);
+    }
+
+    private void RefreshAllViews(TurnSummary? lastSnap = null)
+    {
+        var dt = _sim.CurrentDate;
+        _dateLabel.Text = $"Turn {_sim.CurrentTurn} · {dt:MMMM yyyy} ({_sim.FormatDuration()})";
+
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is not null)
+        {
+            var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
+            _cashLabel.Text = $"{human.DisplayName} Cash: ${human.Cash:N0} (Net: {bd.NetMonthlyIncome:+#,##0;-#,##0;0}/mo)";
+        }
+
+        var lines = new List<string> { "=== Nations ===" };
+        foreach (var n in _sim.Nations)
+        {
+            var bd = EconomyEngine.ComputeMonthlyBreakdown(n, _sim.Params);
+            lines.Add($"• {n.DisplayName}: Cash ${n.Cash:N0} | Budget ${bd.MonthlyBudget:N0}/mo | Expenses ${bd.TotalExpenses:N0}/mo | Unrest {n.Unrest:F1}");
+        }
+        lines.Add("");
+        lines.Add("=== Diplomatic Relations ===");
+        foreach (var r in _sim.Relations)
+        {
+            lines.Add($"• {r.NationA} ↔ {r.NationB}: Tension {r.Tension:F1} | War={r.AtWar}");
+        }
+        if (lastSnap is not null && lastSnap.PeaceTriggers.Count > 0)
+        {
+            lines.Add($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}");
+        }
+        _campaignLog.Text = string.Join("\n", lines);
+
+        var rlines = new List<string> { "=== Active Research ===" };
+        if (human is not null)
+        {
+            foreach (var t in human.Technologies)
+            {
+                rlines.Add($"• [{t.TechType}] {t.Id} ({t.Year}): {t.Progress:F1}% {(t.IsResearched ? "(COMPLETE)" : "")}");
+            }
+        }
+        _researchText.Text = string.Join("\n", rlines);
+
+        RefreshDesignerStats();
+    }
+
+    private void RefreshDesignerStats()
+    {
+        float tonnage = (float)_displacementSlider.Value, speed = (float)_speedSlider.Value, belt = (float)_beltSlider.Value;
+        ShipBlueprint bp;
+        if (_ship is not null)
+        {
+            bp = OutfittedDesign.ToBlueprint(_ship, tonnage, speed, OutfittedDesign.ArmorFor(belt), TechFor(_ship.Hull));
+        }
+        else if (_shipCatalog.Parts.ContainsKey("bb_demo_hull"))
+        {
+            bp = new ShipBlueprint("Demo ship", "bb_demo_hull", tonnage, speed, OutfittedDesign.ArmorFor(belt), new[] { "main_engine_1" }, new[]
+            {
+                new PlacedPart("bb_demo_hull/1", "turret_12in"),
+                new PlacedPart("bb_demo_hull/2", "turret_12in"),
+                new PlacedPart("bb_demo_hull/3", "funnel_main"),
+            });
+        }
+        else
+        {
+            _designerStats.Text = "Select a hull to see its weights and cost.";
+            return;
+        }
+
+        var res = ShipDesignEvaluator.Evaluate(bp, _shipCatalog, _sim.Params);
+        var lines = new List<string>
+        {
+            $"{bp.Name} ({(res.IsValid ? "VALID" : "INVALID")})",
+            $"Target Displacement: {bp.TargetDisplacementTons:N0} t",
+            $"Total Weight: {res.TotalWeightTons:N1} t (Remaining: {res.RemainingTonnage:+#,##0.0;-#,##0.0;0.0} t)",
+            $"  Hull: {res.HullWeightTons:N1} t | Armor: {res.ArmorWeightTons:N1} t",
+            $"  Propulsion: {res.PropulsionWeightTons:N1} t ({res.RequiredHorsepower:N0} HP @ {bp.DesignSpeedKnots:F1} kn)",
+            $"  Parts: {res.PartsWeightTons:N1} t | Components: {res.ComponentsWeightTons:N1} t | Crew: {res.CrewWeightTons:N1} t ({res.TotalCrew})",
+            $"Estimated Cost: ${res.TotalCost:N0}",
+            $"Armor (in): belt {bp.Armor.BeltInches:F1}, deck {bp.Armor.DeckInches:F1}, turrets {bp.Armor.TurretInches:F1}, barbettes {bp.Armor.BarbetteInches:F1}",
+        };
+        if (res.Issues.Count > 0)
+        {
+            lines.Add("");
+            lines.Add("Validation Issues:");
+            foreach (var issue in res.Issues)
+            {
+                lines.Add($"  ! [{issue.Code}] {issue.Message}");
+            }
+        }
+        _designerStats.Text = string.Join("\n", lines);
+    }
+}

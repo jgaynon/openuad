@@ -1,0 +1,16 @@
+<Project Sdk="Godot.NET.Sdk/4.8.0">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenUad.Core\OpenUad.Core.csproj" />
+    <ProjectReference Include="..\OpenUad.Data\OpenUad.Data.csproj" />
+    <ProjectReference Include="..\OpenUad.Assets\OpenUad.Assets.csproj" />
+  </ItemGroup>
+
+</Project>

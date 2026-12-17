@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Assets;
+
+/// <summary>
+/// Turns an outfitted hull into a blueprint for the designer and a ship for the battle. Which armour, speed and firing arcs a
+/// default ship gets are OpenUAD's own rules; weights, costs and gun data are the game's.
+/// </summary>
+public static class OutfittedDesign
+{
+    private const float MainGunArc = 140f, SideGunArc = 75f, CasemateArc = 60f, TorpedoArc = 60f;
+    private static readonly int[] GenerationYears = { 1895, 1906, 1916, 1926, 1936 };
+
+    /// <summary>A typical year for the hull's generation, used to pick engines and torpedoes.</summary>
+    public static int YearOf(PartSpec hull) => GenerationYears[Grade(hull) - 1];
+
+    private static int Grade(PartSpec hull) => Math.Clamp(hull.Params.Generation, 1, GenerationYears.Length);
+
+    /// <summary>The rest of a plausible scheme for a given belt.</summary>
+    public static ArmorScheme ArmorFor(float belt) => new(
+        BeltInches: belt,
+        BeltExtendedInches: belt * 0.35f,
+        DeckInches: belt * 0.25f,
+        DeckExtendedInches: belt * 0.1f,
+        ConningTowerInches: belt,
+        SuperstructureInches: belt * 0.05f,
+        TurretInches: belt,
+        TurretTopInches: belt * 0.35f,
+        BarbetteInches: belt * 0.9f,
+        SecondaryTurretInches: belt * 0.2f);
+
+    public static ShipBlueprint ToBlueprint(OutfittedShip ship, float tonnage, float speedKnots, ArmorScheme armor, DesignTech tech)
+    {
+        var (min, max) = Citadel(ship);
+        float length = max - min, hull = ship.HullModel.Size.Z;
+        return new ShipBlueprint(ship.Hull.DisplayName, ship.Hull.Name, tonnage, speedKnots, armor, Array.Empty<string>(),
+            ship.Fittings.Select(f => new PlacedPart(f.MountKey, f.Part.Name)
+            {
+                Grade = Grade(ship.Hull),
+                IsMainGun = f.Role == FittingRole.MainGun,
+                WeightModifier = f.GunModel?.WeightModifier ?? 1f,
+                CarriesGun = ship.Fittings.Any(g => g.Role == FittingRole.MainGun && g.MountKey.StartsWith(f.MountKey + ">", StringComparison.Ordinal)),
+            }).ToArray())
+        {
+            Tech = tech,
+            CitadelLength = length,
+            CitadelShare = length / hull,
+            BowShare = (ship.HullModel.Max.Z - max) / hull,
+            SternShare = (min - ship.HullModel.Min.Z) / hull,
+        };
+    }
+
+    /// <summary>The stretch from the foremost to the aftmost main gun, tower or funnel.</summary>
+    private static (float Min, float Max) Citadel(OutfittedShip ship)
+    {
+        var z = ship.Fittings.Where(f => f.Role is FittingRole.MainGun or FittingRole.MainTower or FittingRole.SecondaryTower or FittingRole.Funnel)
+            .Select(f => f.Position.Z).ToList();
+        float length = ship.HullModel.Size.Z, middle = (ship.HullModel.Min.Z + ship.HullModel.Max.Z) * 0.5f;
+        return z.Count < 2 || z.Max() - z.Min() < 0.2f * length ? (middle - 0.3f * length, middle + 0.3f * length) : (z.Min(), z.Max());
+    }
+
+    /// <summary>A speed between the ship type's usual limits, newer hulls being faster.</summary>
+    public static float DefaultSpeed(PartSpec hull, ShipCatalog catalog) =>
+        catalog.ShipTypes.TryGetValue(hull.Params.ShipType, out var t) && t.SpeedMax > t.SpeedMin
+            ? MathF.Round(t.SpeedMin + (t.SpeedMax - t.SpeedMin) * (0.15f + 0.1f * Grade(hull)))
+            : 20f;
+
+    /// <summary>The thickest armour, then the highest speed at or below <paramref name="speedKnots"/>, that keeps the design within its displacement.</summary>
+    public static ShipBlueprint Fit(OutfittedShip ship, float tonnage, float speedKnots, DesignTech tech, ShipCatalog catalog, ParamStore parameters)
+    {
+        float limit = ship.Hull.Params.ShipType switch { "bb" => 14f, "bc" => 10f, "ca" => 6f, "cl" => 3f, _ => 0f };
+        ShipBlueprint Design(float belt, float speed) => ToBlueprint(ship, tonnage, speed, ArmorFor(belt), tech);
+        bool Fits(ShipBlueprint b) => ShipDesignEvaluator.Evaluate(b, catalog, parameters).RemainingTonnage >= 0f;
+
+        // Give up speed only while less than half the usual armour fits.
+        float lowest = speedKnots * 0.6f;
+        for (float speed = speedKnots; speed >= lowest; speed -= 0.5f)
+        {
+            if (!Fits(Design(limit * 0.5f, speed))) continue;
+            float belt = limit;
+            while (belt > limit * 0.5f && !Fits(Design(belt, speed))) belt -= 0.25f;
+            return Design(MathF.Max(belt, limit * 0.5f), speed);
+        }
+        for (float belt = limit * 0.5f; belt > 0f; belt -= 0.25f)
+        {
+            if (Fits(Design(belt, lowest))) return Design(belt, lowest);
+        }
+        return Design(0f, lowest);
+    }
+
+    public static BattleShipSpec ToBattleSpec(OutfittedShip ship, ShipBlueprint design, ShipCatalog catalog, TorpedoTech torpedo, int side, string? name = null)
+    {
+        if (!catalog.ShipTypes.TryGetValue(ship.Hull.Params.ShipType, out var type))
+            throw new ArgumentException($"Hull '{ship.Hull.Name}' has no known ship type.", nameof(ship));
+        var (min, max) = Citadel(ship);
+        return new BattleShipSpec(name ?? ship.Hull.DisplayName, side, type, design.TargetDisplacementTons, ship.HullModel.Size.Z, ship.HullModel.Size.X,
+            design.DesignSpeedKnots, design.Armor, min, max,
+            Guns(ship, catalog, design.Tech.WeaponDamageBonus).Select(g => g.Spec).ToArray())
+        {
+            Survivability = design.Survivability / 4f,
+            GunDamageReceived = design.Tech.GunDamageReceived,
+            Torpedoes = ship.Fittings.Where(f => f.Role == FittingRole.Torpedo).Select(f => Launcher(f, torpedo)).ToArray(),
+        };
+    }
+
+    /// <summary>The ship's guns in battle order, each with the fitting that shows it.</summary>
+    public static IReadOnlyList<(BattleGunSpec Spec, ShipFitting Fitting)> Guns(OutfittedShip ship, ShipCatalog catalog, float weaponDamageBonus = 1f)
+    {
+        var guns = new List<(BattleGunSpec, ShipFitting)>();
+        foreach (var f in ship.Fittings)
+        {
+            if (f.Role is not (FittingRole.MainGun or FittingRole.SecondaryGun or FittingRole.Casemate)) continue;
+            string key = ((int)MathF.Round(f.Part.CaliberInches)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!catalog.Guns.TryGetValue(key, out var gun)) continue;
+            float caliberInches = f.Part.Caliber > 25f ? f.Part.Caliber / 25.4f : f.Part.CaliberInches;
+            gun = catalog.ResolveGun(gun, caliberInches);
+            float arc = f.Role switch { FittingRole.MainGun => MainGunArc, FittingRole.Casemate => CasemateArc, _ => SideGunArc };
+            guns.Add((new BattleGunSpec(f.Part.DisplayName, gun, Grade(ship.Hull), Math.Max(1, f.Part.Barrels), f.Role == FittingRole.MainGun,
+                f.Position.X, f.Position.Z, Yaw(f), arc) { WeaponDamageBonus = weaponDamageBonus }, f));
+        }
+        return guns;
+    }
+
+    public static float Yaw(ShipFitting fitting) => MathF.Atan2(fitting.World.M31, fitting.World.M33) * 180f / MathF.PI;
+
+    private static TorpedoTubeSpec Launcher(ShipFitting f, TorpedoTech tech) =>
+        new(f.Part.DisplayName, f.Position.X, f.Position.Z, f.Position.X < -0.5f ? -90f : 90f,
+            TorpedoArc, Math.Max(1, f.Part.Barrels), tech.SpeedKnots, tech.RangeMeters)
+        {
+            DamageMod = tech.DamageMod, DudMod = tech.DudMod, AccuracyMod = tech.AccuracyMod, BothSides = MathF.Abs(f.Position.X) < 0.5f,
+        };
+}

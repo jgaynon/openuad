@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using OpenUad.Assets;
+using OpenUad.Core;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Core.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    private static int Main()
+    {
+        Run("ResearchEngine computes 5-factor speed and fixes level >= 10 lexicographical prereq bug", TestResearchEngine);
+        Run("EconomyEngine keeps single-source-of-truth expenses and applies AI difficulty multipliers", TestEconomyEngine);
+        Run("DiplomacyEngine reads literal-space peace_enemy_vp_ratio and clamps 0-turn cooldown when enabled", TestDiplomacyEngine);
+        Run("CampaignSimulation runs 24 deterministic turns with fixed turn-12 duration and peace triggers", Test24TurnSimulation);
+        Run("CampaignFactory bootstraps full synthetic campaign from CSV tables and runs 12 turns", TestCampaignFactorySynthetic);
+        Run("CampaignFactory bootstraps real local DIP 1.3.6 HF1 campaign and runs 24 turns if present", TestCampaignFactoryRealDipIfPresent);
+        Run("CampaignSimulation runs 24 turns using real Steam resources.assets vanilla params if present", TestWithRealVanillaParamsIfPresent);
+        Run("ShipDesignEvaluator computes displacement, armor, propulsion, and validates mount constraints", TestShipDesignEvaluator);
+        Run("ShipCatalog loads real local DIP 1.3.6 HF1 parts, guns, components, hullData, and 36k+ mounts if present", TestShipCatalogRealDipIfPresent);
+
+        foreach (var (name, body) in ShipDesignTests.All().Concat(BattleTests.All()).Concat(BattleCaptureParityTests.All()).Concat(BattleReplayTests.All()).Concat(FleetBattleTests.All()).Concat(CampaignSaveTests.All())) Run(name, body);
+
+        Console.WriteLine($"OpenUad.Core.Tests: {_passed} passed, {_failed} failed");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static void Run(string name, Action body)
+    {
+        try
+        {
+            body();
+            _passed++;
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.Error.WriteLine($"FAIL {name}: {ex.Message}");
+        }
+    }
+
+    private static void Assert(bool cond, string msg)
+    {
+        if (!cond) throw new Exception(msg);
+    }
+
+    private static void TestResearchEngine()
+    {
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["research_progress_base"] = "1.0",
+            ["research_budget_mod_min"] = "0.5",
+            ["research_budget_mod_max"] = "1.5",
+            ["tech_budget_max"] = "20.0",
+        });
+
+        var nation = new NationState("britain", "Britain", isHuman: true, 1000, 1_000_000) { TechBudgetPercent = 10f };
+        // Completed levels 1..10 in "hulls"
+        for (int lv = 1; lv <= 10; lv++)
+        {
+            nation.Technologies.Add(new TechState($"hull_{lv}", "hulls", 1900, lv, progress: 100f));
+        }
+        var dependent = new TechState("armor_11", "armor", 1900, 1, prerequisiteType: "hulls", prerequisiteLevel: 10);
+        nation.Technologies.Add(dependent);
+
+        // Vanilla bug mode: "9" sorts > "10" lexicographically, blocking level 10 prereq
+        Assert(!ResearchEngine.IsPrerequisiteMet(nation, dependent, fixNumericMax: false),
+            "Vanilla lex-max mode should reproduce level-10 prereq stall");
+        // OpenUAD fixed mode: numeric max 10 >= 10 succeeds
+        Assert(ResearchEngine.IsPrerequisiteMet(nation, dependent, fixNumericMax: true),
+            "Fixed numeric-max mode must allow level-10 prereq");
+
+        float speedBase = ResearchEngine.ComputeMonthlySpeed(nation, dependent, 1900, 0, 1_000_000, ps);
+        Assert(speedBase > 0f, $"Expected positive research speed, got {speedBase}");
+
+        nation.TechBudgetPercent = 20f;
+        float speedHighBudget = ResearchEngine.ComputeMonthlySpeed(nation, dependent, 1900, 0, 1_000_000, ps);
+        Assert(speedHighBudget > speedBase, "Higher tech budget must increase research speed");
+    }
+
+    private static void TestEconomyEngine()
+    {
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["ai_difficulty_hard_income_multiplier"] = "1.5",
+            ["ai_difficulty_hard_tech_multiplier"] = "1.25",
+            ["tr_capacity_cost"] = "0.02",
+        });
+        var diff = EconomyEngine.ReadDifficultyMultipliers(CampaignDifficulty.Hard, ps);
+        Assert(Math.Abs(diff.AiIncome - 1.5f) < 1e-5f && Math.Abs(diff.AiResearch - 1.25f) < 1e-5f, "Hard multipliers mismatch");
+
+        var ai = new NationState("germany", "Germany", isHuman: false, 5000, 120_000)
+        {
+            ShipMaintenanceExpense = 1000,
+        };
+        var bd = EconomyEngine.ComputeMonthlyBreakdown(ai, ps, diff.AiIncome);
+        Assert(Math.Abs(bd.MonthlyBudget - 15_000.0) < 1e-3, $"Expected 15,000 AI monthly budget, got {bd.MonthlyBudget}");
+        double manualSum = bd.TechExpense + bd.IntelExpense + bd.TrainingExpense + bd.ShipyardExpense +
+                           bd.TransportExpense + bd.ShipMaintenanceExpense + bd.ShipBuildingExpense +
+                           bd.ShipRepairExpense + bd.ShipCommissioningExpense + bd.ShipRefitExpense +
+                           bd.AmmunitionExpense + bd.FuelExpense;
+        Assert(Math.Abs(bd.TotalExpenses - manualSum) < 1e-6, "TotalExpenses must match sum of breakdown items exactly");
+        Assert(Math.Abs(bd.NetMonthlyIncome - (bd.MonthlyBudget - bd.TotalExpenses)) < 1e-6, "NetMonthlyIncome mismatch");
+    }
+
+    private static void TestDiplomacyEngine()
+    {
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["peace_min_vp_difference"] = "10000",
+            ["peace_enemy_vp_ratio "] = "3.0",
+            ["peace_vp_sum_prolonged_war"] = "150000",
+            ["peace_event_cooldown_turns_rnd_max"] = "12",
+        });
+
+        var rel = new DiplomaticRelation("britain", "germany")
+        {
+            AtWar = true,
+            VictoryPointsA = 25_000,
+            VictoryPointsB = 10_000, // ratio = 2.5 < 3.0 -> not decisive yet
+        };
+        Assert(DiplomacyEngine.EvaluatePeaceEligibility(rel, ps) == PeaceTriggerReason.None,
+            "Ratio 2.5 must not trigger decisive peace when peace_enemy_vp_ratio  = 3.0");
+
+        rel.VictoryPointsA = 31_000; // ratio = 3.1 >= 3.0, diff = 21,000 >= 10,000
+        Assert(DiplomacyEngine.EvaluatePeaceEligibility(rel, ps) == PeaceTriggerReason.DecisiveVictory,
+            "Ratio 3.1 + diff 21k must trigger decisive peace");
+
+        // Verify FixPeaceCooldownMinOne clamps 0 to 1 across many rolls
+        var rng = new Random(42);
+        var fixedRules = new OpenUadRuleset(FixPeaceCooldownMinOne: true);
+        for (int i = 0; i < 200; i++)
+        {
+            int cd = DiplomacyEngine.RollDeclinedPeaceCooldown(rng, ps, fixedRules);
+            Assert(cd >= 1 && cd < 12, $"Fixed cooldown out of range: {cd}");
+        }
+    }
+
+    private static void Test24TurnSimulation()
+    {
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["research_progress_base"] = "15.0",
+            ["blockader_vp_per_turn"] = "2000",
+            ["peace_min_vp_difference"] = "10000",
+            ["peace_enemy_vp_ratio "] = "2.0",
+        });
+
+        var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, ps, new OpenUadRuleset());
+        var uk = new NationState("britain", "Britain", isHuman: true, 100_000, 1_200_000);
+        uk.Technologies.Add(new TechState("boiler_1", "engines", 1900, 1, cost: 1f));
+        var de = new NationState("germany", "Germany", isHuman: false, 80_000, 1_000_000);
+        sim.Nations.Add(uk);
+        sim.Nations.Add(de);
+        sim.Provinces.Add(new ProvinceState("home_uk", "britain", 10_000_000));
+        sim.Relations.Add(new DiplomaticRelation("britain", "germany") { AtWar = true, ABlockadesB = true });
+
+        TurnSummary? turn12 = null;
+        bool sawPeace = false;
+        bool sawTech = false;
+        for (int t = 1; t <= 24; t++)
+        {
+            var snap = sim.NextTurn();
+            if (t == 12) turn12 = snap;
+            if (snap.PeaceTriggers.Count > 0) sawPeace = true;
+            if (snap.Nations.Any(n => n.CompletedTechs.Contains("boiler_1"))) sawTech = true;
+        }
+
+        Assert(turn12 is not null && turn12.FormattedDuration == "1 years, 0 months",
+            $"Expected fixed turn-12 duration '1 years, 0 months', got '{turn12?.FormattedDuration}'");
+        Assert(sawPeace, "Blockade VP should trigger peace eligibility within 24 turns");
+        Assert(sawTech, "boiler_1 should complete within 24 turns");
+        Assert(sim.CurrentTurn == 24 && sim.CurrentDate == new DateTime(1902, 1, 1), "Expected Jan 1902 at turn 24");
+    }
+
+    private static void TestCampaignFactorySynthetic()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "openuad-factory-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            File.WriteAllText(Path.Combine(tmp, "params.csv"), "name,value\nresearch_progress_base,2.0\ncash_start_part,0.5\n");
+            File.WriteAllText(Path.Combine(tmp, "players.csv"),
+                "name,enabled,nameUi,type,nation_base_income\n" +
+                "britain,,Britain,major,1000000\n" +
+                "germany,,Germany,major,900000\n" +
+                "minor_x,,MinorX,minor,100000\n");
+            File.WriteAllText(Path.Combine(tmp, "provinces.csv"),
+                "@name,controller,controller_1900,population,development\n" +
+                "default,,,,\n" +
+                "london,britain,britain,8000000,5\n" +
+                "berlin,germany,germany,6000000,5\n");
+            File.WriteAllText(Path.Combine(tmp, "technologies.csv"),
+                "name,type,year,difficulty\n" +
+                "hull_1890,hulls,1890,1\n" +
+                "hull_1905,hulls,1905,1\n");
+            File.WriteAllText(Path.Combine(tmp, "relationMatrix.csv"),
+                "name,britain,germany\n" +
+                "britain,,-40;-60;-80;-10;-20;-95\n" +
+                "germany,-40;-60;-80;-10;-20;-95,\n");
+
+            var data = ModOverlayLoader.Load(tmp, Array.Empty<ModLayerSpec>());
+            var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal);
+            Assert(sim.Nations.Count == 2, $"Expected 2 major nations, got {sim.Nations.Count}");
+            Assert(sim.Provinces.Count == 2, $"Expected 2 provinces, got {sim.Provinces.Count}");
+            Assert(sim.Relations.Count == 1 && Math.Abs(sim.Relations[0].Tension - (-60f)) < 1e-4f, "the 1900 relation score is -60, as the save stores it");
+            Assert(sim.Nations[0].Technologies.First(t => t.Id == "hull_1890").IsResearched, "1890 tech must start researched in 1900");
+            Assert(!sim.Nations[0].Technologies.First(t => t.Id == "hull_1905").IsResearched, "1905 tech must not start researched in 1900");
+
+            for (int t = 0; t < 12; t++) sim.NextTurn();
+            Assert(sim.Nations[0].Technologies.First(t => t.Id == "hull_1905").Progress > 0f, "1905 tech must advance");
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    private static void TestCampaignFactoryRealDipIfPresent()
+    {
+        string? dir = AppContext.BaseDirectory;
+        string? dipMods = null;
+        for (int i = 0; i < 8 && dir is not null; i++)
+        {
+            string cand = Path.Combine(dir, "testdata", "iso-dip", "game", "Mods");
+            if (Directory.Exists(cand)) { dipMods = cand; break; }
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+        if (dipMods is null) return;
+
+        var data = ModOverlayLoader.Load(null, new[] { new ModLayerSpec("dip", dipMods) });
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal);
+        Assert(sim.Nations.Count >= 8, $"Expected >= 8 DIP major nations, got {sim.Nations.Count}");
+        Assert(sim.Provinces.Count >= 50, $"Expected >= 50 DIP provinces, got {sim.Provinces.Count}");
+        Assert(sim.Nations[0].Technologies.Count >= 200, $"Expected >= 200 DIP technologies, got {sim.Nations[0].Technologies.Count}");
+        for (int t = 0; t < 24; t++)
+        {
+            var snap = sim.NextTurn();
+            Assert(snap.Nations.All(n => double.IsFinite(n.Cash)), "All DIP nation cash values must stay finite");
+        }
+    }
+
+    private static void TestWithRealVanillaParamsIfPresent()
+    {
+        string resPath = Path.Combine(
+            UadInstallLocator.DefaultSteamPath,
+            "Ultimate Admiral Dreadnoughts_Data",
+            "resources.assets");
+        if (!File.Exists(resPath))
+        {
+            return; // Skip cleanly in CI
+        }
+
+        using var assets = UnityAssetsReader.Open(resPath);
+        byte[]? paramsBytes = assets.TryReadTextAssetBytes("params");
+        Assert(paramsBytes is not null, "params missing from resources.assets");
+        var ps = ParamStore.FromTable(UadCsvParser.ParseVanilla("params", paramsBytes!, "params.csv"));
+
+        var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, ps);
+        var uk = new NationState("britain", "Britain", isHuman: true, 500_000, 10_000_000);
+        uk.Technologies.Add(new TechState("hull_1", "hulls", 1900, 1, cost: 1f));
+        sim.Nations.Add(uk);
+        for (int t = 0; t < 24; t++)
+        {
+            var snap = sim.NextTurn();
+            Assert(double.IsFinite(snap.Nations[0].Cash), "Cash must stay finite");
+        }
+        Assert(uk.Technologies[0].Progress > 0f, "Research must advance using real vanilla params.csv");
+    }
+
+    private static void TestShipDesignEvaluator()
+    {
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["crew_weight_max"] = "0.1",
+        });
+
+        var catalog = new ShipCatalog(
+            parts: new Dictionary<string, PartSpec>
+            {
+                ["bb_hull_1"] = new("bb_hull_1", "hull", "bb_hull_1", 5000f, 1_000_000f, 600f, 0f, 0, 10000f, 20000f, 14f) { HullWeightRatio = 0.25f, Params = PartParams.Parse("type(bb)") },
+                ["turret_12"] = new("turret_12", "barbette", "turret_12", 450f, 120_000f, 40f, 12f, 2, 0f, 0f, 0f),
+                ["funnel_1"] = new("funnel_1", "funnel", "funnel_1", 120f, 25_000f, 10f, 0f, 0, 0f, 0f, 0f),
+            },
+            guns: new Dictionary<string, GunSpec>(),
+            components: new Dictionary<string, ComponentSpec>
+            {
+                ["main_engine_1"] = new("main_engine_1", "engine", 150f),
+            },
+            hullData: new Dictionary<string, HullDataSpec>(),
+            mounts: new Dictionary<string, MountSpec>
+            {
+                ["bb_hull_1/1"] = new("bb_hull_1/1", "bb_hull_1", 1, true, 0f, 4f, 20f, 0f, "center",
+                    new HashSet<string> { "barbette" }, 8f, 14f, 1, 3, new HashSet<string> { "check_all" }, 0f, 0f),
+                ["bb_hull_1/2"] = new("bb_hull_1/2", "bb_hull_1", 2, true, 0f, 5f, 0f, 0f, "center",
+                    new HashSet<string> { "funnel" }, 0f, 0f, 0, 0, new HashSet<string> { "check_all" }, 0f, 0f),
+            })
+        {
+            ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = new("bb", "Battleship", 1.1f, 2.6f, 0.00016f, 3.5f, 15f, 39f, 0f) },
+        };
+
+        var validBp = new ShipBlueprint(
+            Name: "HMS Dreadnought",
+            HullPartName: "bb_hull_1",
+            TargetDisplacementTons: 18000f,
+            DesignSpeedKnots: 21f,
+            Armor: new ArmorScheme(BeltInches: 11f, BeltExtendedInches: 4f, DeckInches: 3f, DeckExtendedInches: 1.5f),
+            ComponentNames: new[] { "main_engine_1" },
+            PlacedParts: new[]
+            {
+                new PlacedPart("bb_hull_1/1", "turret_12"),
+                new PlacedPart("bb_hull_1/2", "funnel_1"),
+            });
+
+        var okRes = ShipDesignEvaluator.Evaluate(validBp, catalog, ps);
+        Assert(okRes.IsValid, $"Expected valid blueprint, got issues: {string.Join(", ", okRes.Issues.Select(i => i.Code))}");
+        Assert(okRes.RemainingTonnage > 0f && okRes.ArmorWeightTons > 0f && okRes.PropulsionWeightTons > 0f,
+            "Expected positive remaining tonnage, armor weight, and propulsion weight");
+
+        // Invalid blueprint: wrong mount type + caliber above mount max + duplicate mount
+        var badBp = validBp with
+        {
+            PlacedParts = new[]
+            {
+                new PlacedPart("bb_hull_1/1", "turret_12", CaliberOverride: 16f, BarrelsOverride: 4),
+                new PlacedPart("bb_hull_1/1", "funnel_1"),
+            },
+        };
+        var badRes = ShipDesignEvaluator.Evaluate(badBp, catalog, ps);
+        var codes = badRes.Issues.Select(i => i.Code).ToHashSet();
+        Assert(!badRes.IsValid, "Invalid blueprint must fail validation");
+        Assert(codes.Contains("duplicate-mount"), "Must catch duplicate-mount");
+        Assert(codes.Contains("mount-type-mismatch"), "Must catch mount-type-mismatch");
+        Assert(codes.Contains("caliber-above-mount-max"), "Must catch caliber-above-mount-max");
+        Assert(codes.Contains("barrels-above-mount-max"), "Must catch barrels-above-mount-max");
+        Assert(codes.Contains("caliber-exceeds-hull"), "Must catch caliber-exceeds-hull");
+    }
+
+    private static void TestShipCatalogRealDipIfPresent()
+    {
+        string? dir = AppContext.BaseDirectory;
+        string? dipMods = null;
+        for (int i = 0; i < 8 && dir is not null; i++)
+        {
+            string cand = Path.Combine(dir, "testdata", "iso-dip", "game", "Mods");
+            if (Directory.Exists(cand)) { dipMods = cand; break; }
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+        if (dipMods is null) return;
+
+        var data = ModOverlayLoader.Load(null, new[] { new ModLayerSpec("dip", dipMods) });
+        var catalog = ShipCatalog.FromGameData(data);
+        Assert(catalog.Parts.Count >= 500, $"Expected >= 500 DIP parts, got {catalog.Parts.Count}");
+        Assert(catalog.Guns.Count >= 30, $"Expected >= 30 DIP guns, got {catalog.Guns.Count}");
+        Assert(catalog.Components.Count >= 100, $"Expected >= 100 DIP components, got {catalog.Components.Count}");
+        Assert(catalog.HullData.Count >= 200, $"Expected >= 200 DIP hullData, got {catalog.HullData.Count}");
+        Assert(catalog.Mounts.Count >= 35000, $"Expected >= 35,000 DIP mounts, got {catalog.Mounts.Count}");
+    }
+}

@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace OpenUad.Data;
+
+/// <summary>
+/// Typed parameter store backed by <c>params.csv</c> with exact byte-for-byte key matching
+/// (preserving genuine vanilla keys with literal spaces such as <c>"peace_enemy_vp_ratio "</c>
+/// and <c>"tension_ vs_enemyofally"</c>).
+/// </summary>
+public sealed class ParamStore
+{
+    private readonly Dictionary<string, string> _values;
+
+    public ParamStore(IReadOnlyDictionary<string, string> values)
+    {
+        _values = new Dictionary<string, string>(values, StringComparer.Ordinal);
+    }
+
+    public static ParamStore FromTable(CsvTable paramsTable)
+    {
+        var map = new Dictionary<string, string>(paramsTable.Rows.Count, StringComparer.Ordinal);
+        foreach (string key in paramsTable.Order)
+        {
+            string? val = paramsTable.GetCell(key, "value");
+            if (val is not null)
+            {
+                map[key] = val;
+            }
+        }
+        return new ParamStore(map);
+    }
+
+    public int Count => _values.Count;
+
+    public bool ContainsKey(string key) => _values.ContainsKey(key);
+
+    public bool TryGetRaw(string key, out string value) => _values.TryGetValue(key, out value!);
+
+    public float GetFloat(string key, float fallback)
+    {
+        if (_values.TryGetValue(key, out string? raw) &&
+            !string.IsNullOrWhiteSpace(raw) &&
+            float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) &&
+            float.IsFinite(parsed))
+        {
+            return parsed;
+        }
+        return fallback;
+    }
+
+    public int GetInt(string key, int fallback)
+    {
+        if (_values.TryGetValue(key, out string? raw) && !string.IsNullOrWhiteSpace(raw))
+        {
+            string trimmed = raw.Trim();
+            if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int i))
+            {
+                return i;
+            }
+            if (float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) &&
+                float.IsFinite(f))
+            {
+                return (int)f;
+            }
+        }
+        return fallback;
+    }
+
+    public bool GetBool(string key, bool fallback)
+    {
+        if (!_values.TryGetValue(key, out string? raw) || string.IsNullOrWhiteSpace(raw))
+        {
+            return fallback;
+        }
+        string trimmed = raw.Trim();
+        if (trimmed is "1" || trimmed.Equals("true", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("t", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("y", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (trimmed is "0" or "-" || trimmed.Equals("false", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("f", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("n", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return fallback;
+    }
+
+    public string GetString(string key, string fallback = "") =>
+        _values.TryGetValue(key, out string? raw) ? raw : fallback;
+}

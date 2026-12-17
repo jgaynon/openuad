@@ -1,0 +1,67 @@
+# OpenUAD Godot 4 (.NET / C#) Client
+
+Visual frontend for **OpenUAD**, directly referencing `OpenUad.Core`, `OpenUad.Data`, and `OpenUad.Assets` (zero redistributed game assets).
+
+## Prerequisites
+
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for the client (Godot 4.8 targets `net10.0`); the engine-agnostic libraries stay on .NET 8
+- **Godot 4.8 (.NET edition)** — install on Windows via:
+  ```powershell
+  winget install GodotEngine.GodotEngine.Mono
+  ```
+
+## Build & Run
+
+Verify C# compilation from the repository root (works even without Godot installed):
+
+```powershell
+dotnet build src/OpenUad.Client.Godot/OpenUad.Client.Godot.csproj
+```
+
+Open `src/OpenUad.Client.Godot/project.godot` in **Godot 4 (.NET)** and press **F5** to launch the Campaign Overview, Research & Finances view, and live 3D Ship Constructor preview.
+
+On Windows with the WinGet Mono package, launch through the repo script instead of `godot` on PATH: the WinGet symlinks in `%LOCALAPPDATA%\Microsoft\WinGet\Links` make Godot's .NET bridge stall after ".NET: Initializing module..." because it looks for its `GodotSharp` folder next to the unresolved executable path. `scripts/run_godot.ps1` resolves the symlink and runs the real console executable:
+
+```powershell
+.\scripts\run_godot.ps1 --path src\OpenUad.Client.Godot -- --screenshot shots\client.png --demo-hull
+```
+
+### Ship constructor
+
+The client opens the local Steam `resources.assets` and builds each hull from the game's own prefabs: bow, stern and as many midsections as the displacement calls for, with the game's materials and textures. It then places a default outfit of guns, barbettes, towers, funnels, torpedo launchers and casemates on the prefab's mount points. Nothing is copied into the repository; everything is decoded in memory.
+
+Mount positions, calibre limits, footprints, part weights and prices come from the game. The game has no
+separate mount table, so the mounts are read from the prefabs. Which part goes where is OpenUAD's own rule,
+not the game's auto-designer.
+
+The statistics use the game's weight and cost model; see
+[docs/RESEARCH-EVIDENCE.md](../../docs/RESEARCH-EVIDENCE.md) for where the full evidence lives.
+
+### Fleet and battles
+
+The Fleet & Battles tab gives the player nation and one rival a small fleet of real outfitted hulls. Press
+**Fight next battle** to resolve a battle between them with `BattleResolver`; sunk ships leave the fleet, survivors
+lose condition and the log lists the outcome. The same battle also runs inside campaign turns when
+`CampaignSimulation.BattleRules` is set.
+
+### Battle
+
+Pick two hulls, a range and a seed, then start the battle. Drag to orbit and scroll to zoom. The same ships, range and seed always give the same battle. Penetration, hit chance, damage, fire and flooding follow the game's rules (see [docs/RESEARCH-EVIDENCE.md](../../docs/RESEARCH-EVIDENCE.md)); ship handling, aiming progress and where a shell lands are OpenUAD's own rules.
+
+### Command line
+
+Put these after `--`:
+
+| Option | Effect |
+| --- | --- |
+| `--hull NAME` | Select a hull by its `parts.csv` name |
+| `--tonnage N` | Set the displacement |
+| `--camera DEG` | Set the camera angle |
+| `--bare-hull` | Hide the fitted parts |
+| `--demo-hull` | Use the stand-in that needs no game files |
+| `--battle FIRST:SECOND` | Open a battle between two hulls |
+| `--battle-range M`, `--battle-seed N` | Set the opening range and the seed |
+| `--battle-time S` | Run this many seconds before showing the battle |
+| `--battle-view 0`, `1` or `2` | Follow the first ship, the second ship or both |
+| `--screenshot PATH` | Save a screenshot and quit |
+| `--tab TEXT` | With `--screenshot`, show the tab whose name contains TEXT (e.g. `Fleet`) |
