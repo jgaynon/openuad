@@ -218,7 +218,7 @@ public sealed partial class CampaignSimulation
         // 4. Repairs at the end of the month. Fleets in the patrol area must return to port.
         foreach (var nation in Nations)
         {
-            if (FleetTheatre?.StationFor(nation.Id)?.Position == FleetPosition.PatrolArea) continue;
+            if (FleetTheatre?.StationFor(nation.Id) is { Position: not FleetPosition.HomePort }) continue;
             for (int i = 0; i < nation.Fleet.Count; i++)
             {
                 var ship = nation.Fleet[i];

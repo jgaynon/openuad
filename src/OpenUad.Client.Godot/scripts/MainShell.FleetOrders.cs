@@ -64,19 +64,28 @@ public partial class MainShell
         }
 
         _fleetOrders.Show();
-        _fleetPosition.Text = station.Position == FleetPosition.HomePort
-            ? $"Your fleet is at {station.HomePort}" : $"Your fleet is patrolling the {theatre.PatrolArea}";
-        _queuedFleetOrder.Text = station.PendingOrder switch
-        {
-            FleetOrder.Patrol => $"Next turn · Patrol the {theatre.PatrolArea}",
-            FleetOrder.ReturnToPort => $"Next turn · Return to {station.HomePort}",
-            _ => "",
-        };
+        _fleetPosition.Text = FleetLocationText(theatre, station);
+        _queuedFleetOrder.Text = FleetRouteText(theatre, station);
         _queuedFleetOrder.Visible = station.PendingOrder is not null;
-        _patrolFleet.Text = $"Patrol the {theatre.PatrolArea}";
+        _patrolFleet.Text = $"Patrol {theatre.Map.FindPlace(station.PatrolAreaId!)!.Name}";
         _patrolFleet.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.Patrol);
         _returnFleet.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.ReturnToPort);
         _cancelFleetOrder.Visible = station.PendingOrder is not null;
         _cancelFleetOrder.Disabled = !_sim.CanSetFleetOrder(player.Id, null);
     }
+
+    private static string FleetLocationText(FleetTheatre theatre, FleetStation station) => station.Position switch
+    {
+        FleetPosition.HomePort => $"At {station.HomePort}",
+        FleetPosition.PatrolArea => $"Patrolling {theatre.Map.FindPlace(station.LocationId!)!.Name}",
+        _ => $"Underway from {theatre.Map.FindPlace(station.LocationId!)!.Name}",
+    };
+
+    private static string FleetRouteText(FleetTheatre theatre, FleetStation station)
+    {
+        if (station.Route is not { } order || theatre.RemainingRoute(station) is not { } route) return "";
+        return $"{theatre.Map.FindPlace(order.DestinationId)!.Name} · {TravelTime(route.Months)} remaining";
+    }
+
+    private static string TravelTime(long months) => months == 1 ? "1 month" : $"{months} months";
 }

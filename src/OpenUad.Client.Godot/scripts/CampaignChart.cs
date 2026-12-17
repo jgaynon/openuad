@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using Godot;
+using OpenUad.Core;
+
+namespace OpenUad.Client.Godot;
+
+/// <summary>Geographic chart. Projection and viewport never affect route timing.</summary>
+public partial class CampaignChart : Control
+{
+    private static readonly Color Water = new("#142638");
+    private static readonly Color Grid = new("#304656");
+    private static readonly Color Land = new("#364d53");
+    private static readonly Color Coast = new("#587077");
+    private static readonly Color RouteColor = new("#7a919b");
+    private static readonly Color SelectedRoute = new("#80e1d1");
+    private static readonly Color Port = new("#e3c281");
+    private static readonly Color Rival = new("#e59481");
+    private static readonly Color Ink = new("#edf6fa");
+    private static readonly Lazy<Vector2[][]> Coastline = new(ReadLand);
+    private readonly List<Vector2[]> _visibleLand = new();
+    private CampaignMap? _map;
+    private FleetTheatre? _theatre;
+    private string? _playerId;
+    private string? _selected;
+    private SeaRoute? _route;
+    private bool _world;
+    private bool _landDirty = true;
+    private Rect2 _geography;
+    private Rect2 _chart;
+
+    public event Action<string>? PlaceSelected;
+
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Stop;
+        Resized += () => { _landDirty = true; QueueRedraw(); };
+    }
+
+    public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route, bool world)
+    {
+        if (!ReferenceEquals(_map, theatre?.Map) || _world != world) _landDirty = true;
+        _theatre = theatre;
+        _map = theatre?.Map;
+        _playerId = playerId;
+        _selected = selected;
+        _route = route;
+        _world = world;
+        QueueRedraw();
+    }
+
+    public override void _GuiInput(InputEvent input)
+    {
+        if (_world || _map is null || input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click)
+            return;
+        const float hitRadius = 24;
+        var place = _map.Places.MinBy(p => Project(p).DistanceSquaredTo(click.Position));
+        if (place is not null && Project(place).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
+        {
+            PlaceSelected?.Invoke(place.Id);
+            AcceptEvent();
+        }
+    }
+
+    public override void _Draw()
+    {
+        DrawRect(new Rect2(Vector2.Zero, Size), Water);
+        if (_landDirty) PrepareChart();
+        if (_chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
+        DrawGrid();
+        foreach (var land in _visibleLand)
+        {
+            DrawColoredPolygon(land, Land);
+            DrawPolyline(land.Append(land[0]).ToArray(), Coast, 1f, true);
+        }
+        if (_map is { } map)
+        {
+            foreach (var link in map.Passages)
+                DrawPolyline(ProjectPassage(map, link), RouteColor, 1.3f, true);
+            if (_route is not null)
+                foreach (var leg in _route.Legs)
+                    DrawPolyline(ProjectPassage(map, leg), SelectedRoute, 3f, true);
+            foreach (var place in map.Places) DrawPlace(place);
+            DrawFleets(map);
+        }
+        DrawRect(_chart, Grid, false, 1f);
+    }
+
+    private void PrepareChart()
+    {
+        _landDirty = false;
+        _visibleLand.Clear();
+        _geography = _world || _map is null ? new Rect2(-180, -73, 360, 157) : RegionalBounds(_map);
+        var available = Size - new Vector2(24, 24);
+        if (available.X < 1 || available.Y < 1)
+        {
+            _chart = new Rect2();
+            return;
+        }
+        float scaleLongitude = MathF.Cos(Mathf.DegToRad(_geography.GetCenter().Y));
+        var proportion = new Vector2(_geography.Size.X * scaleLongitude, _geography.Size.Y);
+        var size = proportion * MathF.Min(available.X / proportion.X, available.Y / proportion.Y);
+        _chart = new Rect2((Size - size) * 0.5f, size);
+        Vector2[] clip = { _chart.Position, new(_chart.End.X, _chart.Position.Y), _chart.End, new(_chart.Position.X, _chart.End.Y) };
+        foreach (var polygon in Coastline.Value)
+        {
+            if (!polygon.Any(p => _geography.HasPoint(p)) && !Bounds(polygon).Intersects(_geography)) continue;
+            var projected = polygon.Select(Project).ToArray();
+            foreach (var clipped in Geometry2D.IntersectPolygons(projected, clip))
+                if (clipped.Length >= 3) _visibleLand.Add(clipped);
+        }
+    }
+
+    private static Rect2 RegionalBounds(CampaignMap map)
+    {
+        var region = Bounds(map.Places.Select(p => new Vector2((float)p.Longitude, (float)p.Latitude)));
+        var center = region.GetCenter();
+        var extent = new Vector2(MathF.Min(360, MathF.Max(12, region.Size.X + 7)),
+            MathF.Min(180, MathF.Max(9, region.Size.Y + 7)));
+        return new Rect2(Mathf.Clamp(center.X - extent.X * 0.5f, -180, 180 - extent.X),
+            Mathf.Clamp(center.Y - extent.Y * 0.5f, -90, 90 - extent.Y), extent.X, extent.Y);
+    }
+
+    private static Rect2 Bounds(IEnumerable<Vector2> coordinates)
+    {
+        using var enumerator = coordinates.GetEnumerator();
+        enumerator.MoveNext();
+        var bounds = new Rect2(enumerator.Current, Vector2.Zero);
+        while (enumerator.MoveNext()) bounds = bounds.Expand(enumerator.Current);
+        return bounds;
+    }
+
+    private Vector2 Project(CampaignPlace place) => Project(new Vector2((float)place.Longitude, (float)place.Latitude));
+    private Vector2 Project(Vector2 point) => _chart.Position + _chart.Size * new Vector2(
+        (point.X - _geography.Position.X) / _geography.Size.X, (_geography.End.Y - point.Y) / _geography.Size.Y);
+
+    private Vector2[] ProjectPassage(CampaignMap map, SeaPassage passage)
+    {
+        var from = Project(map.FindPlace(passage.FromId)!);
+        var to = Project(map.FindPlace(passage.ToId)!);
+        return passage.Bend is { } bend
+            ? new[] { from, Project(new Vector2((float)bend.Longitude, (float)bend.Latitude)), to }
+            : new[] { from, to };
+    }
+
+    private void DrawGrid()
+    {
+        int interval = _world ? 30 : 2;
+        for (float x = MathF.Ceiling(_geography.Position.X / interval) * interval; x < _geography.End.X; x += interval)
+            DrawLine(Project(new Vector2(x, _geography.Position.Y)), Project(new Vector2(x, _geography.End.Y)), Grid);
+        for (float y = MathF.Ceiling(_geography.Position.Y / interval) * interval; y < _geography.End.Y; y += interval)
+            DrawLine(Project(new Vector2(_geography.Position.X, y)), Project(new Vector2(_geography.End.X, y)), Grid);
+    }
+
+    private void DrawPlace(CampaignPlace place)
+    {
+        var point = Project(place);
+        var color = place.Kind == CampaignPlaceKind.Port ? Port : Ink;
+        if (place.Id == _selected) DrawArc(point, 12, 0, Mathf.Tau, 28, SelectedRoute, 2, true);
+        if (place.Kind == CampaignPlaceKind.Port)
+            DrawRect(new Rect2(point - new Vector2(4, 4), new Vector2(8, 8)), color);
+        else
+            DrawCircle(point, 5, color);
+        if (!_world || place.Id == _selected)
+            DrawString(GetThemeDefaultFont(), point + new Vector2(10, -10), place.Name, fontSize: 15, modulate: color);
+    }
+
+    private void DrawFleets(CampaignMap map)
+    {
+        if (_theatre is null) return;
+        var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var station in _theatre.Stations)
+        {
+            var home = Project(map.FindPlace(station.LocationId!)!);
+            if (station.Route?.NextLocationId is { } next)
+            {
+                var crossing = map.FindPassage(station.LocationId!, next)!;
+                var line = ProjectPassage(map, crossing);
+                float fraction = 1 - (float)station.Route.RemainingLegMonths / crossing.Months;
+                if (line.Length == 2) home = line[0].Lerp(line[1], fraction);
+                else
+                {
+                    float first = line[0].DistanceTo(line[1]);
+                    float second = line[1].DistanceTo(line[2]);
+                    float travelled = fraction * (first + second);
+                    if (travelled < first) home = line[0].Lerp(line[1], travelled / first);
+                    else home = second > 0 ? line[1].Lerp(line[2], (travelled - first) / second) : line[2];
+                }
+            }
+            int index = offsets.GetValueOrDefault(station.LocationId!);
+            offsets[station.LocationId!] = index + 1;
+            var token = home + new Vector2(1 + index * 15, 13);
+            DrawCircle(token, 7, Water);
+            DrawCircle(token, 5, station.NationId == _playerId ? SelectedRoute : Rival);
+        }
+    }
+
+    private static Vector2[][] ReadLand()
+    {
+        using var stream = typeof(CampaignChart).Assembly.GetManifestResourceStream("OpenUad.NaturalEarth.Land")!;
+        using var document = JsonDocument.Parse(stream);
+        var land = new List<Vector2[]>();
+        foreach (var feature in document.RootElement.GetProperty("features").EnumerateArray())
+        {
+            var geometry = feature.GetProperty("geometry");
+            var coordinates = geometry.GetProperty("coordinates");
+            if (geometry.GetProperty("type").GetString() == "Polygon") land.Add(OuterRing(coordinates));
+            else
+                foreach (var polygon in coordinates.EnumerateArray()) land.Add(OuterRing(polygon));
+        }
+        return land.ToArray();
+    }
+
+    private static Vector2[] OuterRing(JsonElement polygon) =>
+        polygon[0].EnumerateArray().Select(p => new Vector2(p[0].GetSingle(), p[1].GetSingle())).ToArray();
+}

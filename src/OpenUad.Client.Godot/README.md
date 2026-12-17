@@ -47,9 +47,10 @@ campaign fleet battles.
 Use **Save campaign** and **Load campaign** after completing the current turn and any battle. OpenUAD stores
 `.openuad` files in its own `user://campaigns` folder by default. Saves retain the
 date, finances, research, diplomacy, commissioned designs, surviving ships,
-readiness, fleet positions and queued orders. Return to the fleet after a tactical
+readiness, fleet positions and routes in progress. Return to the fleet after a tactical
 battle to apply the result before saving. Version 1 campaigns start with both fleets
-in their home ports when opened in Godot.
+in their home ports when opened in Godot. Version 2 saves from the starter North Sea
+campaign retain fleet positions and queued orders on the expanded map.
 
 Load with the same local campaign and combat data used to save. The client also
 needs the hulls and fittings for its tactical models. A failed load leaves the
@@ -57,14 +58,20 @@ current campaign open.
 
 ### Fleet and battles
 
-The Fleet & Battles tab gives the player and rival a home port and a shared patrol area in the
-North Sea. Choose **Patrol the North Sea** or **Return to port** to queue a move, then press
-**Next Turn** to execute it. Your fleet stays at its destination until you give it another order.
-Ships repair at the end of a month spent in port or on arrival at port. Commission new ships
-while your fleet is in port.
+In **Campaign Map**, select the North Sea, English Channel or Western Approaches on the chart or
+in the destination list. The sidebar shows travel time and lets you queue a patrol or return to
+port. **Next Turn** advances one month along the route. You can cancel a queued order before
+departure. Once under way, the fleet follows its route to the destination and holds there.
+Ships repair on arrival at port and at the end of subsequent months in port. Commission new
+ships while your fleet is in port.
 
-Use **Declare war** to start a war with the rival. A ready rival fleet patrols automatically
-during war. When ready hostile fleets are both in the patrol area, **Next Turn** pauses on
+**Show world** switches to a world overview. Playable ports and routes cover the starting region.
+Land outlines are made with [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
+1:110m data.
+
+Use **Declare war** in **Fleet & Battles** to start a war with the rival. A ready rival fleet
+patrols the North Sea during war. When ready hostile fleets finish their routes in the same
+sea area, **Next Turn** pauses on
 **Fleet & Battles** so you can select which ships to deploy. Choose **Fight tactical battle**
 or **Auto-resolve battle**. In the tactical view, **Resolve remaining battle** speeds through
 the fight and **Return to fleet** applies the result. The same month then resumes and completes

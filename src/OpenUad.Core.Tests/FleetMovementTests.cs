@@ -11,7 +11,11 @@ internal static class FleetMovementTests
         yield return ("Fleet orders can be canceled, and rivals return when war ends or their fleet is unready", OrderRules);
         yield return ("A patrol order lapses when the fleet is unready at departure", UnreadyDeparture);
         yield return ("Fleet saves preserve stations and queued orders and still read version one campaigns", SaveMovement);
-        yield return ("Version two saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
+        yield return ("Version three saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
+        yield return ("Sea routing minimizes travel months and avoids ports as waypoints", FastestRoute);
+        yield return ("Hostile fleets fight after reaching the same sea area", RegionalContacts);
+        yield return ("A saved crossing keeps its destination and remaining months", TravelAndReload);
+        yield return ("Version two North Sea saves gain the regional map and keep fleet orders", MigrateNorthSea);
     }
 
     private static CampaignSimulation Campaign(bool atWar = true, bool configureTheatre = true)
@@ -145,7 +149,7 @@ internal static class FleetMovementTests
         {
             OpenUadCampaignSave.Write(path, campaign);
             var save = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            Check(save["version"]!.GetValue<int>() == 2 &&
+            Check(save["version"]!.GetValue<int>() == 3 &&
                 save.TryGetPropertyValue("fleetMovement", out var movement) && movement is null);
             var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
             Check(loaded.FleetTheatre is null && !loaded.CanSetFleetOrder("player", FleetOrder.Patrol));
@@ -168,6 +172,119 @@ internal static class FleetMovementTests
         catch (InvalidDataException)
         {
             return true;
+        }
+    }
+
+    private static void FastestRoute()
+    {
+        var map = new CampaignMap(new[]
+        {
+            new CampaignPlace("home", "Home", CampaignPlaceKind.Port, 0, 0),
+            new CampaignPlace("port", "Another port", CampaignPlaceKind.Port, 0, 1),
+            new CampaignPlace("a", "A", CampaignPlaceKind.SeaArea, 1, 0),
+            new CampaignPlace("b", "B", CampaignPlaceKind.SeaArea, 2, 0),
+            new CampaignPlace("c", "C", CampaignPlaceKind.SeaArea, 3, 0),
+            new CampaignPlace("isolated", "Isolated", CampaignPlaceKind.SeaArea, 4, 0),
+        }, new[]
+        {
+            new SeaPassage("home", "c", 8), new SeaPassage("home", "a", 1),
+            new SeaPassage("a", "b", 1), new SeaPassage("b", "c", 1),
+            new SeaPassage("home", "port", 1), new SeaPassage("port", "c", 1),
+        });
+        var route = map.FindRoute("home", "c")!;
+        Check(route.Months == 3 && route.Legs.Select(leg => leg.ToId).SequenceEqual(new[] { "a", "b", "c" }));
+        Check(map.FindRoute("c", "home")?.Months == 3 && map.FindRoute("home", "isolated") is null);
+    }
+
+    private static CampaignSimulation Regional(bool atWar = true)
+    {
+        var campaign = Campaign(atWar, configureTheatre: false);
+        campaign.ConfigureFleetTheatre("North Sea", new[]
+        {
+            new FleetStation("player", "Western port"),
+            new FleetStation("rival", "Eastern port"),
+        });
+        return campaign;
+    }
+
+    private static void RegionalContacts()
+    {
+        var campaign = Regional();
+        Check(!campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.EasternPort));
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.EnglishChannel));
+        Check(campaign.BeginInteractiveTurn() is { Turn: 1, Battles.Count: 0 });
+        Check(Station(campaign).LocationId == NorthSeaCampaignMap.EnglishChannel &&
+            Station(campaign, "rival").LocationId == NorthSeaCampaignMap.NorthSea);
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.NorthSea));
+        Check(campaign.BeginInteractiveTurn() is null && campaign.PendingWartimeEncounter?.Opponent.Id == "rival");
+        FinishEncounter(campaign);
+        Check(Station(campaign).LocationId == NorthSeaCampaignMap.NorthSea);
+    }
+
+    private static void TravelAndReload()
+    {
+        var campaign = Regional();
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.WesternApproaches));
+        Check(campaign.FleetTheatre!.RemainingRoute(Station(campaign))?.Months == 3);
+        Check(campaign.BeginInteractiveTurn() is { Turn: 1, Battles.Count: 0 } &&
+            Station(campaign) is { Position: FleetPosition.InTransit, LocationId: NorthSeaCampaignMap.EnglishChannel });
+        Check(!campaign.TrySetFleetOrder("player", null));
+        Check(campaign.BeginInteractiveTurn() is { Turn: 2, Battles.Count: 0 } &&
+            Station(campaign).Route is { NextLocationId: NorthSeaCampaignMap.WesternApproaches, RemainingLegMonths: 1 });
+        var folder = Directory.CreateTempSubdirectory("openuad-route-");
+        string path = Path.Combine(folder.FullName, "crossing.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(Station(loaded) == Station(campaign) && loaded.FleetTheatre!.RemainingRoute(Station(loaded))?.Months == 1);
+            Check(loaded.BeginInteractiveTurn() is { Turn: 3, Battles.Count: 0 });
+            Check(Station(loaded) is { Position: FleetPosition.PatrolArea, LocationId: NorthSeaCampaignMap.WesternApproaches, Route: null });
+            Check(loaded.Nations[0].Fleet.Single().Condition == 0.5f);
+
+            var invalid = JsonNode.Parse(File.ReadAllText(path))!;
+            invalid["fleetMovement"]!["stations"]![0]!["route"]!["remainingLegMonths"] = 3;
+            File.WriteAllText(path, invalid.ToJsonString());
+            Check(RejectsSave(path, campaign));
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
+        }
+    }
+
+    private static void MigrateNorthSea()
+    {
+        var campaign = Regional();
+        var folder = Directory.CreateTempSubdirectory("openuad-route-");
+        string path = Path.Combine(folder.FullName, "legacy-route.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var legacy = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            legacy["version"] = 2;
+            legacy["fleetMovement"] = JsonNode.Parse("""
+                {
+                  "patrolArea":"North Sea",
+                  "stations":[
+                    {"nationId":"player","homePort":"Western port","position":1,"pendingOrder":1},
+                    {"nationId":"rival","homePort":"Eastern port","position":0,"pendingOrder":null}
+                  ]
+                }
+                """);
+            File.WriteAllText(path, legacy.ToJsonString());
+            var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(loaded.FleetTheatre!.Map.FindPlace(NorthSeaCampaignMap.EnglishChannel) is not null &&
+                Station(loaded) is { LocationId: NorthSeaCampaignMap.NorthSea, Route.DestinationId: NorthSeaCampaignMap.WesternPort });
+            Check(loaded.BeginInteractiveTurn() is { Turn: 1, Battles.Count: 0 } &&
+                Station(loaded).LocationId == NorthSeaCampaignMap.WesternPort &&
+                Station(loaded, "rival").LocationId == NorthSeaCampaignMap.NorthSea);
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
         }
     }
 

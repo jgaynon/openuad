@@ -57,6 +57,11 @@ flowchart TD
   uses the same engagement for tactical viewing and auto-resolve. The campaign applies
   fleet losses, condition changes and wartime victory points before the next turn.
   The tactical view also supports a standalone two-hull skirmish.
+- **Campaign map.** The opening theatre covers the North Sea, English Channel and Western
+  Approaches. Fleet locations, connected sea passages and travel time use geographic IDs
+  independently of the chart. The world overview draws global coastlines using the same chart.
+  Expanding playable world coverage starts with a port and sea-area catalogue, ownership by
+  campaign start date, and validated passage links between regions.
 - **Gunnery validation.** The battle core covers ballistics, layered protection, crew loss and gun
   tuning. Recorded replays expose gaps in firing eligibility, cadence and accuracy. These are open
   diagnostics for the tactical prototype.

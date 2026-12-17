@@ -1,0 +1,155 @@
+using System;
+using System.Linq;
+using Godot;
+using OpenUad.Core;
+
+namespace OpenUad.Client.Godot;
+
+public partial class MainShell
+{
+    private CampaignChart _campaignChart = null!;
+    private Button _worldChart = null!;
+    private OptionButton _mapPlaces = null!;
+    private Label _mapFleet = null!;
+    private Label _mapRoute = null!;
+    private Label _mapDestination = null!;
+    private Button _mapPatrol = null!;
+    private Button _mapReturn = null!;
+    private Button _mapCancel = null!;
+    private CampaignMap? _listedMap;
+    private string? _selectedPlace;
+
+    private Control BuildCampaignMap()
+    {
+        var frame = new MarginContainer { Name = "Campaign Map" };
+        foreach (string edge in new[] { "left", "right", "top", "bottom" })
+            frame.AddThemeConstantOverride($"margin_{edge}", 12);
+        var root = new HBoxContainer();
+        root.AddThemeConstantOverride("separation", 12);
+        frame.AddChild(root);
+
+        var atlas = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        root.AddChild(atlas);
+        var key = new HBoxContainer();
+        key.AddThemeConstantOverride("separation", 16);
+        atlas.AddChild(key);
+        _worldChart = new Button { Text = "Show world", ToggleMode = true };
+        key.AddChild(_worldChart);
+        _worldChart.Toggled += _ => RefreshCampaignMap();
+        AddLegend(key, "Your fleet", "#80e1d1");
+        AddLegend(key, "Other fleets", "#e59481");
+        AddLegend(key, "Ports", "#e3c281");
+        _campaignChart = new CampaignChart
+        {
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(320, 300),
+        };
+        _campaignChart.PlaceSelected += SelectMapPlace;
+        atlas.AddChild(_campaignChart);
+
+        var sidebar = new PanelContainer { CustomMinimumSize = new Vector2(275, 0) };
+        root.AddChild(sidebar);
+        var pad = new MarginContainer();
+        foreach (string edge in new[] { "left", "right", "top", "bottom" })
+            pad.AddThemeConstantOverride($"margin_{edge}", 14);
+        sidebar.AddChild(pad);
+        var controls = new VBoxContainer();
+        controls.AddThemeConstantOverride("separation", 10);
+        pad.AddChild(controls);
+
+        _mapFleet = ChartLabel(controls, 18);
+        _mapRoute = ChartLabel(controls);
+        controls.AddChild(new HSeparator());
+        _mapPlaces = new OptionButton { FitToLongestItem = false, ClipText = true };
+        _mapPlaces.ItemSelected += index => SelectMapPlace(_mapPlaces.GetItemMetadata((int)index).AsString());
+        controls.AddChild(_mapPlaces);
+        _mapDestination = ChartLabel(controls);
+        _mapPatrol = new Button { Text = "Patrol selected area" };
+        _mapReturn = new Button { Text = "Return to port" };
+        _mapCancel = new Button { Text = "Cancel order" };
+        _mapPatrol.Pressed += () =>
+        {
+            if (_selectedPlace is { } area && _sim.Nations.FirstOrDefault(n => n.IsHuman) is { } player &&
+                _sim.TrySetPatrolOrder(player.Id, area)) RefreshFleetView();
+        };
+        _mapReturn.Pressed += () => SetFleetOrder(FleetOrder.ReturnToPort);
+        _mapCancel.Pressed += () => SetFleetOrder(null);
+        controls.AddChild(_mapPatrol);
+        controls.AddChild(_mapReturn);
+        controls.AddChild(_mapCancel);
+        return frame;
+    }
+
+    private void SelectMapPlace(string id)
+    {
+        _selectedPlace = id;
+        RefreshCampaignMap();
+    }
+
+    private void RefreshCampaignMap()
+    {
+        if (_sim.FleetTheatre is not { } theatre || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player ||
+            theatre.StationFor(player.Id) is not { } station)
+        {
+            _mapFleet.Text = "No campaign fleets on this map";
+            _mapRoute.Text = "";
+            _mapDestination.Text = "";
+            _mapPlaces.Hide();
+            _mapPatrol.Hide();
+            _mapReturn.Hide();
+            _mapCancel.Hide();
+            _worldChart.Disabled = true;
+            _worldChart.Text = "World overview";
+            _campaignChart.SetState(null, null, null, null, world: true);
+            return;
+        }
+
+        if (!ReferenceEquals(_listedMap, theatre.Map))
+        {
+            _listedMap = theatre.Map;
+            _selectedPlace = station.Route?.DestinationId ?? station.PatrolAreaId;
+            _mapPlaces.Clear();
+            foreach (var place in theatre.Map.Places)
+            {
+                _mapPlaces.AddItem(place.Name);
+                _mapPlaces.SetItemMetadata(_mapPlaces.ItemCount - 1, place.Id);
+            }
+        }
+        for (int i = 0; i < _mapPlaces.ItemCount; ++i)
+            if (_mapPlaces.GetItemMetadata(i).AsString() == _selectedPlace) _mapPlaces.Select(i);
+        _worldChart.Disabled = false;
+        _worldChart.Text = _worldChart.ButtonPressed ? "Show region" : "Show world";
+        _mapFleet.Text = FleetLocationText(theatre, station);
+        _mapRoute.Text = station.Route is not null ? FleetRouteText(theatre, station) : "Fleet holding position";
+        var placeSelected = _selectedPlace is { } selected ? theatre.Map.FindPlace(selected) : null;
+        bool isPatrolArea = placeSelected?.Kind == CampaignPlaceKind.SeaArea;
+        var preview = isPatrolArea && placeSelected!.Id != station.LocationId && station.Position != FleetPosition.InTransit
+            ? theatre.Map.FindRoute(station.LocationId!, placeSelected.Id) : null;
+        _mapDestination.Text = preview is not null ? $"Travel time · {TravelTime(preview.Months)}" :
+            placeSelected?.Id == station.LocationId ? "Current position" : "";
+        _mapDestination.Visible = _mapDestination.Text.Length > 0 && placeSelected?.Id != station.Route?.DestinationId;
+        _mapPlaces.Show();
+        _mapPatrol.Show();
+        _mapReturn.Show();
+        _mapCancel.Visible = station.Route is not null && station.Position != FleetPosition.InTransit;
+        _mapPatrol.Disabled = !isPatrolArea || !_sim.CanSetPatrolOrder(player.Id, placeSelected!.Id);
+        _mapReturn.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.ReturnToPort);
+        _mapCancel.Disabled = !_sim.CanSetFleetOrder(player.Id, null);
+        _campaignChart.SetState(theatre, player.Id, _selectedPlace, theatre.RemainingRoute(station) ?? preview, _worldChart.ButtonPressed);
+    }
+
+    private static Label ChartLabel(Control parent, int size = 15)
+    {
+        var label = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        label.AddThemeFontSizeOverride("font_size", size);
+        parent.AddChild(label);
+        return label;
+    }
+
+    private static void AddLegend(Control parent, string label, string color)
+    {
+        var entry = new Label { Text = $"●  {label}" };
+        entry.AddThemeColorOverride("font_color", new Color(color));
+        parent.AddChild(entry);
+    }
+}

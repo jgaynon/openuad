@@ -1,30 +1,49 @@
 namespace OpenUad.Core;
 
-public enum FleetPosition { HomePort, PatrolArea }
+public enum FleetPosition { HomePort, PatrolArea, InTransit }
 public enum FleetOrder { Patrol, ReturnToPort }
 
-/// <summary>One nation's fleet and its order for the next month, if any.</summary>
-public sealed record FleetStation(
-    string NationId, string HomePort, FleetPosition Position = FleetPosition.HomePort, FleetOrder? PendingOrder = null);
+/// <summary>The destination and, while crossing a passage, the next waypoint and time remaining.</summary>
+public sealed record FleetRoute(string DestinationId, string? NextLocationId = null, int RemainingLegMonths = 0);
 
-/// <summary>A group of home ports that connect to one shared sea area in a single turn.</summary>
+/// <summary>One nation's fleet and its movement state.</summary>
+public sealed record FleetStation(
+    string NationId, string HomePort, FleetPosition Position = FleetPosition.HomePort, FleetOrder? PendingOrder = null)
+{
+    public string? HomePortId { get; init; }
+    public string? PatrolAreaId { get; init; }
+    public string? LocationId { get; init; }
+    public FleetRoute? Route { get; init; }
+}
+
 public sealed class FleetTheatre
 {
     private readonly FleetStation[] _stations;
-    public string PatrolArea { get; }
+    public CampaignMap Map { get; }
+    public string PatrolArea => Map.Places.First(place => place.Kind == CampaignPlaceKind.SeaArea).Name;
     public IReadOnlyList<FleetStation> Stations { get; }
 
-    internal FleetTheatre(string patrolArea, FleetStation[] stations)
+    internal FleetTheatre(CampaignMap map, FleetStation[] stations)
     {
-        PatrolArea = patrolArea;
+        Map = map;
         _stations = stations;
         Stations = Array.AsReadOnly(stations);
     }
 
     public FleetStation? StationFor(string nationId) => Array.Find(_stations, station => station.NationId == nationId);
 
+    public SeaRoute? RemainingRoute(FleetStation station)
+    {
+        if (station.Route is not { } route) return null;
+        var remaining = Map.FindRoute(route.NextLocationId ?? station.LocationId!, route.DestinationId);
+        if (remaining is null || route.NextLocationId is not { } next) return remaining;
+        var underway = Map.FindPassage(station.LocationId!, next)! with { Months = route.RemainingLegMonths };
+        return new SeaRoute(Array.AsReadOnly(remaining.Legs.Prepend(underway).ToArray()), remaining.Months + underway.Months);
+    }
+
     internal bool CanMeet(string first, string second) =>
-        StationFor(first)?.Position == FleetPosition.PatrolArea && StationFor(second)?.Position == FleetPosition.PatrolArea;
+        StationFor(first) is { Position: FleetPosition.PatrolArea } a &&
+        StationFor(second) is { Position: FleetPosition.PatrolArea } b && a.LocationId == b.LocationId;
 
     internal void Update(FleetStation station)
     {
@@ -37,45 +56,136 @@ public sealed partial class CampaignSimulation
 {
     public FleetTheatre? FleetTheatre { get; private set; }
 
-    /// <summary>Enables movement for the given fleets. Campaigns without a theatre use the existing encounter rules.</summary>
+    /// <summary>Creates a theatre from the original single-area format, including saved positions and orders.</summary>
     public void ConfigureFleetTheatre(string patrolArea, IEnumerable<FleetStation> stations)
+    {
+        var legacy = stations.ToArray();
+        if (string.IsNullOrWhiteSpace(patrolArea) || legacy.Any(s => s is null || s.Position == FleetPosition.InTransit ||
+            !Enum.IsDefined(s.Position) || (s.PendingOrder is { } order && (!Enum.IsDefined(order) ||
+                (order == FleetOrder.Patrol) == (s.Position == FleetPosition.PatrolArea)))))
+            throw new ArgumentException("The single-area fleet state is invalid.", nameof(stations));
+
+        bool isNorthSea = patrolArea == "North Sea" && legacy.Length == 2 &&
+            legacy.Count(s => s.HomePort == "Western port") == 1 && legacy.Count(s => s.HomePort == "Eastern port") == 1;
+        string seaId = isNorthSea ? NorthSeaCampaignMap.NorthSea : "patrol";
+        var migrated = legacy.Select(s =>
+        {
+            string home = isNorthSea
+                ? (s.HomePort == "Western port" ? NorthSeaCampaignMap.WesternPort : NorthSeaCampaignMap.EasternPort)
+                : $"port-{s.NationId}";
+            return s with
+            {
+                HomePortId = home,
+                PatrolAreaId = seaId,
+                LocationId = s.Position == FleetPosition.HomePort ? home : seaId,
+                Route = s.PendingOrder is { } order ? new FleetRoute(order == FleetOrder.Patrol ? seaId : home) : null,
+            };
+        }).ToArray();
+        var map = isNorthSea ? NorthSeaCampaignMap.Create() : new CampaignMap(
+            migrated.Select((s, i) => new CampaignPlace(s.HomePortId!, s.HomePort, CampaignPlaceKind.Port, i * 6d / migrated.Length - 3d, -3))
+                .Append(new CampaignPlace(seaId, patrolArea, CampaignPlaceKind.SeaArea, 0, 1)),
+            migrated.Select(s => new SeaPassage(s.HomePortId!, seaId, 1)));
+        ConfigureFleetTheatre(map, migrated);
+    }
+
+    /// <summary>Enables movement for the given fleets. Campaigns without a theatre keep the existing encounter rules.</summary>
+    public void ConfigureFleetTheatre(CampaignMap map, IEnumerable<FleetStation> stations)
     {
         if (!IsAtTurnBoundary || FleetTheatre is not null)
             throw new InvalidOperationException("Set up a fleet theatre once, between turns.");
-        if (string.IsNullOrWhiteSpace(patrolArea)) throw new ArgumentException("The patrol area needs a name.", nameof(patrolArea));
-        var fleetStations = stations.ToArray();
-        var nationIds = Nations.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
         var assigned = new HashSet<string>(StringComparer.Ordinal);
-        if (fleetStations.Length < 2 || fleetStations.Any(station =>
-            station is null || !nationIds.Contains(station.NationId) || !assigned.Add(station.NationId) ||
-            string.IsNullOrWhiteSpace(station.HomePort) || !Enum.IsDefined(station.Position) ||
-            (station.PendingOrder is { } order && (!Enum.IsDefined(order) || Destination(order) == station.Position))))
-            throw new ArgumentException("Assign each fleet to a known nation and home port, with a valid position and order.", nameof(stations));
-        FleetTheatre = new FleetTheatre(patrolArea, fleetStations);
+        var nationIds = Nations.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        var fleetStations = stations.ToArray();
+        if (fleetStations.Length < 2 || fleetStations.Any(station => station is null || !nationIds.Contains(station.NationId) ||
+            !assigned.Add(station.NationId) || !ValidStation(map, station)))
+            throw new ArgumentException("Assign each fleet to a known nation, home port and patrol area, with a valid location and route.", nameof(stations));
+        FleetTheatre = new FleetTheatre(map, fleetStations);
     }
 
-    public bool CanSetFleetOrder(string nationId, FleetOrder? order)
+    private static bool ValidStation(CampaignMap map, FleetStation station)
     {
-        if (!IsAtTurnBoundary || FleetTheatre?.StationFor(nationId) is not { } station ||
-            Nations.Find(n => n.Id == nationId) is not { IsHuman: true } nation || station.PendingOrder == order)
+        if (station.HomePortId is not { } homeId || map.FindPlace(homeId) is not { Kind: CampaignPlaceKind.Port } home ||
+            home.Name != station.HomePort || station.PatrolAreaId is not { } patrolId ||
+            map.FindPlace(patrolId)?.Kind != CampaignPlaceKind.SeaArea || map.FindRoute(homeId, patrolId) is null ||
+            station.LocationId is not { } location || map.FindPlace(location) is not { } place ||
+            (place.Kind == CampaignPlaceKind.Port && place.Id != homeId) || !Enum.IsDefined(station.Position) ||
+            (station.Position != FleetPosition.InTransit && station.Position != PositionAt(place)))
             return false;
-        return order switch
+        if (station.Route is not { } route)
+            return station.Position != FleetPosition.InTransit && station.PendingOrder is null;
+
+        if (route.DestinationId is null || route.DestinationId == location ||
+            map.FindPlace(route.DestinationId) is not { } destination ||
+            (destination.Kind == CampaignPlaceKind.Port && destination.Id != homeId) ||
+            station.PendingOrder != OrderFor(destination))
+            return false;
+
+        if (route.NextLocationId is not { } next)
+            return route.RemainingLegMonths == 0 && map.FindRoute(location, destination.Id) is not null &&
+                (station.Position != FleetPosition.InTransit || place.Kind == CampaignPlaceKind.SeaArea);
+        return station.Position == FleetPosition.InTransit &&
+            map.FindPassage(location, next) is { } passage &&
+            route.RemainingLegMonths > 0 && route.RemainingLegMonths < passage.Months &&
+            map.FindRoute(next, destination.Id) is not null &&
+            (next == destination.Id || map.FindPlace(next)?.Kind == CampaignPlaceKind.SeaArea);
+    }
+
+    public bool CanSetFleetOrder(string nationId, FleetOrder? order) =>
+        FleetTheatre?.StationFor(nationId) is { } station && order switch
         {
-            null => true,
-            FleetOrder.Patrol => station.Position == FleetPosition.HomePort && HasReadyShips(nation),
-            FleetOrder.ReturnToPort => station.Position == FleetPosition.PatrolArea,
+            null => IsAtTurnBoundary && station.Position != FleetPosition.InTransit && station.Route is not null &&
+                Nations.Find(n => n.Id == nationId) is { IsHuman: true },
+            FleetOrder.Patrol => CanSetPatrolOrder(nationId, station.PatrolAreaId!),
+            FleetOrder.ReturnToPort => CanRouteTo(nationId, station.HomePortId!),
             _ => false,
         };
+
+    public bool CanSetPatrolOrder(string nationId, string areaId) =>
+        FleetTheatre?.Map.FindPlace(areaId)?.Kind == CampaignPlaceKind.SeaArea && CanRouteTo(nationId, areaId);
+
+    private bool CanRouteTo(string nationId, string destinationId)
+    {
+        if (!IsAtTurnBoundary || FleetTheatre is not { } theatre ||
+            theatre.StationFor(nationId) is not { Position: not FleetPosition.InTransit } station ||
+            Nations.Find(n => n.Id == nationId) is not { IsHuman: true } nation ||
+            station.LocationId == destinationId || station.Route?.DestinationId == destinationId)
+            return false;
+        return (destinationId == station.HomePortId || HasReadyShips(nation)) &&
+            theatre.Map.FindRoute(station.LocationId!, destinationId) is not null;
     }
 
-    /// <summary>Queues an order for the next month. Null clears a queued order.</summary>
+    public bool TrySetPatrolOrder(string nationId, string areaId)
+    {
+        if (!CanSetPatrolOrder(nationId, areaId)) return false;
+        SetDestination(nationId, areaId);
+        return true;
+    }
+
+    /// <summary>Queues a default patrol or return to port. Null cancels a departure that has not begun.</summary>
     public bool TrySetFleetOrder(string nationId, FleetOrder? order)
     {
         if (!CanSetFleetOrder(nationId, order)) return false;
-        var theatre = FleetTheatre!;
-        theatre.Update(theatre.StationFor(nationId)! with { PendingOrder = order });
+        var station = FleetTheatre!.StationFor(nationId)!;
+        SetDestination(nationId, order switch
+        {
+            FleetOrder.Patrol => station.PatrolAreaId,
+            FleetOrder.ReturnToPort => station.HomePortId,
+            _ => null,
+        });
         return true;
     }
+
+    private void SetDestination(string nationId, string? destination)
+    {
+        var theatre = FleetTheatre!;
+        var station = theatre.StationFor(nationId)!;
+        theatre.Update(destination is null
+            ? station with { Route = null, PendingOrder = null }
+            : Queue(station, theatre.Map.FindPlace(destination)!));
+    }
+
+    private static FleetStation Queue(FleetStation station, CampaignPlace destination) =>
+        station with { Route = new FleetRoute(destination.Id), PendingOrder = OrderFor(destination) };
 
     private void AdvanceFleetOrders(Dictionary<string, NationState> nations)
     {
@@ -83,26 +193,58 @@ public sealed partial class CampaignSimulation
         foreach (var station in theatre.Stations)
         {
             if (!nations.TryGetValue(station.NationId, out var nation)) continue;
-            bool ready = HasReadyShips(nation);
-            var order = nation.IsHuman ? station.PendingOrder : RivalOrder(theatre, nation.Id, ready);
-            if (order is FleetOrder.Patrol && !ready) order = null;
-            theatre.Update(station with
+            var moving = station;
+            if (station.Position != FleetPosition.InTransit)
             {
-                Position = order is { } activeOrder ? Destination(activeOrder) : station.Position,
-                PendingOrder = null,
-            });
+                bool ready = HasReadyShips(nation);
+                if (!nation.IsHuman)
+                {
+                    string goal = RivalDestination(theatre, station, ready);
+                    if (goal == station.LocationId) continue;
+                    moving = Queue(station, theatre.Map.FindPlace(goal)!);
+                }
+                if (moving.PendingOrder == FleetOrder.Patrol && !ready)
+                    moving = moving with { Route = null, PendingOrder = null };
+            }
+            theatre.Update(AdvanceRoute(theatre.Map, moving));
         }
     }
 
-    private FleetOrder RivalOrder(FleetTheatre theatre, string nationId, bool ready)
+    private static FleetStation AdvanceRoute(CampaignMap map, FleetStation station)
     {
-        bool hasEnemy = Relations.Any(r => r.AtWar &&
-            ((r.NationA == nationId && theatre.StationFor(r.NationB) is not null) ||
-             (r.NationB == nationId && theatre.StationFor(r.NationA) is not null)));
-        return ready && hasEnemy ? FleetOrder.Patrol : FleetOrder.ReturnToPort;
+        if (station.Route is not { } route) return station;
+        string next;
+        int months;
+        if (route.NextLocationId is { } activeLeg)
+        {
+            next = activeLeg;
+            months = route.RemainingLegMonths;
+        }
+        else
+        {
+            var leg = map.FindRoute(station.LocationId!, route.DestinationId)!.Legs[0];
+            next = leg.ToId;
+            months = leg.Months;
+        }
+
+        if (months > 1)
+            return station with { Position = FleetPosition.InTransit, Route = route with { NextLocationId = next, RemainingLegMonths = months - 1 } };
+        if (next == route.DestinationId)
+            return station with { LocationId = next, Position = PositionAt(map.FindPlace(next)!), Route = null, PendingOrder = null };
+        return station with { LocationId = next, Position = FleetPosition.InTransit, Route = new FleetRoute(route.DestinationId) };
+    }
+
+    private string RivalDestination(FleetTheatre theatre, FleetStation station, bool ready)
+    {
+        bool hasEnemy = Relations.Any(r => r.AtWar && r.NationA != r.NationB &&
+            ((r.NationA == station.NationId && theatre.StationFor(r.NationB) is not null) ||
+             (r.NationB == station.NationId && theatre.StationFor(r.NationA) is not null)));
+        return ready && hasEnemy ? station.PatrolAreaId! : station.HomePortId!;
     }
 
     private static bool HasReadyShips(NationState nation) => nation.Fleet.Any(s => !s.IsSunk && s.Condition > 0f);
-    private static FleetPosition Destination(FleetOrder order) =>
-        order == FleetOrder.Patrol ? FleetPosition.PatrolArea : FleetPosition.HomePort;
+    private static FleetPosition PositionAt(CampaignPlace place) =>
+        place.Kind == CampaignPlaceKind.Port ? FleetPosition.HomePort : FleetPosition.PatrolArea;
+    private static FleetOrder OrderFor(CampaignPlace place) =>
+        place.Kind == CampaignPlaceKind.Port ? FleetOrder.ReturnToPort : FleetOrder.Patrol;
 }

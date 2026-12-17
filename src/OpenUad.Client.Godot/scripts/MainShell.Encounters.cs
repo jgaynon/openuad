@@ -23,8 +23,8 @@ public partial class MainShell
         _declareWarButton.Pressed += () =>
         {
             if (PeacefulRival() is null) return;
-            _confirmWar.DialogText = _sim.FleetTheatre is { } theatre
-                ? $"Declare war on {_enemyNation!.DisplayName}? The opposing fleet can patrol the {theatre.PatrolArea} next turn."
+            _confirmWar.DialogText = _sim.FleetTheatre is { } theatre && theatre.StationFor(_enemyNation!.Id) is { } station
+                ? $"Declare war on {_enemyNation.DisplayName}? The opposing fleet can patrol {theatre.Map.FindPlace(station.PatrolAreaId!)!.Name} next turn."
                 : $"Declare war on {_enemyNation!.DisplayName}? Ready fleets can meet on the next turn.";
             _confirmWar.PopupCentered();
         };
@@ -79,6 +79,8 @@ public partial class MainShell
             if (offer is not null)
             {
                 _deploymentHeading.Text = $"Wartime encounter with {offer.Opponent.DisplayName}";
+                if (_sim.FleetTheatre is { } theatre && theatre.StationFor(offer.Player.Id)?.LocationId is { } location)
+                    _deploymentHeading.Text += $" · {theatre.Map.FindPlace(location)!.Name}";
                 int opposingCount = offer.OpposingShips.Count;
                 string shipCount = opposingCount == 1 ? "1 opposing ship" : $"{opposingCount} opposing ships";
                 _deploymentInstructions.Text = $"{shipCount}. Select ships to deploy.";

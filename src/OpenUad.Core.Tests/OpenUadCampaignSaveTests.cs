@@ -149,7 +149,7 @@ internal static class OpenUadCampaignSaveTests
         root["version"] = 99;
         File.WriteAllText(path, root.ToJsonString());
         Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, rules));
-        root["version"] = 2;
+        root["version"] = 3;
         root["turn"] = -1;
         File.WriteAllText(path, root.ToJsonString());
         Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, rules));
