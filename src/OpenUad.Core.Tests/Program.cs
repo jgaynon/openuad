@@ -28,6 +28,7 @@ internal static class Program
         Run("ShipCatalog loads real local DIP 1.3.6 HF1 parts, guns, components, hullData, and 36k+ mounts if present", TestShipCatalogRealDipIfPresent);
 
         foreach (var (name, body) in ShipDesignTests.All().Concat(BattleTests.All()).Concat(BattleCaptureParityTests.All()).Concat(BattleReplayTests.All()).Concat(FleetBattleTests.All()).Concat(CampaignSaveTests.All())) Run(name, body);
+        foreach (var (name, body) in OpenUadCampaignSaveTests.All()) Run(name, body);
 
         Console.WriteLine($"OpenUad.Core.Tests: {_passed} passed, {_failed} failed, {_skipped} skipped");
         return _failed == 0 ? 0 : 1;

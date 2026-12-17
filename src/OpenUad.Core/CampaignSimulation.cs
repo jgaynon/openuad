@@ -45,6 +45,11 @@ public sealed class CampaignSimulation
     public List<DiplomaticRelation> Relations { get; } = new();
 
     private readonly Random _rng;
+    // Random exposes no state. Replay its original calls, including their bounds, when loading.
+    // Zero represents the parameterless battle seed draw. Positive values are exclusive peace cooldown bounds.
+    private readonly List<int> _randomDraws = new();
+    internal int RandomSeed { get; }
+    internal IReadOnlyList<int> RandomDraws => _randomDraws;
     private (FleetEngagement Engagement, NationState First, NationState Second)? _pendingBattle;
 
     public bool HasPendingFleetBattle => _pendingBattle is not null;
@@ -70,10 +75,21 @@ public sealed class CampaignSimulation
         Difficulty = difficulty;
         Params = parameters;
         Ruleset = ruleset ?? new OpenUadRuleset();
+        RandomSeed = seed;
         _rng = new Random(seed);
     }
 
     public DateTime CurrentDate => new DateTime(StartYear, 1, 1).AddMonths(CurrentTurn);
+
+    internal void ReplayRandomDraws(IEnumerable<int> draws)
+    {
+        foreach (int bound in draws)
+        {
+            if (bound == 0) _rng.NextInt64();
+            else _rng.Next(0, bound);
+            _randomDraws.Add(bound);
+        }
+    }
 
     /// <summary>Sets the turn counter when continuing from a loaded save.</summary>
     public void RestoreTurn(int turn)
@@ -136,7 +152,7 @@ public sealed class CampaignSimulation
                     peaceTriggers.Add((rel.NationA, rel.NationB, reason));
                 }
                 if (rel.AtWar && BattleRules is { } rules &&
-                    ResolveFleetBattle(na, nb, rules, BattleRangeMeters, (ulong)_rng.NextInt64()) is { } battle)
+                    ResolveFleetBattle(na, nb, rules, BattleRangeMeters, NextBattleSeed()) is { } battle)
                 {
                     battles.Add((na.Id, nb.Id, battle));
                 }
@@ -229,9 +245,21 @@ public sealed class CampaignSimulation
 
     private const float RepairPerTurn = 0.05f;
 
+    private ulong NextBattleSeed()
+    {
+        _randomDraws.Add(0);
+        return (ulong)_rng.NextInt64();
+    }
+
+    private int NextPeaceCooldown(int max)
+    {
+        _randomDraws.Add(max);
+        return _rng.Next(0, max);
+    }
+
     public int DeclinePeaceOffer(DiplomaticRelation relation)
     {
-        int cd = DiplomacyEngine.RollDeclinedPeaceCooldown(_rng, Params, Ruleset);
+        int cd = DiplomacyEngine.RollDeclinedPeaceCooldown(NextPeaceCooldown, Params, Ruleset);
         relation.PeaceOfferCooldownTurns = cd;
         return cd;
     }

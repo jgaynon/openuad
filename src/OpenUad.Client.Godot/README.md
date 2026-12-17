@@ -40,7 +40,19 @@ The statistics use the game's weight and cost model; see
 Select **Add to campaign fleet** to commission the current valid design at full condition.
 The fleet retains the selected displacement, speed, armour and loadout when you edit the
 constructor again. Commissioned ships appear in **Fleet & Battles** and participate in
-campaign fleet battles during the current session.
+campaign fleet battles.
+
+### Campaign saves
+
+Use **Save campaign** and **Load campaign** between battles. OpenUAD stores
+`.openuad` files in its own `user://campaigns` folder by default. Saves retain the
+date, finances, research, diplomacy, commissioned designs, surviving ships and
+their readiness. Return to the fleet after a tactical battle to apply the result
+before saving.
+
+Load with the same local campaign and combat data used to save. The client also
+needs the hulls and fittings for its tactical models. A failed load leaves the
+current campaign open.
 
 ### Fleet and battles
 

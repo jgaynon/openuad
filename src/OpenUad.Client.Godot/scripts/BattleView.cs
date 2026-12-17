@@ -246,7 +246,8 @@ public sealed partial class BattleView : HSplitContainer
         _follow.Clear();
         foreach (var visual in _ships) _follow.AddItem(visual.Ship.Spec.Name);
         _follow.AddItem("Overview");
-        int commissioned = _ships.FindLastIndex(v => v.Ship.Spec.Side == 0 && encounter.Fleet[v.Ship.Id].Blueprint is not null);
+        int commissioned = _ships.FindLastIndex(v => v.Ship.Spec.Side == 0 &&
+            encounter.Fleet[v.Ship.Id] is { Blueprint: not null, IsStartingShip: false });
         _follow.Select(Math.Max(0, commissioned));
         _distance = ShipDistance;
         UpdateStatus();

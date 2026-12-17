@@ -21,7 +21,7 @@ internal static class FleetBattleTests
         yield return ("No battle without ships on both sides", NoFleets);
     }
 
-    private static BattleRules Rules() => new(
+    internal static BattleRules Rules() => new(
         new ParamStore(new Dictionary<string, string>
         {
             ["section_damage_gun"] = "1035",
@@ -59,7 +59,7 @@ internal static class FleetBattleTests
             Marks = new[] { new GunMark(0f, fireRate, 100f, 800f, 12000f, 1f, 1f) },
         };
 
-    private static FleetShip Ship(string name, int side, float caliber, float damageMod, float armorInches)
+    internal static FleetShip Ship(string name, int side, float caliber, float damageMod, float armorInches)
     {
         var type = new ShipTypeSpec("bb", "Battleship", 4f, 3f, 0.00002f, 1e-16f, 0f, 0f, 0f) { GunDamageTaken = 1f };
         var armor = new ArmorScheme(BeltInches: armorInches, DeckInches: armorInches * 0.5f);

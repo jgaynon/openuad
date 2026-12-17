@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace OpenUad.Data;
 
@@ -33,6 +36,10 @@ public sealed class ParamStore
     }
 
     public int Count => _values.Count;
+
+    /// <summary>Identifies the exact parameter keys and values, independently of insertion order.</summary>
+    public string ContentFingerprint() => Convert.ToHexString(SHA256.HashData(
+        JsonSerializer.SerializeToUtf8Bytes(_values.OrderBy(entry => entry.Key, StringComparer.Ordinal))));
 
     public bool ContainsKey(string key) => _values.ContainsKey(key);
 

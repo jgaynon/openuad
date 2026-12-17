@@ -1,0 +1,184 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Core.Tests;
+
+internal static class OpenUadCampaignSaveTests
+{
+    internal static IEnumerable<(string Name, Action Body)> All()
+    {
+        yield return ("OpenUAD save restores a commissioned fleet after battle and continues the next turn", RoundTrip);
+        yield return ("OpenUAD save preserves the seeded campaign draw sequence", RandomContinuation);
+        yield return ("OpenUAD save rejects active battles and keeps the previous file after a failed write", FailedWrite);
+        yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
+    }
+
+    private static CampaignSimulation Campaign(BattleRules? battle = null)
+    {
+        var parameters = new ParamStore(new Dictionary<string, string>
+        {
+            ["peace_event_cooldown_turns_rnd_max"] = "700",
+            ["some_distinct_param "] = "2",
+        });
+        var simulation = new CampaignSimulation(1913, CampaignDifficulty.Hard, parameters,
+            new OpenUadRuleset(false, true, false), seed: 892)
+        {
+            BattleRules = battle,
+            BattleRangeMeters = 3000f,
+        };
+        simulation.RestoreTurn(14);
+        var player = new NationState("a", "Nation A", true, 12345, 7890)
+        {
+            TechBudgetPercent = 16f, IntelBudgetPercent = 1f, TrainingBudgetPercent = 2f, ShipyardBudgetPercent = 3f,
+            TransportCapacity = 55f, Unrest = 4.25f, ShipMaintenanceExpense = 2, ShipBuildingExpense = 3,
+            ShipRepairExpense = 4, ShipCommissioningExpense = 5, ShipRefitExpense = 6, AmmunitionExpense = 7, FuelExpense = 8,
+        };
+        player.PriorityTechTypes.Add("engines");
+        player.TechModifiers.Add("engines", 1.2f);
+        player.Technologies.Add(new TechState("drive", "engines", 1914, 4, 1.75f, "hulls", 2, 60f));
+        simulation.Nations.Add(player);
+        simulation.Nations.Add(new NationState("b", "Nation B", false, 321, 654));
+        simulation.Provinces.Add(new ProvinceState("port", "a", 123456, 1.1f, 0.2f));
+        simulation.Relations.Add(new DiplomaticRelation("a", "b")
+        {
+            AtWar = true, WarMonths = 12, Tension = -75f, ABlockadesB = true,
+            VictoryPointsA = 415f, VictoryPointsB = 13f, PeaceOfferCooldownTurns = 2,
+        });
+        return simulation;
+    }
+
+    private static void RoundTrip()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "campaign.openuad");
+        string copy = Path.Combine(directory.FullName, "restored.openuad");
+        var rules = FleetBattleTests.Rules();
+        var original = Campaign(rules);
+        var player = original.Nations[0];
+        var rival = original.Nations[1];
+        var ship = FleetBattleTests.Ship("Commissioned", 0, 14f, 2f, 8f);
+        var armor = ship.Spec.Armor with { InnerBelt = new InnerArmor(2f, 1f, 0f) };
+        var design = new ShipBlueprint(ship.Name, "test_hull", ship.Spec.Tonnage, 20f, armor,
+            new[] { "test_drive" }, new[] { new PlacedPart("bow", "test_turret", 14f, 3) { Grade = 2 } })
+            { Tech = new DesignTech { EngineWeight = 0.9f } };
+        player.Fleet.Add(ship with { Blueprint = design, Condition = 0.9f });
+        rival.Fleet.Add(FleetBattleTests.Ship("Lost", 1, 2f, 0.05f, 0.2f));
+        var result = original.ResolveFleetBattle(player, rival, rules, original.BattleRangeMeters, 7);
+        Assert(result?.Winner == 0 && rival.Fleet.Count == 0, "fixture must result in a sunk ship");
+
+        OpenUadCampaignSave.Write(path, original);
+        var restored = OpenUadCampaignSave.Read(path, original.Params, FleetBattleTests.Rules());
+        Assert(restored.CurrentDate == original.CurrentDate && restored.Ruleset == original.Ruleset, "date and rules");
+        var survivor = restored.Nations[0].Fleet.Single();
+        Assert(restored.Nations[1].Fleet.Count == 0 && survivor.Condition == player.Fleet[0].Condition &&
+            survivor.Condition <= 0.9f, "battle losses and readiness");
+        Assert(survivor.Blueprint is { HullPartName: "test_hull", Tech.EngineWeight: 0.9f } blueprint &&
+            blueprint.Armor == armor && blueprint.PlacedParts.Single().Grade == 2 &&
+            survivor.Spec.Guns[0].Gun.Marks[0] == ship.Spec.Guns[0].Gun.Marks[0], "design and battle armament");
+        OpenUadCampaignSave.Write(copy, restored);
+        Assert(File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(copy)), "complete campaign round trip");
+
+        var expected = original.NextTurn();
+        var actual = restored.NextTurn();
+        Assert(expected.Turn == actual.Turn && expected.Month == actual.Month &&
+            expected.Nations.Select(n => n.Cash).SequenceEqual(actual.Nations.Select(n => n.Cash)),
+            "date and economy after the next turn");
+        OpenUadCampaignSave.Write(path, original);
+        OpenUadCampaignSave.Write(copy, restored);
+        Assert(File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(copy)), "same continued campaign state");
+    }
+
+    private static void RandomContinuation()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "campaign.openuad");
+        var rules = FleetBattleTests.Rules();
+        var original = Campaign(rules);
+        var legacy = new Random(892);
+        Assert(original.DeclinePeaceOffer(original.Relations[0]) == legacy.Next(0, 700), "existing peace RNG");
+        original.NextTurn();
+        legacy.NextInt64();
+        Assert(original.DeclinePeaceOffer(original.Relations[0]) == legacy.Next(0, 700), "existing mixed RNG");
+        OpenUadCampaignSave.Write(path, original);
+        var restored = OpenUadCampaignSave.Read(path, original.Params, rules);
+        for (int i = 0; i < 5; i++)
+        {
+            int cooldown = legacy.Next(0, 700);
+            Assert(original.DeclinePeaceOffer(original.Relations[0]) == cooldown &&
+                restored.DeclinePeaceOffer(restored.Relations[0]) == cooldown, "resumed RNG sequence");
+            original.NextTurn();
+            restored.NextTurn();
+            legacy.NextInt64();
+        }
+    }
+
+    private static void FailedWrite()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "campaign.openuad");
+        var rules = FleetBattleTests.Rules();
+        var original = Campaign(rules);
+        original.Nations[0].Fleet.Add(FleetBattleTests.Ship("A", 0, 14f, 2f, 8f));
+        original.Nations[1].Fleet.Add(FleetBattleTests.Ship("B", 1, 2f, 0.05f, 0.2f));
+        OpenUadCampaignSave.Write(path, original);
+        byte[] before = File.ReadAllBytes(path);
+        var engagement = original.BeginFleetBattle(original.Nations[0], original.Nations[1], rules, 3000f, 7);
+        Assert(engagement is not null, "fixture must start a battle");
+        Throws<InvalidOperationException>(() => OpenUadCampaignSave.Write(path, original));
+        original.CancelUnstartedFleetBattle(engagement!);
+        original.Nations[0].Cash = double.NaN;
+        Throws<ArgumentException>(() => OpenUadCampaignSave.Write(path, original));
+        Assert(File.ReadAllBytes(path).SequenceEqual(before) && directory.GetFiles().Length == 1,
+            "failed saves preserve the previous file and clean up temporary files");
+    }
+
+    private static void InvalidFiles()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "campaign.openuad");
+        var rules = FleetBattleTests.Rules();
+        var original = Campaign(rules);
+        OpenUadCampaignSave.Write(path, original);
+        Throws<ArgumentException>(() => OpenUadCampaignSave.Write(Path.ChangeExtension(path, ".bin"), original));
+        Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, null));
+        Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, new ParamStore(new Dictionary<string, string>()), rules));
+        var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        root["version"] = 2;
+        File.WriteAllText(path, root.ToJsonString());
+        Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, rules));
+        root["version"] = 1;
+        root["turn"] = -1;
+        File.WriteAllText(path, root.ToJsonString());
+        Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, rules));
+        File.WriteAllText(path, "{\"format\":");
+        Throws<JsonException>(() => OpenUadCampaignSave.Read(path, original.Params, rules));
+    }
+
+    private static void Throws<T>(Action action) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return; }
+        throw new Exception($"Expected {typeof(T).Name}.");
+    }
+
+    private static void Assert(bool condition, string detail)
+    {
+        if (!condition) throw new Exception(detail);
+    }
+
+    private sealed class SaveDirectory : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("openuad-campaign-");
+        public string FullName => _directory.FullName;
+        public FileInfo[] GetFiles() => _directory.GetFiles();
+
+        public void Dispose()
+        {
+            foreach (var file in _directory.GetFiles()) file.Delete();
+            _directory.Delete();
+        }
+    }
+}

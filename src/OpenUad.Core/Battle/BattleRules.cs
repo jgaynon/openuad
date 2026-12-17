@@ -22,6 +22,7 @@ public sealed class BattleRules
     }
 
     public PenetrationTable PenetrationTable { get; }
+    internal string ParameterFingerprint => _p.ContentFingerprint();
 
     internal float Param(string key, float fallback) => _p.GetFloat(key, fallback);
 

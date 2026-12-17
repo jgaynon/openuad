@@ -50,10 +50,16 @@ public static class DiplomacyEngine
     public static int RollDeclinedPeaceCooldown(
         Random rng,
         ParamStore parameters,
+        OpenUadRuleset ruleset) =>
+        RollDeclinedPeaceCooldown(max => rng.Next(0, max), parameters, ruleset);
+
+    internal static int RollDeclinedPeaceCooldown(
+        Func<int, int> roll,
+        ParamStore parameters,
         OpenUadRuleset ruleset)
     {
         int maxTurns = Math.Max(1, parameters.GetInt("peace_event_cooldown_turns_rnd_max", 12));
-        int rolled = rng.Next(0, maxTurns);
+        int rolled = roll(maxTurns);
         if (ruleset.FixPeaceCooldownMinOne && rolled < 1)
         {
             return 1;

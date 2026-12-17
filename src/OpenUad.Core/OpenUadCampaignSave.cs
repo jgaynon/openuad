@@ -1,0 +1,184 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using OpenUad.Core.Battle;
+using OpenUad.Data;
+
+namespace OpenUad.Core;
+
+/// <summary>Versioned persistence for OpenUAD campaigns at turn boundaries.</summary>
+public static class OpenUadCampaignSave
+{
+    public const string Extension = ".openuad";
+    private const string Format = "OpenUAD.Campaign";
+    private const int Version = 1;
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+    };
+
+    public static void Write(string path, CampaignSimulation campaign)
+    {
+        if (campaign.HasPendingFleetBattle)
+            throw new InvalidOperationException("Finish the fleet battle before saving the campaign.");
+        path = SavePath(path);
+        var snapshot = new Snapshot
+        {
+            Format = Format, Version = Version, StartYear = campaign.StartYear, Turn = campaign.CurrentTurn,
+            Difficulty = campaign.Difficulty, Ruleset = campaign.Ruleset,
+            ParameterFingerprint = campaign.Params.ContentFingerprint(),
+            BattleFingerprint = BattleFingerprint(campaign.BattleRules), BattleRangeMeters = campaign.BattleRangeMeters,
+            RandomSeed = campaign.RandomSeed, RandomDraws = campaign.RandomDraws.ToArray(),
+            Nations = campaign.Nations.Select(NationSnapshot.Capture).ToArray(),
+            Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
+        };
+        Validate(snapshot);
+        string temp = Path.Combine(Path.GetDirectoryName(path)!, $".{Guid.NewGuid():N}.tmp");
+        bool ownsTemp = false;
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                JsonSerializer.Serialize(stream, snapshot, Json);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            if (ownsTemp) File.Delete(temp);
+        }
+    }
+
+    /// <summary>Restores state against the same external campaign and combat data used to save it.</summary>
+    public static CampaignSimulation Read(string path, ParamStore parameters, BattleRules? battleRules)
+    {
+        using var stream = File.OpenRead(SavePath(path));
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("format", out var format) ||
+            format.ValueKind != JsonValueKind.String || format.GetString() != Format)
+            throw new InvalidDataException("This file is not an OpenUAD campaign.");
+        if (!root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
+            !version.TryGetInt32(out int number) || number != Version)
+            throw new InvalidDataException("This OpenUAD campaign save version is unsupported.");
+
+        var snapshot = root.Deserialize<Snapshot>(Json)!;
+        Validate(snapshot);
+        if (snapshot.ParameterFingerprint != parameters.ContentFingerprint() ||
+            snapshot.BattleFingerprint != BattleFingerprint(battleRules))
+            throw new InvalidDataException("This campaign requires the same campaign parameters and battle data it was saved with.");
+
+        var campaign = new CampaignSimulation(snapshot.StartYear, snapshot.Difficulty, parameters,
+            snapshot.Ruleset, snapshot.RandomSeed)
+        {
+            BattleRules = battleRules,
+            BattleRangeMeters = snapshot.BattleRangeMeters,
+        };
+        campaign.RestoreTurn(snapshot.Turn);
+        campaign.ReplayRandomDraws(snapshot.RandomDraws);
+        campaign.Nations.AddRange(snapshot.Nations.Select(nation => nation.Restore()));
+        campaign.Provinces.AddRange(snapshot.Provinces);
+        campaign.Relations.AddRange(snapshot.Relations);
+        return campaign;
+    }
+
+    private static string SavePath(string path)
+    {
+        if (!string.Equals(Path.GetExtension(path), Extension, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Use the {Extension} extension for OpenUAD campaigns.", nameof(path));
+        return Path.GetFullPath(path);
+    }
+
+    private static string? BattleFingerprint(BattleRules? rules) => rules is null ? null :
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { Parameters = rules.ParameterFingerprint, rules.PenetrationTable.Rows }, Json)));
+
+    private static void Validate(Snapshot snapshot)
+    {
+        if (snapshot.StartYear is < 1 or > 9999 || snapshot.Turn < 0 ||
+            snapshot.Turn > (10000 - snapshot.StartYear) * 12 - 1 ||
+            !Enum.IsDefined(snapshot.Difficulty) || snapshot.Ruleset is null ||
+            !float.IsFinite(snapshot.BattleRangeMeters) || snapshot.BattleRangeMeters <= 0f ||
+            snapshot.RandomDraws is null || snapshot.RandomDraws.Any(bound => bound < 0) ||
+            snapshot.Nations is null || snapshot.Provinces is null || snapshot.Relations is null)
+            throw new InvalidDataException("The campaign date, rules, or state is invalid.");
+
+        var nationIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var nation in snapshot.Nations)
+        {
+            if (nation is null || string.IsNullOrWhiteSpace(nation.Id) || !nationIds.Add(nation.Id) ||
+                nation.DisplayName is null || nation.PriorityTechTypes is null || nation.TechModifiers is null ||
+                nation.Technologies is null || nation.Technologies.Any(tech => tech?.Id is null || tech.TechType is null) ||
+                nation.Fleet is null || nation.Fleet.Any(ship => !ValidShip(ship)))
+                throw new InvalidDataException("A campaign nation or its fleet is invalid.");
+        }
+        if (snapshot.Provinces.Any(p => p?.Id is null || p.ControllerId is null) ||
+            snapshot.Relations.Any(r => r?.NationA is null || r.NationB is null))
+            throw new InvalidDataException("A campaign province or relation is invalid.");
+    }
+
+    private static bool ValidShip(FleetShip? ship) =>
+        ship is { Name: not null, ShipClass: not null, Condition: >= 0f and <= 1f } &&
+        ship.Spec is { Name: not null, Type: { Name: not null }, Armor: not null, Guns: not null, Torpedoes: not null } spec &&
+        spec.Guns.All(g => g?.Gun is { Marks: not null } gun && gun.Marks.All(mark => mark is not null)) &&
+        spec.Torpedoes.All(t => t is not null) &&
+        (ship.Blueprint is null || ship.Blueprint is
+        {
+            Name: not null, HullPartName: not null, Armor: not null, ComponentNames: not null, PlacedParts: not null,
+            Tech: not null, TargetDisplacementTons: > 0f,
+        } design && design.PlacedParts.All(p => p is { MountKey: not null, PartName: not null }));
+
+    private sealed class Snapshot
+    {
+        public required string Format { get; init; }
+        public required int Version { get; init; }
+        public required int StartYear { get; init; }
+        public required int Turn { get; init; }
+        public required CampaignDifficulty Difficulty { get; init; }
+        public required OpenUadRuleset Ruleset { get; init; }
+        public required string ParameterFingerprint { get; init; }
+        public required string? BattleFingerprint { get; init; }
+        public required float BattleRangeMeters { get; init; }
+        public required int RandomSeed { get; init; }
+        public required int[] RandomDraws { get; init; }
+        public required NationSnapshot[] Nations { get; init; }
+        public required ProvinceState[] Provinces { get; init; }
+        public required DiplomaticRelation[] Relations { get; init; }
+    }
+
+    private sealed record NationSnapshot(
+        string Id, string DisplayName, bool IsHuman, double Cash, double StateBudget,
+        float TechBudgetPercent, float IntelBudgetPercent, float TrainingBudgetPercent, float ShipyardBudgetPercent,
+        float TransportCapacity, float Unrest,
+        double ShipMaintenanceExpense, double ShipBuildingExpense, double ShipRepairExpense,
+        double ShipCommissioningExpense, double ShipRefitExpense, double AmmunitionExpense, double FuelExpense,
+        string[] PriorityTechTypes, Dictionary<string, float> TechModifiers, TechState[] Technologies, FleetShip[] Fleet)
+    {
+        internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
+            nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
+            nation.TrainingBudgetPercent, nation.ShipyardBudgetPercent, nation.TransportCapacity, nation.Unrest,
+            nation.ShipMaintenanceExpense, nation.ShipBuildingExpense, nation.ShipRepairExpense,
+            nation.ShipCommissioningExpense, nation.ShipRefitExpense, nation.AmmunitionExpense, nation.FuelExpense,
+            nation.PriorityTechTypes.ToArray(), nation.TechModifiers, nation.Technologies.ToArray(), nation.Fleet.ToArray());
+
+        internal NationState Restore()
+        {
+            var nation = new NationState(Id, DisplayName, IsHuman, Cash, StateBudget)
+            {
+                TechBudgetPercent = TechBudgetPercent, IntelBudgetPercent = IntelBudgetPercent,
+                TrainingBudgetPercent = TrainingBudgetPercent, ShipyardBudgetPercent = ShipyardBudgetPercent,
+                TransportCapacity = TransportCapacity, Unrest = Unrest,
+                ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,
+                ShipRepairExpense = ShipRepairExpense, ShipCommissioningExpense = ShipCommissioningExpense,
+                ShipRefitExpense = ShipRefitExpense, AmmunitionExpense = AmmunitionExpense, FuelExpense = FuelExpense,
+            };
+            nation.PriorityTechTypes.UnionWith(PriorityTechTypes);
+            foreach (var (type, modifier) in TechModifiers) nation.TechModifiers.Add(type, modifier);
+            nation.Technologies.AddRange(Technologies);
+            nation.Fleet.AddRange(Fleet);
+            return nation;
+        }
+    }
+}

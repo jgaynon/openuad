@@ -250,7 +250,13 @@ public partial class MainShell : Control
 
         _dateLabel = new Label { Text = "Date: --" };
         _cashLabel = new Label { Text = "Cash: --" };
-        _sourceLabel = new Label { Text = $"Data: {_dataSourceLabel}" };
+        _sourceLabel = new Label
+        {
+            Text = $"Data: {_dataSourceLabel}",
+            TooltipText = $"Data: {_dataSourceLabel}",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+        };
         _nextTurnButton = new Button { Text = "Next Turn (+1 Month)" };
         _nextTurnButton.Pressed += OnNextTurnPressed;
 
@@ -260,6 +266,7 @@ public partial class MainShell : Control
         topBar.AddChild(new VSeparator());
         topBar.AddChild(_sourceLabel);
         topBar.AddChild(_nextTurnButton);
+        BuildCampaignFileControls(root);
 
         // Main Tabs
         _tabs = new TabContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
@@ -320,8 +327,7 @@ public partial class MainShell : Control
 
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null) return;
-        _enemyNation = _sim.Nations.FirstOrDefault(n => !n.IsHuman && n.Id == "germany")
-            ?? _sim.Nations.FirstOrDefault(n => !n.IsHuman);
+        _enemyNation = FindFleetRival();
         if (_enemyNation is null) return;
 
         var hulls = _hulls.Where(h => h.Params.ShipType is "bb" or "bc" or "ca" or "cl" or "dd").ToList();
@@ -347,7 +353,11 @@ public partial class MainShell : Control
                 string name = $"{nation.DisplayName} {hull.DisplayName}";
                 var spec = OutfittedDesign.ToBattleSpec(outfit, design, _shipCatalog,
                     TorpedoTech.ForYear(_gameData!, year), side, name);
-                nation.Fleet.Add(new FleetShip(name, hull.Params.ShipType, spec));
+                nation.Fleet.Add(new FleetShip(name, hull.Params.ShipType, spec)
+                {
+                    Blueprint = design with { Name = name },
+                    IsStartingShip = true,
+                });
                 _fleetOutfits.Add(spec, outfit);
             }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException)
@@ -462,6 +472,8 @@ public partial class MainShell : Control
             !HasActiveShip(_sim.Nations.FirstOrDefault(n => n.IsHuman));
         _tacticalButton.Disabled = _fightButton.Disabled || _battle is null;
         _nextTurnButton.Disabled = _sim.HasPendingFleetBattle;
+        _saveCampaignButton.Disabled = _sim.HasPendingFleetBattle;
+        _loadCampaignButton.Disabled = _sim.HasPendingFleetBattle;
         var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet).Select(s => s.Spec)
             .ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var spec in _fleetOutfits.Keys.Where(spec => !activeSpecs.Contains(spec)).ToArray())
@@ -663,6 +675,7 @@ public partial class MainShell : Control
         _dateLabel.Text = $"Turn {_sim.CurrentTurn} · {dt:MMMM yyyy} ({_sim.FormatDuration()})";
 
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        _cashLabel.Text = "Cash: --";
         if (human is not null)
         {
             var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);

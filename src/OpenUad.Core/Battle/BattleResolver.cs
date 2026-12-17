@@ -8,8 +8,9 @@ namespace OpenUad.Core.Battle;
 /// <summary>A warship in a fleet: its battle specification plus how much fight is left in it.</summary>
 public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spec)
 {
-    /// <summary>The constructor design retained for ships added through the designer.</summary>
+    /// <summary>The original design retained for rebuilding the ship's tactical outfit.</summary>
     public ShipBlueprint? Blueprint { get; init; }
+    public bool IsStartingShip { get; init; }
 
     /// <summary>0 to 1: hull, machinery and crew readiness. Repairs raise it; battle damage lowers it.</summary>
     public float Condition { get; init; } = 1f;

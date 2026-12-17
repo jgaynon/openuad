@@ -15,6 +15,7 @@ public sealed class PenetrationTable
     private static readonly int[] HorizontalKm = { 5, 10, 15, 20, 25, 30, 35, 40, 50 };
 
     private readonly List<PenetrationRow> _rows;
+    internal IReadOnlyList<PenetrationRow> Rows => _rows;
 
     public PenetrationTable(IReadOnlyList<PenetrationRow> rows)
     {
