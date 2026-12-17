@@ -41,7 +41,9 @@ public sealed class BattleRules
     /// <summary>
     /// Crew lost to a hit of <paramref name="damage"/> on a ship, in crewmen — the game's
     /// <c>ConvertCrewDamage</c>. A hit is capped at <c>crew_loss_max_percents</c> (65%) of the remaining
-    /// crew, and scaled by the shell type, the ship's size and a random roll.
+    /// crew, and scaled by the shell type, the ship's size and a random roll. The game then distributes
+    /// this across four crew stations (control 1.1 / main 1.3 / secondary 1.2 / torpedo 11); OpenUAD uses
+    /// a single crew pool and does not yet apply those per-station multipliers.
     /// </summary>
     public float CrewLoss(float damage, bool useHe, float crewPercents, float totalCrew, float tonnage, float random)
     {
