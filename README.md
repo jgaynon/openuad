@@ -77,12 +77,16 @@ The behavioural reference for `OpenUad.Core.Battle` and the campaign core is a s
 `UadBattleProbe` running in an isolated sandbox against a legal game installation, plus
 the vanilla data tables the game ships. Those files are **not** in this repository.
 
-The tests that need them (`BattleCaptureParityTests`, `BattleReplayTests`,
-`FleetBattleTests`, `CampaignSaveTests`) **skip cleanly when the files are absent**.
-To run them, obtain the capture/tables directory from the private repository and place
-it under the working tree's `testdata/` directory (mirroring the private repo's internal
-layout). Full details of how the captures are produced live in the private repository's
-`docs/openuad-battle-capture.md`.
+Battle capture tests report a skip when the local fixtures are absent. To require them,
+set `OPENUAD_BATTLE_FIXTURES` to the local directory containing `battle-probe/` and
+the baseline tables. Run `dotnet run --project src/OpenUad.Core.Tests -c Release`.
+An explicit path makes missing battle fixtures fail the run. The tests also look for
+the same directory layout under an ignored `testdata/` directory.
+
+Tracked replays print observed and simulated shell counts, hits, damage, and outcomes.
+The broadside cases exercise the captured ship configurations at fixed close range.
+Full capture instructions are in `docs/openuad-battle-capture.md` in the private
+companion repository.
 
 ## Battle gunnery settings
 

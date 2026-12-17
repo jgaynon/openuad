@@ -13,6 +13,7 @@ internal static class Program
 {
     private static int _passed;
     private static int _failed;
+    private static int _skipped;
 
     private static int Main()
     {
@@ -28,7 +29,7 @@ internal static class Program
 
         foreach (var (name, body) in ShipDesignTests.All().Concat(BattleTests.All()).Concat(BattleCaptureParityTests.All()).Concat(BattleReplayTests.All()).Concat(FleetBattleTests.All()).Concat(CampaignSaveTests.All())) Run(name, body);
 
-        Console.WriteLine($"OpenUad.Core.Tests: {_passed} passed, {_failed} failed");
+        Console.WriteLine($"OpenUad.Core.Tests: {_passed} passed, {_failed} failed, {_skipped} skipped");
         return _failed == 0 ? 0 : 1;
     }
 
@@ -38,6 +39,11 @@ internal static class Program
         {
             body();
             _passed++;
+        }
+        catch (BattleFixtures.Unavailable ex)
+        {
+            _skipped++;
+            Console.WriteLine($"SKIP {name}: {ex.Message}");
         }
         catch (Exception ex)
         {

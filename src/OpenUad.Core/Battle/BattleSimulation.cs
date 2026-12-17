@@ -54,21 +54,34 @@ public sealed class BattleSimulation
     }
 
     /// <summary>Advances one tick and returns what happened in it. Once there is a winner, ships only sail on.</summary>
-    public IReadOnlyList<BattleEvent> NextTick()
+    public IReadOnlyList<BattleEvent> NextTick() => NextTick(recordedMotion: null);
+
+    // Replay supplies position, heading and speed for each ship at this tick's time.
+    // Normal steering would overwrite those inputs before the shot is resolved.
+    internal IReadOnlyList<BattleEvent> NextTick(Action<BattleShip, float>? recordedMotion)
     {
         _events = new List<BattleEvent>();
         _tick++;
+        if (recordedMotion is not null)
+        {
+            foreach (var ship in _ships)
+                if (!ship.IsSunk) recordedMotion(ship, Time);
+        }
         if (Winner is not null)
         {
-            foreach (var ship in _ships.Where(s => !s.IsSunk)) Move(ship);
+            if (recordedMotion is null)
+                foreach (var ship in _ships.Where(s => !s.IsSunk)) Move(ship);
             return _events;
         }
         foreach (var ship in _ships)
         {
             if (ship.IsSunk) continue;
             ChooseTarget(ship);
-            if (AutoOrders) Steer(ship);
-            Move(ship);
+            if (recordedMotion is null)
+            {
+                if (AutoOrders) Steer(ship);
+                Move(ship);
+            }
         }
         foreach (var ship in _ships)
         {
@@ -204,7 +217,7 @@ public sealed class BattleSimulation
         _lastShot = _tick;
         gun.Ammo -= shots;
         gun.ReloadLeft = gun.ReloadInterval;
-        _events.Add(new BattleEvent(BattleEventKind.GunFired, Time, ship, gx, 8f, gz) { Index = gun.Index, CaliberInch = spec.Gun.CaliberInch });
+        _events.Add(new BattleEvent(BattleEventKind.GunFired, Time, ship, gx, 8f, gz) { Index = gun.Index, CaliberInch = spec.Gun.CaliberInch, Shots = shots });
         return shots;
     }
 

@@ -13,6 +13,8 @@ public sealed record BattleEvent(BattleEventKind Kind, float Time, BattleShip? S
     public BattleShip? Source { get; init; }
     public HitResult? Result { get; init; }
     public float Damage { get; init; }
+    /// <summary>Number of shells fired by this gun salvo.</summary>
+    public int Shots { get; init; }
     public float CaliberInch { get; init; }
     /// <summary>The gun's index for <c>GunFired</c> and <c>GunDestroyed</c>, otherwise the section's.</summary>
     public int Index { get; init; } = -1;

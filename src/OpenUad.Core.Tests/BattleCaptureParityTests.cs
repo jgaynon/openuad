@@ -44,8 +44,7 @@ internal static class BattleCaptureParityTests
     private static void CheckBaseline(string captureName, string first, int firstHits, double firstDamage, bool alive,
         string second, int secondHits, double secondDamage, bool secondAlive, int logHits, int partial, int penetration, int over)
     {
-        string? capture = FindCapture(captureName);
-        if (capture is null) return; // Local captures are optional, like the real-DIP tests.
+        string capture = BattleFixtures.FindCapture(captureName);
 
         using var finalDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(capture, "final.json")));
         var firstFinal = FinalShip(finalDoc, first);
@@ -78,38 +77,21 @@ internal static class BattleCaptureParityTests
             throw new Exception($"{msg}: expected {expected}, got {actual}");
     }
 
-    private static string? FindCapture(string name)
-    {
-        string? dir = AppContext.BaseDirectory;
-        for (int i = 0; i < 8 && dir is not null; i++)
-        {
-            string cand = Path.Combine(dir, "testdata", "battle-probe", "captures", name);
-            if (Directory.Exists(cand)) return cand;
-            dir = Directory.GetParent(dir)?.FullName;
-        }
-        return null;
-    }
-
     private static void RepulseVsSchlesienGunDamage()
     {
-        string? capture = FindCapture(NewCapture);
-        if (capture is null) return; // Local captures are optional, like the real-DIP tests.
+        string capture = BattleFixtures.FindCapture(NewCapture);
 
         using var shipsDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(capture, "ships.json")));
         using var finalDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(capture, "final.json")));
         var ships = new Dictionary<string, JsonElement>();
-        var byType = new Dictionary<string, JsonElement>();
         foreach (var ship in shipsDoc.RootElement.GetProperty("ships").EnumerateArray())
         {
             if (ship.GetProperty("isDesign").GetBoolean()) continue;
             string name = ship.GetProperty("name").GetString()!;
             ships[name] = ship;
-            byType[ship.GetProperty("shipTypeUi").GetString()!] = ship;
         }
         var repulse = ships["Repulse"];
         var schlesien = ships["Schlesien"];
-        var bc = byType["BC"];
-        var bb = byType["BB"];
 
         // Exact runtime multipliers: attacker's shell/tech bonus on the gun part, attacker's
         // grade/barrel DamageMod, and the target's defensive "gun_damage" (Gun Damage Received).
@@ -120,20 +102,11 @@ internal static class BattleCaptureParityTests
         Close(GunPart(schlesien, 14f).GetProperty("weaponDamageCrude").GetSingle(), 8.14978, 1e-5, "Schlesien 14in DamageMod");
         Close(GunPart(schlesien, 14f).GetProperty("weaponDamageBonus").GetSingle(), 1.125, 1e-5, "Schlesien weapon bonus");
 
-        var parameters = new ParamStore(new Dictionary<string, string>
-        {
-            ["section_damage_gun"] = "1035",
-            ["ap_damage_mod"] = "1",
-            ["he_damage_mod"] = "1.66",
-        });
-        var rules = new BattleRules(parameters, new PenetrationTable(new[]
-        {
-            new PenetrationRow(1f, Enumerable.Repeat(1f, 11).ToArray(), Enumerable.Repeat(1f, 9).ToArray()),
-        }));
-        var targetType = new ShipTypeSpec("bc", "BC", 4f, 3f, 0.00002f, 1e-16f, 0f, 0f, 0f)
-        {
-            GunDamageTaken = 0.075f, // shipTypes.param gun_damage(-92.5)
-        };
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var rules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        var targetType = catalog.ShipTypes[repulse.GetProperty("shipType").GetString()!];
+        var bbType = catalog.ShipTypes[schlesien.GetProperty("shipType").GetString()!];
 
         var (hits, damageLogLines) = ParseLogHits(Path.Combine(capture, "probe.jsonl"));
         Assert(damageLogLines == 641, $"Expected 641 unique damaging log lines, got {damageLogLines}");
@@ -164,7 +137,6 @@ internal static class BattleCaptureParityTests
         var gun15 = new GunSpec("15", 15f, GunPart(repulse, 15f).GetProperty("weaponDamageCrude").GetSingle(), 1f, 1f);
         float wb15 = GunPart(repulse, 15f).GetProperty("weaponDamageBonus").GetSingle();
         float schlesienGunDamage = schlesien.GetProperty("statEffects").GetProperty("gun_damage").GetSingle();
-        var bbType = new ShipTypeSpec("bb", "BB", 4f, 3f, 0.00002f, 1e-16f, 0f, 0f, 0f) { GunDamageTaken = 0.075f };
         float center15 = rules.GunDamage(gun15, ShellType.AP, bbType, wb15, schlesienGunDamage);
         Close(center15, 305.8857, 1e-4, "captured 15in normal-hit center");
         float scaleSchlesien = BattleRules.HitScale(schlesien.GetProperty("tonnage").GetSingle());
@@ -189,8 +161,7 @@ internal static class BattleCaptureParityTests
 
     private static void FractionalCaliberDamageMod()
     {
-        var data = LoadVanillaTables();
-        if (data is null) return;
+        var data = BattleFixtures.LoadVanillaTables();
         var catalog = ShipCatalog.FromGameData(data);
         (string Id, float Caliber, float Expected)[] cases =
         {
@@ -221,10 +192,8 @@ internal static class BattleCaptureParityTests
 
     private static void ComponentWeaponBonuses()
     {
-        var data = LoadVanillaTables();
-        if (data is null) return;
-        string? capture = FindCapture(NewCapture);
-        if (capture is null) return;
+        var data = BattleFixtures.LoadVanillaTables();
+        string capture = BattleFixtures.FindCapture(NewCapture);
         var catalog = ShipCatalog.FromGameData(data);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(capture, "ships.json")));
         foreach (var ship in doc.RootElement.GetProperty("ships").EnumerateArray())
@@ -241,26 +210,6 @@ internal static class BattleCaptureParityTests
         // Year-only approximation picks a plausible component technology per component type.
         Close(DesignTech.ForYear(data, 1920).WeaponDamageBonus, 1.225f, 1e-5, "1920 year weapon bonus");
         Close(DesignTech.ForYear(data, 1913).WeaponDamageBonus, 1.20f, 1e-5, "1913 year weapon bonus");
-    }
-
-    private static LoadedGameData? LoadVanillaTables()
-    {
-        string? dir = AppContext.BaseDirectory;
-        for (int i = 0; i < 8 && dir is not null; i++)
-        {
-            foreach (string rel in new[]
-            {
-                Path.Combine("testdata", "iso-base", "unused", "Default_Files", "UAD_Files"),
-                Path.Combine("testdata", "iso-taf", "unused", "Default_Files", "UAD_Files"),
-            })
-            {
-                string cand = Path.Combine(dir, rel);
-                if (File.Exists(Path.Combine(cand, "guns.csv")) && File.Exists(Path.Combine(cand, "technologies.csv")))
-                    return ModOverlayLoader.Load(cand, Array.Empty<ModLayerSpec>());
-            }
-            dir = Directory.GetParent(dir)?.FullName;
-        }
-        return null;
     }
 
     private static JsonElement GunPart(JsonElement ship, float caliber)

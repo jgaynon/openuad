@@ -187,6 +187,7 @@ internal static class BattleTests
 
     public static IEnumerable<(string Name, Action Body)> All()
     {
+        yield return ("BattleSimulation uses prescribed motion at event time and counts shells per salvo", TestPrescribedMotion);
         yield return ("BattleRules.SizeRatio", TestSizeRatio);
         yield return ("BattleRules.HitScale", TestHitScale);
         yield return ("BattleRules.TargetSizeFactor", TestTargetSizeFactor);
@@ -903,6 +904,32 @@ internal static class BattleTests
         Assert(bare.Arc(gun, 1, ShellType.HE, 5000f)!.FlightTime != bare.Arc(gun, 1, ShellType.AP, 5000f)!.FlightTime, "HE is lighter by default too");
         // Missing data must not break a battle.
         AssertFinite(rules.Arc(Gun("bare", 2f, shellWeightKg: 0f), 1, ShellType.AP, 5000f)!.ImpactVelocity, "impact speed without a shell weight");
+    }
+
+    private static void TestPrescribedMotion()
+    {
+        var sim = new BattleSimulation(Rules(), 1);
+        var spec = SimShip("Shooter", 0);
+        var mount = spec.Guns[0] with { X = 0f, Z = 0f, Barrels = 3 };
+        var shooter = sim.AddShip(spec with { Guns = new[] { mount } }, 0f, 0f, 0f, 0f);
+        shooter.Guns[0].Ammo = 2;
+        var target = sim.AddShip(SimShip("Target", 1), 0f, 20000f, 180f, 0f);
+
+        var events = sim.NextTick((ship, time) =>
+        {
+            Close(time, BattleSimulation.TickSeconds, msg: "motion uses elapsed tick time");
+            ship.SetPose(0f, (ship == shooter ? 100f : 5000f) + 40f * time, ship.Heading);
+            ship.SpeedKnots = 40f / Angles.KnotsToMps;
+            ship.TurnRate = 2f;
+        });
+
+        var salvo = events.Single(e => e.Kind == BattleEventKind.GunFired && e.Ship == shooter);
+        Close(salvo.Time, BattleSimulation.TickSeconds, msg: "salvo event time");
+        Close(salvo.Z, 110f, msg: "salvo originates at the recorded tick pose");
+        Close(target.Z, 5010f, msg: "target uses the same tick pose");
+        Close(shooter.SpeedMps, 40f, msg: "movement does not overwrite the recorded speed");
+        Close(shooter.TurnRate, 2f, msg: "movement does not overwrite the recorded turn rate");
+        Assert(salvo.Shots == 2 && shooter.Guns[0].Ammo == 0, "a partial salvo reports the shells actually fired");
     }
 
     private static void TestChooseShell()
