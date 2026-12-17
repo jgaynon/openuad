@@ -52,13 +52,31 @@ flowchart TD
 
 ### Current status (2026-12-17)
 
-- **M0–M3** are in place and build green.
-- **M4 first version.** `OpenUad.Core.Battle` runs a deterministic battle and the client draws it in 3D.
-  Still open: shell flight, AP/HE choice and torpedo faults are approximated; barrel length and barbette
-  armour are not modelled yet; ship handling, aiming progress, shell placement and gun hit points are
-  OpenUAD's own simple rules; flash fires, crew, smoke, spotting, formations, damage-control orders and
-  most technology effects are missing. `BattleResolver` connects battles to the campaign (one battle per
-  war each turn, losses applied, victory points awarded).
+- **M0–M3 foundations.** The data loader, headless campaign, designer and Godot views are in place.
+- **M4 prototype.** The tactical view runs a deterministic battle between two selected hulls.
+  The campaign can resolve fleet engagements and apply losses, damage and victory points.
+  The designer preview, the demo fleets and the tactical view have separate entry points.
+  The fleet demo starts with auto-outfitted ships.
+- **Gunnery validation.** The battle core covers ballistics, layered protection, crew loss and gun
+  tuning. Recorded replays expose gaps in firing eligibility, cadence and accuracy. These are open
+  diagnostics for the tactical prototype.
+
+### Next M4 checkpoint
+
+Connect the existing screens into a short playable campaign. Start with one player nation, one rival
+and an engagement small enough to exercise manually and in an automated scenario.
+
+1. Add the current constructor design to the player's fleet. Carry its identity, loadout and
+   current condition into a campaign engagement.
+2. Open that engagement in the tactical view and return its result to the campaign. Reuse the
+   campaign's outcome handling so losses, surviving ship condition and victory points apply once.
+3. Advance the campaign and verify the updated fleet across the next turn. Cover the state changes
+   with a deterministic synthetic fixture and exercise the full path in Godot using local data.
+
+Prioritize campaign or tactical defects that prevent this sequence from working. Keep individual
+capture discrepancies in the research backlog until they affect that sequence or expose a
+repeatable simulation defect. The checkpoint is complete when the player can take a design into
+battle and continue the campaign with its outcome reflected in the fleet.
 
 ---
 

@@ -11,19 +11,24 @@ carries **no** game-derived material:
 - no battle captures or decoded saves,
 - no extracted game assets.
 
-The behavioural formulas implemented in `OpenUad.Core.Battle` and the campaign core
-were worked out against the running game. The **evidence** for how each mechanic
-behaves — the decompilation, the headless parity oracle, the capture probe and the
-recorded battles — lives in a private companion repository (not public), together
-with the evidence-annotated copies of the formula notes.
+The private companion repository holds the decompilation, headless parity oracle,
+capture probe, recorded battles and evidence-annotated research notes. Native
+analysis documents inputs, units, state transitions and edge cases. The runtime
+oracle and captures check those observations under specific conditions.
+
+For a discrepancy that affects the current milestone, check the existing native
+evidence and the values passed through the OpenUAD interfaces first. Record what
+the evidence establishes, then use a narrow runtime probe for any remaining
+question. Keep proprietary material in the private repository and express
+OpenUAD's implementation contracts and regression fixtures independently.
 
 When the public release is prepared, the formula notes will be rewritten as a
 clean-room *spec* (what the model implements and why, with confidence labels, and no
 game-derived evidence inline). Until then:
 
 - Implementation in this repository is the source of truth for *what OpenUAD does*.
-- The private repository is the source of truth for *why* (the recorded behaviour it
-  was verified against).
+- The private repository records the native findings, runtime observations and
+  remaining uncertainties behind the implementation.
 
 ## Reproducing the parity loop
 

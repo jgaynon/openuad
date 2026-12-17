@@ -50,6 +50,8 @@ public partial class MainShell : Control
     private OptionButton _hullMeshSelector = null!;
     private Label _hullInfoLabel = null!;
     private CheckButton _fittingsToggle = null!;
+    private Button _addToFleetButton = null!;
+    private Label _fleetAdditionStatus = null!;
     private HSlider _displacementSlider = null!;
     private HSlider _speedSlider = null!;
     private HSlider _beltSlider = null!;
@@ -318,7 +320,6 @@ public partial class MainShell : Control
         if (hulls.Count == 0) return;
         AddFleetShips(human, hulls, 0, 2, side: 0);
         AddFleetShips(_enemyNation, hulls, 2, 2, side: 1);
-        _fightButton.Disabled = human.Fleet.Count == 0 || _enemyNation.Fleet.Count == 0;
         RefreshFleetView();
     }
 
@@ -366,13 +367,43 @@ public partial class MainShell : Control
                 lines.Add($"  {ship.Name}: {ship.DamageShare:P0} damaged.");
             _battleLog.Text = string.Join("\n", lines);
         }
-        _fightButton.Disabled = human.Fleet.Count == 0 || _enemyNation.Fleet.Count == 0;
         RefreshFleetView();
+    }
+
+    private void AddConstructorDesignToFleet()
+    {
+        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (_ship is not { } ship || _gameData is not { } data || player is null) return;
+
+        var design = ConstructorBlueprint(ship);
+        var evaluation = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params);
+        if (!evaluation.IsValid)
+        {
+            _fleetAdditionStatus.Text = evaluation.Issues[0].Message;
+            return;
+        }
+
+        // Campaign battle results currently identify each ship by its name within a fleet.
+        string name = design.Name;
+        for (int suffix = 2; player.Fleet.Any(s => s.Name == name); suffix++)
+            name = $"{design.Name} {suffix}";
+
+        design = design with { Name = name };
+        var torpedoTech = TorpedoTech.ForYear(data, OutfittedDesign.YearOf(ship.Hull));
+        var spec = OutfittedDesign.ToBattleSpec(ship, design, _shipCatalog, torpedoTech, side: 0, name: name)
+            with { TotalCrew = evaluation.TotalCrew };
+        player.Fleet.Add(new FleetShip(name, ship.Hull.Params.ShipType, spec) { Blueprint = design });
+        RefreshFleetView();
+        _fleetAdditionStatus.Text = $"Added {name} to your campaign fleet.";
     }
 
     private void RefreshFleetView()
     {
         if (_fleetText is null) return;
+        bool HasActiveShip(NationState? nation) =>
+            nation?.Fleet.Any(s => !s.IsSunk && s.Condition > 0f) == true;
+        _fightButton.Disabled = _battleRules is null || !HasActiveShip(_enemyNation) ||
+            !HasActiveShip(_sim.Nations.FirstOrDefault(n => n.IsHuman));
         var lines = new List<string>();
         foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman))
         {
@@ -431,6 +462,12 @@ public partial class MainShell : Control
         _beltSlider = new HSlider { MinValue = 0, MaxValue = 18, Step = 0.25, Value = 11 };
         _beltSlider.ValueChanged += _ => RefreshDesignerStats();
         controls.AddChild(_beltSlider);
+
+        _addToFleetButton = new Button { Text = "Add to campaign fleet", Disabled = true };
+        _addToFleetButton.Pressed += AddConstructorDesignToFleet;
+        controls.AddChild(_addToFleetButton);
+        _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        controls.AddChild(_fleetAdditionStatus);
 
         _designerStats = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill };
         controls.AddChild(_designerStats);
@@ -598,19 +635,26 @@ public partial class MainShell : Control
         _researchText.Text = string.Join("\n", rlines);
 
         RefreshDesignerStats();
+        RefreshFleetView();
     }
+
+    private ShipBlueprint ConstructorBlueprint(OutfittedShip ship) =>
+        OutfittedDesign.ToBlueprint(ship, (float)_displacementSlider.Value, (float)_speedSlider.Value,
+            OutfittedDesign.ArmorFor((float)_beltSlider.Value), TechFor(ship.Hull));
 
     private void RefreshDesignerStats()
     {
-        float tonnage = (float)_displacementSlider.Value, speed = (float)_speedSlider.Value, belt = (float)_beltSlider.Value;
+        _addToFleetButton.Disabled = true;
+        _fleetAdditionStatus.Text = _ship is null ? "Select a game hull to add a ship." : "";
         ShipBlueprint bp;
-        if (_ship is not null)
+        if (_ship is { } ship)
         {
-            bp = OutfittedDesign.ToBlueprint(_ship, tonnage, speed, OutfittedDesign.ArmorFor(belt), TechFor(_ship.Hull));
+            bp = ConstructorBlueprint(ship);
         }
         else if (_shipCatalog.Parts.ContainsKey("bb_demo_hull"))
         {
-            bp = new ShipBlueprint("Demo ship", "bb_demo_hull", tonnage, speed, OutfittedDesign.ArmorFor(belt), new[] { "main_engine_1" }, new[]
+            bp = new ShipBlueprint("Demo ship", "bb_demo_hull", (float)_displacementSlider.Value,
+                (float)_speedSlider.Value, OutfittedDesign.ArmorFor((float)_beltSlider.Value), new[] { "main_engine_1" }, new[]
             {
                 new PlacedPart("bb_demo_hull/1", "turret_12in"),
                 new PlacedPart("bb_demo_hull/2", "turret_12in"),
@@ -624,6 +668,13 @@ public partial class MainShell : Control
         }
 
         var res = ShipDesignEvaluator.Evaluate(bp, _shipCatalog, _sim.Params);
+        if (_ship is not null)
+        {
+            bool canAdd = _gameData is not null && _sim.Nations.Any(n => n.IsHuman);
+            _addToFleetButton.Disabled = !canAdd || !res.IsValid;
+            if (!canAdd) _fleetAdditionStatus.Text = "A player campaign is required.";
+            else if (!res.IsValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
+        }
         var lines = new List<string>
         {
             $"{bp.Name} ({(res.IsValid ? "VALID" : "INVALID")})",

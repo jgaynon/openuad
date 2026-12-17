@@ -37,6 +37,11 @@ not the game's auto-designer.
 The statistics use the game's weight and cost model; see
 [docs/RESEARCH-EVIDENCE.md](../../docs/RESEARCH-EVIDENCE.md) for where the full evidence lives.
 
+Select **Add to campaign fleet** to commission the current valid design at full condition.
+The fleet retains the selected displacement, speed, armour and loadout when you edit the
+constructor again. Commissioned ships appear in **Fleet & Battles** and participate in
+campaign fleet battles during the current session.
+
 ### Fleet and battles
 
 The Fleet & Battles tab gives the player nation and one rival a small fleet of real outfitted hulls. Press
