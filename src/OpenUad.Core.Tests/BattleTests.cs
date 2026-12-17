@@ -85,6 +85,12 @@ internal static class BattleTests
         ["torpedo_premature_explosion_chance_mod"] = "0.1",
         ["torpedo_deviation_chance_mod"] = "0.3",
         ["torpedo_reload"] = "110",
+        ["he_crew_damage_multiplier"] = "7.5",
+        ["ap_crew_damage_multiplier"] = "5.75",
+        ["crew_loss_max_percents"] = "0.65",
+        ["crew_hit_shipsize_factor"] = "0.66",
+        ["hp_per_crew"] = "12",
+        ["crew_percents_surrender_threshold"] = "0.2",
     };
 
     private static ParamStore Params() => new ParamStore(ParamValues());
@@ -203,6 +209,8 @@ internal static class BattleTests
         yield return ("BattleRules.FloodingChance", TestFloodingChance);
         yield return ("BattleRules.AmmoDetonationDamage", TestAmmoDetonationDamage);
         yield return ("BattleRules.SectionMaxHp", TestSectionMaxHp);
+        yield return ("BattleRules.CrewLoss", TestCrewLoss);
+        yield return ("BattleSimulation crew surrender", TestCrewSurrender);
         yield return ("BattleRandom distribution and determinism", TestBattleRandom);
         yield return ("BattleRandom.Skewed mean", TestSkewedMean);
         yield return ("BattleArc path", TestBattleArc);
@@ -508,6 +516,35 @@ internal static class BattleTests
         Close(rules.SectionMaxHp(5f, 3f, 7f), 2800.0, msg: "SectionMaxHp citadel centre");
         Close(rules.SectionMaxHp(4f, 3f, 7f), 1450.0, msg: "SectionMaxHp citadel mid");
         Close(rules.SectionMaxHp(7f, 3f, 7f), 500.0, msg: "SectionMaxHp citadel edge");
+    }
+
+    private static void TestCrewLoss()
+    {
+        // ConvertCrewDamage: min(cp²·totalCrew·crew_loss_max_percents, SizeRatio^0.66·crewMult·damage·random·cp) / hp_per_crew.
+        var rules = Rules();
+        // HE, below the cap (SizeRatio = 1 at 20000 t): min(1·500·0.65=325, 1·7.5·100·0.5·1=375)/12.
+        Close(rules.CrewLoss(100f, useHe: true, crewPercents: 1f, totalCrew: 500f, tonnage: 20000f, random: 0.5f), 325.0 / 12.0, msg: "HE below cap");
+        // AP: min(325, 5.75·50·0.5=143.75)/12.
+        Close(rules.CrewLoss(50f, useHe: false, crewPercents: 1f, totalCrew: 500f, tonnage: 20000f, random: 0.5f), 143.75 / 12.0, msg: "AP below cap");
+        // Capped at crew_loss_max_percents of the remaining crew: 0.5²·1000·0.65 = 162.5.
+        Close(rules.CrewLoss(1000f, useHe: true, crewPercents: 0.5f, totalCrew: 1000f, tonnage: 45000f, random: 1f), 162.5 / 12.0, msg: "capped");
+        // No crew or negligible damage: no loss.
+        Close(rules.CrewLoss(100f, useHe: true, crewPercents: 1f, totalCrew: 0f, tonnage: 20000f, random: 0.5f), 0.0, msg: "no crew");
+        Close(rules.CrewLoss(0.005f, useHe: true, crewPercents: 1f, totalCrew: 500f, tonnage: 20000f, random: 0.5f), 0.0, msg: "tiny damage");
+    }
+
+    private static void TestCrewSurrender()
+    {
+        var sim = new BattleSimulation(Rules(), 1ul);
+        var ship = sim.AddShip(SimShip("C", 0) with { TotalCrew = 100f }, 0f, 0f, 0f, 15f);
+        sim.AddShip(SimShip("D", 1), 0f, 50000f, 180f, 15f); // out of gun range
+        Assert(!ship.IsSunk, "ship starts afloat");
+        Assert(MathF.Abs(ship.CrewPercents - 1f) < 1e-6f, "full crew at start");
+        ship.LoseCrew(85f); // 15/100 = 15% < 20% surrender threshold
+        Assert(ship.CrewPercents < 0.2f, "crew below the surrender threshold");
+        sim.NextTick();
+        Assert(ship.IsSunk, "ship below the crew threshold must surrender");
+        Assert(ship.SinkReason == "surrender", $"SinkReason must be 'surrender', got '{ship.SinkReason}'");
     }
 
     // ---------------------------------------------------------------------------------------------

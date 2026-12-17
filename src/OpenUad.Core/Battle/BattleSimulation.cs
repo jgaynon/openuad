@@ -308,6 +308,8 @@ public sealed class BattleSimulation
             damage += Detonate(ship, section, torpedo: false, raw);
         if (turret is not null) damage = DamageGun(ship, turret, damage);
         DamageSections(ship, section.Index, damage);
+        if (ship.Spec.TotalCrew > 0f)
+            ship.LoseCrew(_rules.CrewLoss(damage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()));
         Ignite(ship, section, _rules.FireChance(result, shell.Type, damage, tonnage, ship.Spec.AntiFire, section.IsDeck));
         Flood(ship, section, _rules.FloodingChance(result, tonnage, section.Underwater, section.DamageRatio, ship.Spec.FloodingChance));
     }
@@ -621,7 +623,13 @@ public sealed class BattleSimulation
     private void CheckSunk(BattleShip ship)
     {
         if (ship.IsSunk) return;
-        string? reason = ship.StructureRatio >= 0.9999f ? "structure" : ship.FloodingRatio >= 0.9999f ? "flooding" : ship.FireRatio >= 0.9999f ? "fire" : null;
+        if (!ship.Surrendered && ship.Spec.TotalCrew > 0f && ship.CrewPercents <= _rules.SurrenderThreshold)
+            ship.Surrendered = true;
+        string? reason = ship.Surrendered ? "surrender"
+            : ship.StructureRatio >= 0.9999f ? "structure"
+            : ship.FloodingRatio >= 0.9999f ? "flooding"
+            : ship.FireRatio >= 0.9999f ? "fire"
+            : null;
         if (reason is null) return;
         ship.SinkReason = reason;
         ship.SunkAt = Time;

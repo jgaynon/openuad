@@ -38,6 +38,24 @@ public sealed class BattleRules
     /// <summary>How much easier a bigger target is to hit.</summary>
     public static float TargetSizeFactor(float tonnage) => Lerp(0.125f, 2.25f, tonnage / 32500f) * Lerp(1f, 1.5f, tonnage / 200000f);
 
+    /// <summary>
+    /// Crew lost to a hit of <paramref name="damage"/> on a ship, in crewmen — the game's
+    /// <c>ConvertCrewDamage</c>. A hit is capped at <c>crew_loss_max_percents</c> (65%) of the remaining
+    /// crew, and scaled by the shell type, the ship's size and a random roll.
+    /// </summary>
+    public float CrewLoss(float damage, bool useHe, float crewPercents, float totalCrew, float tonnage, float random)
+    {
+        if (damage < 0.01f || totalCrew <= 0f) return 0f;
+        float cp = Math.Clamp(crewPercents, 0f, 1f);
+        float crewMult = useHe ? Param("he_crew_damage_multiplier", 7.5f) : Param("ap_crew_damage_multiplier", 5.75f);
+        float cap = cp * cp * totalCrew * Param("crew_loss_max_percents", 0.65f);
+        float scale = MathF.Pow(SizeRatio(tonnage), Param("crew_hit_shipsize_factor", 0.66f)) * crewMult * damage * random * cp;
+        return MathF.Min(cap, scale) / Param("hp_per_crew", 12f);
+    }
+
+    /// <summary>The crew remaining below which the game surrenders the ship.</summary>
+    public float SurrenderThreshold => Param("crew_percents_surrender_threshold", 0.2f);
+
     public float Penetration(GunSpec gun, int mark, bool sideHit, float distanceMeters, ShellType shell, float? impactVelocity = null)
     {
         float pen = PenetrationTable.Lookup(gun.CaliberInch, distanceMeters / 1000f, sideHit)

@@ -60,6 +60,8 @@ public sealed record BattleShipSpec(
     public float HitSize { get; init; }
     /// <summary>The ship's <c>"aim"</c> stat effect multiplier on aiming progress.</summary>
     public float Aim { get; init; } = 1f;
+    /// <summary>Total crew complement. 0 disables the crew/surrender model (OpenUAD does not compute crew from parts yet).</summary>
+    public float TotalCrew { get; init; }
 }
 
 /// <summary>One tenth of the hull's length in one of the hull's three rows: lower side, upper side or deck.</summary>
@@ -164,6 +166,7 @@ public sealed class BattleShip
         _structureLimit = TotalHp * rules.Param("structure_sink", 40f) / 100f;
         _floodingLimit = 10f * rules.Param("flooding_sink", 80f);
         _fireLimit = Sections.Count * rules.Param("fire_sink", 80f) / 100f;
+        Crew = spec.TotalCrew;
     }
 
     public BattleShipSpec Spec { get; }
@@ -184,6 +187,14 @@ public sealed class BattleShip
     public IReadOnlyList<BattleGunState> Guns { get; }
     public IReadOnlyList<TorpedoTubeState> Torpedoes { get; }
     public float TotalHp { get; }
+    /// <summary>Current crew count; falls as hits kill crew.</summary>
+    public float Crew { get; internal set; }
+    /// <summary>0 to 1: the crew remaining, as the game's <c>CrewPercents</c>.</summary>
+    public float CrewPercents => Spec.TotalCrew <= 0f ? 1f : Math.Clamp(Crew / Spec.TotalCrew, 0f, 1f);
+    /// <summary>True once the crew fell to the surrender threshold.</summary>
+    public bool Surrendered { get; internal set; }
+    /// <summary>Removes <paramref name="amount"/> crewmen, clamped at 0.</summary>
+    public void LoseCrew(float amount) => Crew = MathF.Max(0f, Crew - amount);
     public bool IsSunk => SinkReason is not null;
     public string? SinkReason { get; internal set; }
     public float SunkAt { get; internal set; }
