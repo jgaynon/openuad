@@ -21,6 +21,7 @@ public sealed class BattleSimulation
 
     private readonly BattleRules _rules;
     private readonly BattleRandom _random;
+    private readonly float _environmentAccuracy;
     private readonly List<BattleShip> _ships = new();
     private readonly List<ShellInFlight> _shells = new();
     private readonly List<TorpedoInWater> _torpedoes = new();
@@ -28,10 +29,11 @@ public sealed class BattleSimulation
     private long _tick;
     private long _lastShot = -1;
 
-    public BattleSimulation(BattleRules rules, ulong seed)
+    public BattleSimulation(BattleRules rules, ulong seed, BattleConditions? conditions = null)
     {
         _rules = rules;
         _random = new BattleRandom(seed);
+        _environmentAccuracy = conditions?.Accuracy ?? 1f;
     }
 
     public BattleRules Rules => _rules;
@@ -106,7 +108,7 @@ public sealed class BattleSimulation
     {
         ship.OrderedSpeedKnots = ship.Spec.MaxSpeedKnots;
         if (ship.Target is not { } target) return;
-        float range = ship.Guns.Where(g => !g.IsDestroyed && g.Ammo > 0).Select(g => g.Spec.Gun.Mark(g.Spec.Mark).RangeMeters).DefaultIfEmpty(0f).Max();
+        float range = ship.Guns.Where(g => !g.IsDestroyed && g.Ammo > 0).Select(g => g.FiringSpec.Gun.Mark(g.Spec.Mark).RangeMeters).DefaultIfEmpty(0f).Max();
         float wanted = MathF.Max(1500f, range * 0.5f), distance = Distance(ship, target);
         float bearing = Angles.Bearing(target.X - ship.X, target.Z - ship.Z);
         float offset = distance > wanted * 1.2f ? 35f : distance < wanted * 0.8f ? 115f : 80f;
@@ -143,12 +145,13 @@ public sealed class BattleSimulation
     {
         var target = ship.Target;
         float distance = target is null ? 0f : Distance(ship, target);
-        bool fired = false;
+        int barrelsFired = 0;
+        ship.Recoil = _rules.AdvanceRecoil(ship.Recoil, 0, TickSeconds);
         foreach (var gun in ship.Guns)
         {
             gun.ReloadLeft = MathF.Max(0f, gun.ReloadLeft - TickSeconds);
             if (gun.IsDestroyed) continue;
-            var mark = gun.Spec.Gun.Mark(gun.Spec.Mark);
+            var mark = gun.FiringSpec.Gun.Mark(gun.Spec.Mark);
             float wanted = gun.Spec.RestBearing;
             bool bears = false;
             if (target is not null && distance <= mark.RangeMeters)
@@ -163,24 +166,25 @@ public sealed class BattleSimulation
             // Train by way of the rest bearing, never through the dead arc behind it.
             float from = Angles.Delta(gun.Bearing - gun.Spec.RestBearing), to = Angles.Delta(wanted - gun.Spec.RestBearing);
             gun.Bearing = Angles.Delta(gun.Spec.RestBearing + Angles.Approach(from, to, (gun.Spec.IsMain ? 3f : 8f) * TickSeconds));
-            if (!bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0 || mark.FireRate <= 0f) continue;
-            Fire(ship, gun, target!, distance);
-            fired = true;
+            if (!bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
+            if (!(gun.ReloadInterval > 0f && float.IsFinite(gun.ReloadInterval))) continue;
+            barrelsFired += Fire(ship, gun, target!, distance);
         }
-        if (target is not null) ship.AimProgress = MathF.Min(1f, ship.AimProgress + (TickSeconds / 300f) * ship.Spec.Aim + (fired ? 0.03f : 0f));
+        if (barrelsFired > 0) ship.Recoil = _rules.AdvanceRecoil(ship.Recoil, barrelsFired, 0f);
+        if (target is not null) ship.AimProgress = MathF.Min(1f, ship.AimProgress + (TickSeconds / 300f) * ship.Spec.Aim + (barrelsFired > 0 ? 0.03f : 0f));
     }
 
-    private void Fire(BattleShip ship, BattleGunState gun, BattleShip target, float distance)
+    private int Fire(BattleShip ship, BattleGunState gun, BattleShip target, float distance)
     {
-        var mark = gun.Spec.Gun.Mark(gun.Spec.Mark);
-        float chance = 100f * HitChance(ship, gun.Spec, target, distance);
+        var spec = gun.FiringSpec;
+        float chance = 100f * HitChanceForFiring(ship, spec, target, distance);
         var (gx, gz) = ToWorld(ship, gun.Spec.X, gun.Spec.Z);
         var (tx, tz) = Angles.Forward(target.Heading);
         var (dx, dz) = Angles.Forward(Angles.Bearing(target.X - ship.X, target.Z - ship.Z));
         // The game solves the flight for an AP shell and keeps it when it then picks HE.
-        var arc = _rules.Arc(gun.Spec.Gun, gun.Spec.Mark, ShellType.AP, distance) ?? BattleArc.Instant(distance);
+        var arc = _rules.Arc(spec.Gun, spec.Mark, ShellType.AP, distance) ?? BattleArc.Instant(distance);
         var armor = target.Spec.Armor;
-        var shell = arc.IsInstant ? ShellType.AP : _rules.ChooseShell(gun.Spec.Gun, gun.Spec.Mark, arc, armor.BeltInches * 25.4f, armor.DeckInches * 25.4f, dx);
+        var shell = arc.IsInstant ? ShellType.AP : _rules.ChooseShell(spec.Gun, spec.Mark, arc, armor.BeltInches * 25.4f, armor.DeckInches * 25.4f, dx);
         float lead = target.SpeedMps * arc.FlightTime;
         int shots = Math.Min(gun.Spec.Barrels, gun.Ammo);
         for (int i = 0; i < shots; i++)
@@ -191,7 +195,7 @@ public sealed class BattleSimulation
             float across = hit ? 0f : _random.Range(-1f, 1f) * (20f + distance * 0.006f);
             _shells.Add(new ShellInFlight
             {
-                From = ship, Target = target, Gun = gun.Spec, Type = shell, Arc = arc, WillHit = hit, FiredAt = Time,
+                From = ship, Target = target, Gun = spec, Type = shell, Arc = arc, WillHit = hit, FiredAt = Time,
                 StartX = gx, StartZ = gz,
                 EndX = target.X + tx * lead + dx * over + dz * across,
                 EndZ = target.Z + tz * lead + dz * over - dx * across,
@@ -199,8 +203,9 @@ public sealed class BattleSimulation
         }
         _lastShot = _tick;
         gun.Ammo -= shots;
-        gun.ReloadLeft = gun.Spec.ReloadSeconds > 0f ? gun.Spec.ReloadSeconds : 60f / mark.FireRate;
-        _events.Add(new BattleEvent(BattleEventKind.GunFired, Time, ship, gx, 8f, gz) { Index = gun.Index, CaliberInch = gun.Spec.Gun.CaliberInch });
+        gun.ReloadLeft = gun.ReloadInterval;
+        _events.Add(new BattleEvent(BattleEventKind.GunFired, Time, ship, gx, 8f, gz) { Index = gun.Index, CaliberInch = spec.Gun.CaliberInch });
+        return shots;
     }
 
     /// <summary>A shell that misses lands at least <paramref name="clear"/> metres short or over.</summary>
@@ -210,8 +215,11 @@ public sealed class BattleSimulation
         return side * (clear + _random.NextFloat() * spread);
     }
 
-    /// <summary>The chance, 0 to 1, that one shell hits. The factors and their limits are the game's; aiming progress is not.</summary>
-    public float HitChance(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance)
+    /// <summary>The chance, 0 to 1, that one shell hits for this gun setup.</summary>
+    public float HitChance(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance) =>
+        HitChanceForFiring(ship, _rules.TuneBarrel(gun), target, distance);
+
+    private float HitChanceForFiring(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance)
     {
         float chance = _rules.BaseHitChance(gun.Gun, gun.Mark, distance);
         if (chance <= 0f) return 0f;
@@ -234,6 +242,20 @@ public sealed class BattleSimulation
         chance *= 1f + _rules.Param("acc_turning_target", -0.15f) * Math.Clamp(MathF.Abs(target.TurnRate) / turn, 0f, 1f);
         chance *= 1f + _rules.Param("acc_instab_damage", -30f) / 100f * ship.StructureRatio;
         chance *= 1f + _rules.Param("acc_instab_flooding", -30f) / 100f * ship.FloodingRatio;
+        chance *= _environmentAccuracy * _rules.CrewAccuracy(ship, gun.IsMain);
+        chance *= _rules.CruiseAccuracy(ship) * _rules.MachineryAccuracy(ship);
+        float flagshipDistance = float.PositiveInfinity;
+        foreach (var ally in _ships)
+        {
+            if (ally.Spec.IsFlagship && ally.Spec.Side == ship.Spec.Side && !ally.IsSunk)
+                flagshipDistance = MathF.Min(flagshipDistance, Distance(ship, ally));
+        }
+        if (float.IsFinite(flagshipDistance))
+            chance *= MathF.Max(0f, _rules.FlagshipAccuracy(flagshipDistance, ship.Spec.FlagshipBonus));
+        if (ship.ConningTowerDamaged)
+            chance *= Math.Clamp(_rules.Param("conning_tower_damage_acc_loss", 1f), 0f, 1f);
+        if (ship.FireControlDamaged)
+            chance *= Math.Clamp(_rules.Param("fire_control_damage_acc_loss", 1f), 0f, 1f);
         return Math.Clamp(chance, 0f, 1f);
     }
 
@@ -307,6 +329,15 @@ public sealed class BattleSimulation
         if (result is HitResult.Penetration or HitResult.OverPenetration && (turret is not null || section.IsLower))
             damage += Detonate(ship, section, torpedo: false, raw);
         if (turret is not null) damage = DamageGun(ship, turret, damage);
+        else if (!section.IsLower && damage > 0f && result is (HitResult.Penetration or HitResult.OverPenetration))
+        {
+            // The outfitter identifies the two stations. A penetrating upper-hull hit in
+            // that longitudinal section disables the exposed module for the rest of the battle.
+            if (ship.Spec.ConningTowerZ is { } tower && ship.SectionAt(tower, section.Row) == section.Index)
+                ship.ConningTowerDamaged = true;
+            if (ship.Spec.FireControlZ is { } control && ship.SectionAt(control, section.Row) == section.Index)
+                ship.FireControlDamaged = true;
+        }
         DamageSections(ship, section.Index, damage);
         if (ship.Spec.TotalCrew > 0f)
             ship.LoseCrew(_rules.CrewLoss(damage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()));
@@ -702,6 +733,10 @@ public sealed class BattleSimulation
             foreach (float v in new[] { s.X, s.Z, s.Heading, s.SpeedKnots, s.TurnRate, s.AimProgress, s.OrderedHeading, s.OrderedSpeedKnots }) AddFloat(v);
             Add((ulong)((s.Target?.Id ?? -1) + 1));
             Add(s.IsSunk ? 1UL : 0UL);
+            Add(s.ConningTowerDamaged ? 1UL : 0UL);
+            Add(s.FireControlDamaged ? 1UL : 0UL);
+            AddFloat(s.Recoil);
+            AddFloat(s.Crew);
             foreach (var x in s.Sections)
             {
                 AddFloat(x.Damage);

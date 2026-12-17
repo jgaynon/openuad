@@ -84,6 +84,21 @@ it under the working tree's `testdata/` directory (mirroring the private repo's 
 layout). Full details of how the captures are produced live in the private repository's
 `docs/openuad-battle-capture.md`.
 
+## Battle gunnery settings
+
+The outfitter passes the selected model's barrel-length ratio to the battle
+simulation. A ratio of 1 uses the gun's standard data. The battle reads fractional
+short and long adjustments for fire rate, velocity, range and penetration from
+the parameter table. OpenUAD scenarios can also set
+`openuad_barrel_accuracy_min` / `_max` and `openuad_barrel_damage_min` / `_max`.
+An explicit reload interval takes precedence over the tuned fire rate.
+
+Pass `BattleConditions` to `BattleSimulation` or `BattleResolver.Resolve` to
+supply independent percentage changes for daylight, weather, wind, sea state and
+glare. Zero is neutral. Mark a fleet ship as the flagship to choose which ship
+provides the proximity effect. The fleet resolver uses the first ship when no
+flagship is designated.
+
 ## Design notes
 
 See [docs/openuad-architecture.md](docs/openuad-architecture.md) for the layer

@@ -20,6 +20,7 @@ internal static class ShipAssemblyTests
         yield return ("Prefab hulls grow by whole midsections and carry mounts and decks if present", () => WithGame(Hulls));
         yield return ("ShipOutfitter respects mounts, gun limits and footprints on real hulls if present", () => WithGame(Outfits));
         yield return ("Default designs are valid and weigh in under their displacement if present", () => WithGame(Designs));
+        yield return ("Outfitted gun carries its model barrel length into battle", ModelBarrelLength);
         yield return ("Outfitted ships become battle ships whose guns face the right way if present", () => WithGame(BattleSpecs));
         yield return ("A battle between real ships replays identically and ends if present", () => WithGame(Battle));
     }
@@ -120,6 +121,22 @@ internal static class ShipAssemblyTests
             True(result.PartsWeightTons > 0f && result.PropulsionWeightTons > 0f && result.TotalCost > 0f, $"{hull.Name}: missing weights");
             True(hull.Params.ShipType is "dd" || design.Armor.BeltInches > 0f, $"{hull.Name}: no armour");
         }
+    }
+
+    private static void ModelBarrelLength()
+    {
+        var hull = new PartSpec("fixture-hull", "hull", "", 0f, 0f, 0f, 0f, 0, 0f, 0f, 0f);
+        var gun = hull with { Name = "fixture-gun", Type = "gun", Caliber = 6f, Barrels = 2 };
+        var catalog = new ShipCatalog(new Dictionary<string, PartSpec> { [gun.Name] = gun },
+            new Dictionary<string, GunSpec> { ["6"] = new GunSpec("fixture", 6f, 1f, 0f, 1f) },
+            new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>());
+        var model = new ShipModel();
+        var fitting = new ShipFitting(FittingRole.MainGun, gun, model, "fixture", Matrix4x4.Identity,
+            new GunModelGrade("fixture-variant", 1f, 1f, 1f, 1.35f));
+        var outfit = new OutfittedShip(hull, 500f, model, new[] { fitting });
+        True(OutfittedDesign.Guns(outfit, catalog).Single().Spec.BarrelLengthRatio == 1.35f, "selected model length");
+        outfit = outfit with { Fittings = new[] { fitting with { GunModel = null } } };
+        True(OutfittedDesign.Guns(outfit, catalog).Single().Spec.BarrelLengthRatio == 1f, "missing model length is neutral");
     }
 
     private static void BattleSpecs(Game game)

@@ -14,6 +14,8 @@ public sealed record BattleGunSpec(string Name, GunSpec Gun, int Mark, int Barre
     public float WeaponDamageBonus { get; init; } = 1f;
     /// <summary>Actual seconds between shots when known; 0 uses 60 / fire rate.</summary>
     public float ReloadSeconds { get; init; }
+    /// <summary>Barrel length relative to the standard model. Missing or invalid measurements use 1.</summary>
+    public float BarrelLengthRatio { get; init; } = 1f;
 }
 
 public sealed record TorpedoTubeSpec(string Name, float X, float Z, float RestBearing, float ArcHalfAngle, int Tubes, float SpeedKnots, float RangeMeters)
@@ -62,6 +64,14 @@ public sealed record BattleShipSpec(
     public float Aim { get; init; } = 1f;
     /// <summary>Total crew complement. 0 disables the crew/surrender model (OpenUAD does not compute crew from parts yet).</summary>
     public float TotalCrew { get; init; }
+    public bool IsFlagship { get; init; }
+    public float FlagshipBonus { get; init; } = 1f;
+    /// <summary>Cruising speed in knots. Zero uses the simulation's standard fraction of top speed.</summary>
+    public float CruiseSpeedKnots { get; init; }
+    /// <summary>Longitudinal position in metres from amidships. Null means that the module has no hit location.</summary>
+    public float? ConningTowerZ { get; init; }
+    /// <inheritdoc cref="ConningTowerZ"/>
+    public float? FireControlZ { get; init; }
 }
 
 /// <summary>One tenth of the hull's length in one of the hull's three rows: lower side, upper side or deck.</summary>
@@ -113,15 +123,22 @@ public sealed class BattleSection
 
 public sealed class BattleGunState
 {
-    internal BattleGunState(BattleGunSpec spec, int index)
+    internal BattleGunState(BattleGunSpec spec, int index, BattleRules rules)
     {
         Spec = spec;
+        FiringSpec = rules.TuneBarrel(spec);
+        float fireRate = FiringSpec.Gun.Mark(spec.Mark).FireRate;
+        ReloadInterval = spec.ReloadSeconds > 0f && float.IsFinite(spec.ReloadSeconds)
+            ? spec.ReloadSeconds
+            : 60f / fireRate;
         Index = index;
         Bearing = spec.RestBearing;
         Ammo = FullAmmo;
     }
 
     public BattleGunSpec Spec { get; }
+    internal BattleGunSpec FiringSpec { get; }
+    internal float ReloadInterval { get; }
     public int Index { get; }
     /// <summary>Where the gun points, in degrees clockwise from the bow.</summary>
     public float Bearing { get; internal set; }
@@ -159,7 +176,7 @@ public sealed class BattleShip
             float center = ((i % 10 + 0.5f) / 10f - 0.5f) * spec.Length;
             return new BattleSection(i, center, rules.SectionMaxHp(center, spec.CitadelMinZ, spec.CitadelMaxZ));
         }).ToArray();
-        Guns = spec.Guns.Select((g, i) => new BattleGunState(g, i)).ToArray();
+        Guns = spec.Guns.Select((g, i) => new BattleGunState(g, i, rules)).ToArray();
         int loads = (int)rules.Param("torpedo_ammo", 3f);
         Torpedoes = spec.Torpedoes.Select(t => new TorpedoTubeState(t, t.Tubes * loads)).ToArray();
         TotalHp = Sections.Sum(s => s.MaxHp);
@@ -178,6 +195,10 @@ public sealed class BattleShip
     public float SpeedKnots { get; internal set; }
     /// <summary>Degrees per second, positive to starboard.</summary>
     public float TurnRate { get; internal set; }
+    public bool ConningTowerDamaged { get; set; }
+    public bool FireControlDamaged { get; set; }
+    /// <summary>Temporary fractional aiming penalty from recent salvos.</summary>
+    public float Recoil { get; internal set; }
     public float OrderedHeading { get; set; }
     public float OrderedSpeedKnots { get; set; }
     public BattleShip? Target { get; internal set; }

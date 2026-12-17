@@ -79,11 +79,16 @@ public static class CampaignFleet
         InnerArmor ReadLayers(string zone) =>
             new(Inches(zone + "_1st"), Inches(zone + "_2nd"), Inches(zone + "_3rd"));
 
+        float? TowerPosition(string typeName) => saved.Parts.FirstOrDefault(part =>
+            catalog.Parts.TryGetValue(part.Name, out var spec) && spec.Type == typeName)?.Z;
+
         var battle = new BattleShipSpec(saved.Name, 0, type, saved.Tonnage, length, beam, 20f, scheme,
             -0.3f * length, 0.3f * length, gunSpecs.Select(g => g.Spec).ToArray())
         {
             Survivability = 0.5f,
             Torpedoes = torpedoes,
+            ConningTowerZ = TowerPosition("tower_main"),
+            FireControlZ = TowerPosition("tower_sec"),
         };
         return new FleetShip(saved.Name, saved.ShipClass, battle);
     }

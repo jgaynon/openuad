@@ -104,6 +104,8 @@ public static class OutfittedDesign
         {
             Survivability = design.Survivability / 4f,
             GunDamageReceived = design.Tech.GunDamageReceived,
+            ConningTowerZ = ship.Fittings.FirstOrDefault(f => f.Role == FittingRole.MainTower)?.Position.Z,
+            FireControlZ = ship.Fittings.FirstOrDefault(f => f.Role == FittingRole.SecondaryTower)?.Position.Z,
             Torpedoes = ship.Fittings.Where(f => f.Role == FittingRole.Torpedo).Select(f => Launcher(f, torpedo)).ToArray(),
         };
     }
@@ -121,7 +123,11 @@ public static class OutfittedDesign
             gun = catalog.ResolveGun(gun, caliberInches);
             float arc = f.Role switch { FittingRole.MainGun => MainGunArc, FittingRole.Casemate => CasemateArc, _ => SideGunArc };
             guns.Add((new BattleGunSpec(f.Part.DisplayName, gun, Grade(ship.Hull), Math.Max(1, f.Part.Barrels), f.Role == FittingRole.MainGun,
-                f.Position.X, f.Position.Z, Yaw(f), arc) { WeaponDamageBonus = weaponDamageBonus }, f));
+                f.Position.X, f.Position.Z, Yaw(f), arc)
+            {
+                WeaponDamageBonus = weaponDamageBonus,
+                BarrelLengthRatio = f.GunModel?.LengthModifier ?? 1f,
+            }, f));
         }
         return guns;
     }

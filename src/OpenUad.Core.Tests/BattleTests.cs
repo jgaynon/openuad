@@ -191,6 +191,10 @@ internal static class BattleTests
         yield return ("BattleRules.HitScale", TestHitScale);
         yield return ("BattleRules.TargetSizeFactor", TestTargetSizeFactor);
         yield return ("PenetrationTable.Lookup", TestPenetrationLookup);
+        yield return ("Barrel tuning preserves legacy guns and scales each configured output once", TestBarrelTuning);
+        yield return ("Normal volleys use tuned range, flight and reload data", TestTunedVolley);
+        yield return ("Battle conditions compose independently and default to neutral", TestBattleConditions);
+        yield return ("Flagship, crew, machinery and module damage compose once", TestShipAccuracyFactors);
         yield return ("BattleRules.Penetration", TestPenetration);
         yield return ("BattleRules.BaseHitChance", TestBaseHitChance);
         yield return ("BattleRules.SideHitChance", TestSideHitChance);
@@ -201,7 +205,7 @@ internal static class BattleTests
         yield return ("BattleRules.Classify", TestClassify);
         yield return ("Inner armour checks each plate against its configured penetration", TestInnerArmor);
         yield return ("Hull hits route to the correct armour and barbette", TestProtectionRouting);
-        yield return ("Campaign fleets preserve inner armour thickness", TestSavedInnerArmor);
+        yield return ("Campaign fleets preserve inner armour and tower positions", TestSavedInnerArmor);
         yield return ("Internal barriers prevent gun hits from detonating magazines", TestProtectedMagazines);
         yield return ("BattleRules.DamageFactor", TestDamageFactor);
         yield return ("BattleRules.GunDamage", TestGunDamage);
@@ -400,6 +404,126 @@ internal static class BattleTests
         Close(rules.DamageFactor(HitResult.OverPenetration, ShellType.AP, 90f), 2.24, msg: "DamageFactor over 90");
     }
 
+    private static void TestBarrelTuning()
+    {
+        var rules = RulesWith(("gun_length_firerate_max", "-0.6"), ("gun_length_velocity_max", "0.4"),
+            ("gun_length_range_max", "0.8"), ("gun_length_penetration_max", "0.2"),
+            ("openuad_barrel_accuracy_max", "0.2"), ("openuad_barrel_damage_max", "0.4"));
+        var gun = BattleGun("fixture", Gun("fixture", 5f), 0f, 0f, 180f);
+        Assert(ReferenceEquals(rules.TuneBarrel(gun), gun), "standard barrels keep the original data");
+        Assert(ReferenceEquals(rules.TuneBarrel(gun with { BarrelLengthRatio = float.NaN }).Gun, gun.Gun),
+            "an unknown length keeps the original gun");
+        Assert(ReferenceEquals(Rules().TuneBarrel(gun with { BarrelLengthRatio = 1.5f }).Gun, gun.Gun),
+            "an absent tuning table leaves length neutral");
+
+        var tuned = rules.TuneBarrel(gun with { BarrelLengthRatio = 1.5f });
+        var mark = tuned.Gun.Mark(1);
+        Assert(ReferenceEquals(rules.TuneBarrel(tuned), tuned), "resolved shell data cannot be tuned twice");
+        Close(mark.FireRate, 7);
+        Close(mark.MuzzleVelocity, 960);
+        Close(mark.RangeMeters, 21000);
+        Close(mark.Accuracy, 1.1);
+        Close(rules.Penetration(tuned.Gun, 1, true, 6000f, ShellType.AP),
+            rules.Penetration(gun.Gun, 1, true, 6000f, ShellType.AP) * 1.1);
+        Close(rules.GunDamage(tuned.Gun, ShellType.AP, ShipType()),
+            rules.GunDamage(gun.Gun, ShellType.AP, ShipType()) * 1.2);
+        Close(gun.Gun.Mark(1).MuzzleVelocity, 800);
+        Assert(rules.TuneBarrel(gun with { BarrelLengthRatio = 3f }).Gun.Mark(1) ==
+            rules.TuneBarrel(gun with { BarrelLengthRatio = 2f }).Gun.Mark(1), "the long endpoint is bounded");
+    }
+
+    private static void TestTunedVolley()
+    {
+        var rules = RulesWith(("gun_length_firerate_max", "-0.5"), ("gun_length_velocity_max", "0.5"),
+            ("gun_length_range_max", "0.6"), ("gun_recoil_factor", "3"), ("gun_recoil_dissipating_speed", "1"));
+        var gun = BattleGun("fixture", Gun("fixture", 5f, rangeMeters: 3000f), 0f, 0f, 180f);
+        var armor = new ArmorScheme();
+
+        (BattleSimulation Sim, BattleShip Shooter, BattleShip Target, BattleEvent[] Events) Run(BattleGunSpec mount)
+        {
+            var sim = new BattleSimulation(rules, 23) { AutoOrders = false };
+            var a = sim.AddShip(Battleship("A", 0, ShipType(), 30000f, armor, new[] { mount }), 0f, 0f, 0f, 0f);
+            var b = sim.AddShip(Battleship("B", 1, ShipType(), 30000f, armor, Array.Empty<BattleGunSpec>()),
+                0f, 3500f, 180f, 0f);
+            return (sim, a, b, sim.NextTick().ToArray());
+        }
+
+        Assert(Run(gun).Events.All(e => e.Kind != BattleEventKind.GunFired), "standard gun is out of range");
+        var longGun = gun with { BarrelLengthRatio = 2f };
+        var tuned = Run(longGun);
+        Assert(tuned.Events.Count(e => e.Kind == BattleEventKind.GunFired) == 1, "long barrel extends firing range");
+        Close(tuned.Shooter.Guns[0].ReloadLeft, 12);
+        Close(Run(longGun with { ReloadSeconds = 9f }).Shooter.Guns[0].ReloadLeft, 9, msg: "measured reload overrides tuning");
+        Close(Run(longGun with { ReloadSeconds = float.PositiveInfinity }).Shooter.Guns[0].ReloadLeft, 12,
+            msg: "invalid measured interval falls back to the tuned fire rate");
+        var noFireRate = longGun with { Gun = longGun.Gun with { Marks = [longGun.Gun.Mark(1) with { FireRate = 0f }] } };
+        Assert(Run(noFireRate with { ReloadSeconds = float.NaN }).Events.All(e => e.Kind != BattleEventKind.GunFired),
+            "an invalid interval must not fire when no fallback exists");
+        Close(Run(noFireRate with { ReloadSeconds = 9f }).Shooter.Guns[0].ReloadLeft, 9,
+            msg: "a measured interval can supply the entire reload time");
+        var shell = tuned.Sim.Shells.First();
+        var firing = rules.TuneBarrel(longGun);
+        var expectedArc = rules.Arc(firing.Gun, firing.Mark, ShellType.AP, 3500f)!;
+        Close(shell.Arc.FlightTime, expectedArc.FlightTime, msg: "flight uses the adjusted velocity");
+        Close(tuned.Shooter.Recoil, 0.09, msg: "three barrels create one salvo penalty");
+        tuned.Sim.NextTick();
+        Assert(tuned.Shooter.Recoil < 0.09f && tuned.Shooter.Recoil > 0f, "recoil recovers between salvos");
+    }
+
+    private static void TestBattleConditions()
+    {
+        float Chance(BattleConditions? conditions)
+        {
+            var sim = new BattleSimulation(Rules(), 23, conditions);
+            var gun = BattleGun("fixture", Gun("fixture", 5f, hitChanceMult: 0.1f), 0f, 0f, 180f);
+            var a = sim.AddShip(Battleship("A", 0, ShipType(), 30000f, new(), new[] { gun }), 0f, 0f, 0f, 0f);
+            var b = sim.AddShip(Battleship("B", 1, ShipType(), 30000f, new(), Array.Empty<BattleGunSpec>()), 0f, 4000f, 0f, 0f);
+            return sim.HitChance(a, gun, b, 4000f);
+        }
+
+        float standard = Chance(null);
+        Assert(standard > 0f, "fixture needs a nonzero base chance");
+        Assert(Chance(new()) == standard, "empty conditions are neutral");
+        Close(Chance(new(10f, -20f, -40f, -50f, -25f)), standard * 1.1 * 0.8 * 0.6 * 0.5 * 0.75);
+        Assert(Chance(new(WindPercent: -1000f)) == 0f, "penalties cannot make a chance negative");
+        Assert(Chance(new(WindPercent: float.NaN)) == standard, "invalid weather falls back to neutral");
+    }
+
+    private static void TestShipAccuracyFactors()
+    {
+        var rules = RulesWith(("near_flagman_range", "100"), ("far_flagman_range", "300"),
+            ("near_flagman_acc", "0.5"), ("far_flagman_acc", "-0.2"),
+            ("conning_tower_damage_acc_loss", "0.6"), ("fire_control_damage_acc_loss", "0.5"),
+            ("crew_main_guns_penalty_long_accuracy", "0.5"), ("crew_sec_guns_penalty_long_accuracy", "0.25"),
+            ("engine_vibrations_base", "0.4"), ("acc_speed_self_mod", "0.1"));
+        var sim = new BattleSimulation(rules, 23);
+        var gun = BattleGun("fixture", Gun("fixture", 5f, hitChanceMult: 0.1f), 0f, 0f, 180f);
+        var spec = Battleship("A", 0, ShipType(), 30000f, new(), new[] { gun }) with
+        {
+            TotalCrew = 100f,
+            CruiseSpeedKnots = 12.5f
+        };
+        var a = sim.AddShip(spec, 0f, 0f, 0f, 0f);
+        var b = sim.AddShip(spec with { Side = 1, IsFlagship = true }, 0f, 4000f, 0f, 0f);
+        float baseline = sim.HitChance(a, gun, b, 4000f);
+        Assert(baseline > 0f, "fixture needs a nonzero base chance");
+        var flag = sim.AddShip(spec with { IsFlagship = true }, 50f, 0f, 0f, 0f);
+        Close(sim.HitChance(a, gun, b, 4000f), baseline * 1.5);
+        flag.X = 200f;
+        Close(sim.HitChance(a, gun, b, 4000f), baseline);
+        flag.X = 500f;
+        Close(sim.HitChance(a, gun, b, 4000f), baseline * 0.8);
+
+        a.SpeedKnots = 12.5f;
+        a.Recoil = 0.2f;
+        a.LoseCrew(50f);
+        a.ConningTowerDamaged = true;
+        a.FireControlDamaged = true;
+        float expected = baseline * 0.8f * 1.1f * 0.9f * 0.8f * 0.6f * 0.5f;
+        Close(sim.HitChance(a, gun, b, 4000f), expected * 0.75);
+        Close(sim.HitChance(a, gun with { IsMain = false }, b, 4000f), expected * 0.875);
+    }
+
     private static void TestInnerArmor()
     {
         var rules = RulesWith(
@@ -484,7 +608,8 @@ internal static class BattleTests
     private static void TestSavedInnerArmor()
     {
         var type = ShipType();
-        var catalog = new ShipCatalog(new Dictionary<string, PartSpec>(), new Dictionary<string, GunSpec>(),
+        var tower = new PartSpec("bridge", "tower_main", "", 0f, 0f, 0f, 0f, 0, 0f, 0f, 0f);
+        var catalog = new ShipCatalog(new Dictionary<string, PartSpec> { [tower.Name] = tower }, new Dictionary<string, GunSpec>(),
             new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
         {
             ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = type },
@@ -494,8 +619,10 @@ internal static class BattleTests
             {
                 ["InnerBelt_1st"] = 25.4f, ["InnerBelt_3rd"] = 50.8f,
                 ["InnerDeck_2nd"] = 12.7f, ["Barbette"] = 50.8f,
-            }, Array.Empty<SavedShipPart>());
-        var armor = CampaignFleet.ToFleetShip(saved, catalog)!.Spec.Armor;
+            }, new[] { new SavedShipPart(tower.Name, 0f, 4f, 14f, 0f) });
+        var spec = CampaignFleet.ToFleetShip(saved, catalog)!.Spec;
+        Assert(spec.ConningTowerZ == 14f && spec.FireControlZ is null, "saved module locations remain optional");
+        var armor = spec.Armor;
         Assert(armor.InnerBelt == new InnerArmor(1f, 0f, 2f), "saved belt plates retain their slots");
         Assert(armor.InnerDeck == new InnerArmor(0f, 0.5f, 0f), "saved deck plates convert to inches");
         Close(armor.BarbetteInches, 2f, msg: "saved barbette armour");

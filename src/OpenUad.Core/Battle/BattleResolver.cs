@@ -39,10 +39,10 @@ public static class BattleResolver
     /// <param name="rangeMeters">How far apart the fleets start.</param>
     /// <param name="maxSeconds">When nobody has won by then, the side with less damage wins.</param>
     public static FleetBattleResult Resolve(BattleRules rules, IReadOnlyList<FleetShip> first, IReadOnlyList<FleetShip> second,
-        float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds)
+        float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds, BattleConditions? conditions = null)
     {
         if (first.Count == 0 || second.Count == 0) throw new ArgumentException("Both fleets need at least one ship.");
-        var sim = new BattleSimulation(rules, seed);
+        var sim = new BattleSimulation(rules, seed, conditions);
         var byShip = new Dictionary<BattleShip, (FleetShip Fleet, int Side)>();
         Add(sim, first, 0, 0f, rangeMeters, byShip);
         Add(sim, second, 1, rangeMeters, 0f, byShip);
@@ -67,11 +67,12 @@ public static class BattleResolver
         const float spacing = 400f;
         float start = -(fleet.Count - 1) * spacing * 0.5f;
         float heading = side == 0 ? 90f : 270f;
+        bool hasFlagship = fleet.Any(s => s.Spec.IsFlagship);
         for (int i = 0; i < fleet.Count; i++)
         {
             var ship = fleet[i];
             // The fleet's side decides, not whatever side the spec was built with.
-            var spec = ship.Spec with { Side = side };
+            var spec = ship.Spec with { Side = side, IsFlagship = ship.Spec.IsFlagship || (!hasFlagship && i == 0) };
             var battle = sim.AddShip(spec, x, z + start + i * spacing, heading, MathF.Min(15f, MathF.Max(0f, ship.Spec.MaxSpeedKnots)));
             byShip[battle] = (ship, side);
             battle.OrderedHeading = heading;

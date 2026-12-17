@@ -9,8 +9,7 @@ public enum ShellType { AP, HE }
 public enum HitResult { Blocked, Partial, Penetration, OverPenetration, Ricochet, Torpedo, TorpedoDud }
 
 /// <summary>
-/// The game's combat formulas, from <c>docs/research/openuad-battle-formulas.md</c>. Chances are percentages, armour is in
-/// millimetres and angles in degrees. Technology and barrel-length modifiers are neutral.
+/// Combat rules for the battle simulation. Armour is in millimetres and angles in degrees.
 /// </summary>
 public sealed class BattleRules
 {
@@ -29,6 +28,92 @@ public sealed class BattleRules
     private static float Lerp(float a, float b, float t) => a + (b - a) * Math.Clamp(t, 0f, 1f);
     private static float Sin(float degrees) => MathF.Sin(degrees * MathF.PI / 180f);
     private static float Cos(float degrees) => MathF.Cos(degrees * MathF.PI / 180f);
+
+    /// <summary>
+    /// Adjusts the firing data from the model's length ratio. Table adjustments are fractional changes
+    /// relative to standard length (1). Adjustment saturates at twice standard length or as length approaches zero.
+    /// </summary>
+    internal BattleGunSpec TuneBarrel(BattleGunSpec spec)
+    {
+        float ratio = spec.BarrelLengthRatio;
+        if (!float.IsFinite(ratio) || ratio <= 0f || ratio == 1f) return spec;
+        float blend = Math.Clamp(MathF.Abs(ratio - 1f), 0f, 1f);
+        string endpoint = ratio < 1f ? "min" : "max";
+        float fireRate = Scale("gun_length_firerate");
+        float velocity = Scale("gun_length_velocity");
+        float range = Scale("gun_length_range");
+        float penetration = Scale("gun_length_penetration");
+        float accuracy = Scale("openuad_barrel_accuracy");
+        float damage = Scale("openuad_barrel_damage");
+        if (fireRate == 1f && velocity == 1f && range == 1f && penetration == 1f &&
+            accuracy == 1f && damage == 1f)
+            return spec;
+
+        var marks = new GunMark[spec.Gun.Marks.Count];
+        for (int i = 0; i < marks.Length; i++)
+        {
+            var mark = spec.Gun.Marks[i];
+            marks[i] = mark with
+            {
+                FireRate = mark.FireRate * fireRate,
+                MuzzleVelocity = mark.MuzzleVelocity * velocity,
+                RangeMeters = mark.RangeMeters * range,
+                Penetration = mark.Penetration * penetration,
+                Accuracy = mark.Accuracy * accuracy,
+            };
+        }
+        return spec with
+        {
+            // The shot carries the resolved spec. A caller reading it back must not apply length twice.
+            BarrelLengthRatio = 1f,
+            Gun = spec.Gun with { Marks = Array.AsReadOnly(marks), DamageMod = spec.Gun.DamageMod * damage },
+        };
+
+        float Scale(string key) => Math.Clamp(1f + Param(key + "_" + endpoint, 0f) * blend, 0.01f, 4f);
+    }
+
+    internal float FlagshipAccuracy(float distance, float bonus)
+    {
+        float near = MathF.Max(0f, Param("near_flagman_range", 0f));
+        float far = MathF.Max(near, Param("far_flagman_range", near));
+        if (distance <= near) return 1f + Param("near_flagman_acc", 0f) * bonus;
+        if (distance >= far) return 1f + Param("far_flagman_acc", 0f);
+        return 1f;
+    }
+
+    internal float CrewAccuracy(BattleShip ship, bool main) =>
+        1f - (1f - ship.CrewPercents) * Math.Clamp(Param(
+            main ? "crew_main_guns_penalty_long_accuracy" : "crew_sec_guns_penalty_long_accuracy", 0f), 0f, 1f);
+
+    internal float CruiseAccuracy(BattleShip ship)
+    {
+        float speed = ship.Spec.MaxSpeedKnots;
+        if (speed <= 0f) return 1f;
+        float cruise = ship.Spec.CruiseSpeedKnots > 0f && ship.Spec.CruiseSpeedKnots < speed
+            ? ship.Spec.CruiseSpeedKnots : speed * 0.65f;
+        float deviation = ship.SpeedKnots - cruise;
+        float proximity = 1f - MathF.Abs(deviation) / (deviation < 0f ? cruise : speed - cruise);
+        float from = Param("acc_speed_self_away", 0f), to = Param("acc_speed_self_close", 1f);
+        float blend = to <= from ? 0f : Math.Clamp((proximity - from) / (to - from), 0f, 1f);
+        return MathF.Max(0f, 1f + Param("acc_speed_self_mod", 0f) * blend);
+    }
+
+    internal float MachineryAccuracy(BattleShip ship)
+    {
+        float throttle = ship.Spec.MaxSpeedKnots <= 0f ? 0f : Math.Clamp(ship.SpeedKnots / ship.Spec.MaxSpeedKnots, 0f, 1f);
+        float vibration = Math.Clamp(Param("engine_vibrations_base", 0f), 0f, 1f) * throttle * throttle;
+        return (1f - vibration) * (1f - ship.Recoil);
+    }
+
+    internal float AdvanceRecoil(float current, int barrels, float seconds)
+    {
+        if (current == 0f && barrels == 0) return 0f;
+        float decay = MathF.Max(0f, Param("gun_recoil_dissipating_speed", 1f));
+        // An OpenUAD salvo adds a small penalty per barrel, independent of turret processing order.
+        float added = MathF.Max(0f, Param("gun_recoil_factor", 0f)) * 0.01f * barrels;
+        return Math.Clamp(current * MathF.Exp(-decay * seconds) + added,
+            0f, Math.Clamp(Param("gun_recoil_maxfactor", 1f), 0f, 1f));
+    }
 
     public static float SizeRatio(float tonnage) => (tonnage + 5000f) / 25000f;
 
