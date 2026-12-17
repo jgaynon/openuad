@@ -290,7 +290,7 @@ public sealed class BattleSimulation
             _rules.Param("penetration_randomness", 0.1f), _rules.Param("penetration_skewing", 0f));
         var result = shell.Type == ShellType.AP && side && _random.Chance(_rules.RicochetChance(pen, sloped, oblique, turret is not null, ship.Spec.RicochetChance))
             ? HitResult.Ricochet
-            : _rules.Classify(shell.Type, pen, sloped, oblique, BattleRules.SizeRatio(tonnage));
+            : ClassifyGunHit(ship, section, side, turret is not null, shell.Type, pen, sloped, oblique);
 
         float raw = MathF.Max(0f, _random.Skewed(_rules.GunDamage(gun, shell.Type, ship.Spec.Type,
             shell.Gun.WeaponDamageBonus, ship.Spec.GunDamageReceived),
@@ -312,6 +312,24 @@ public sealed class BattleSimulation
             ship.LoseCrew(_rules.CrewLoss(damage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()));
         Ignite(ship, section, _rules.FireChance(result, shell.Type, damage, tonnage, ship.Spec.AntiFire, section.IsDeck));
         Flood(ship, section, _rules.FloodingChance(result, tonnage, section.Underwater, section.DamageRatio, ship.Spec.FloodingChance));
+    }
+
+    internal HitResult ClassifyGunHit(BattleShip ship, BattleSection section, bool side, bool turretHit,
+        ShellType shell, float penetrationMm, float outerMm, float obliquity)
+    {
+        var spec = ship.Spec;
+        float sizeRatio = BattleRules.SizeRatio(spec.Tonnage);
+        if (turretHit) return _rules.Classify(shell, penetrationMm, outerMm, obliquity, sizeRatio);
+
+        bool inCitadel = !section.IsEnd && spec.CitadelMaxZ > spec.CitadelMinZ &&
+            section.CenterZ >= spec.CitadelMinZ && section.CenterZ <= spec.CitadelMaxZ;
+        var layers = inCitadel ? (side ? spec.Armor.InnerBelt : spec.Armor.InnerDeck) : default;
+
+        float barbette = spec.Armor.BarbetteInches > 0f &&
+            ship.Guns.Any(gun => gun.Spec.IsMain && ship.SectionAt(gun.Spec.Z, section.Row) == section.Index)
+            ? spec.Armor.BarbetteInches : 0f;
+
+        return _rules.ClassifyProtectedHit(shell, penetrationMm, outerMm, obliquity, sizeRatio, layers, barbette);
     }
 
     /// <summary>The gun this hit lands on, or null for the hull.</summary>

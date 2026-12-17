@@ -315,7 +315,14 @@ internal static class BattleReplayTests
             TurretInches: Inches(Mm("TurretSide")),
             TurretTopInches: Inches(Mm("TurretTop")),
             BarbetteInches: Inches(Mm("Barbette")),
-            SecondaryTurretInches: Inches(Mm("TurretSide")));
+            SecondaryTurretInches: Inches(Mm("TurretSide")))
+        {
+            InnerBelt = ReadLayers("InnerBelt"),
+            InnerDeck = ReadLayers("InnerDeck"),
+        };
+
+        InnerArmor ReadLayers(string zone) =>
+            new(Inches(Mm(zone + "_1st")), Inches(Mm(zone + "_2nd")), Inches(Mm(zone + "_3rd")));
     }
 
     private static float SectionZ(string? section, float length)

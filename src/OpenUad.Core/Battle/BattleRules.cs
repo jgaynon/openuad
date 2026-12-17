@@ -157,6 +157,46 @@ public sealed class BattleRules
         return PartiallyPenetrates(shell, angleDegrees, penetrationMm, armorMm) ? HitResult.Partial : HitResult.Blocked;
     }
 
+    /// <summary>Classify a gun hit that may have to cross internal protection after the outer plate.</summary>
+    internal HitResult ClassifyProtectedHit(ShellType shell, float penetrationMm, float outerMm,
+        float angleDegrees, float sizeRatio, InnerArmor inner, float barbetteInches)
+    {
+        if (inner == default && !(barbetteInches > 0f))
+            return Classify(shell, penetrationMm, outerMm, angleDegrees, sizeRatio);
+        if (penetrationMm < outerMm)
+            return PartiallyPenetrates(shell, angleDegrees, penetrationMm, outerMm) ? HitResult.Partial : HitResult.Blocked;
+
+        // Each table factor applies to the original penetration, limited by what was
+        // left at the previous plate. Absent plates keep their slot but cost no penetration.
+        float remaining = penetrationMm;
+        float exitArmor = outerMm;
+        if (!Cross(inner.FirstInches, "penetration_1st_layer_reduction") ||
+            !Cross(inner.SecondInches, "penetration_2nd_layer_reduction") ||
+            !Cross(inner.ThirdInches, "penetration_3rd_layer_reduction"))
+            return HitResult.Partial;
+
+        if (barbetteInches > 0f)
+        {
+            float barbetteMm = barbetteInches * 25.4f * MathF.Max(0f, Param("barbette_armor_modifier", 1f));
+            if (remaining < barbetteMm) return HitResult.Partial;
+            remaining -= barbetteMm;
+            exitArmor = MathF.Max(exitArmor, barbetteMm);
+        }
+
+        return OverPenetrates(remaining, exitArmor, angleDegrees, sizeRatio)
+            ? HitResult.OverPenetration
+            : HitResult.Penetration;
+
+        bool Cross(float inches, string reduction)
+        {
+            if (!(inches > 0f)) return true;
+            float thickness = inches * 25.4f;
+            remaining = MathF.Min(remaining, penetrationMm * Math.Clamp(Param(reduction, 1f), 0f, 1f));
+            exitArmor = MathF.Max(exitArmor, thickness);
+            return remaining >= thickness;
+        }
+    }
+
     public float DamageFactor(HitResult result, ShellType shell, float angleDegrees) => result switch
     {
         HitResult.Penetration => 1f,

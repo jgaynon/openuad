@@ -199,6 +199,10 @@ internal static class BattleTests
         yield return ("BattleRules.OverPenetrates", TestOverPenetrates);
         yield return ("BattleRules.PartiallyPenetrates", TestPartiallyPenetrates);
         yield return ("BattleRules.Classify", TestClassify);
+        yield return ("Inner armour checks each plate against its configured penetration", TestInnerArmor);
+        yield return ("Hull hits route to the correct armour and barbette", TestProtectionRouting);
+        yield return ("Campaign fleets preserve inner armour thickness", TestSavedInnerArmor);
+        yield return ("Internal barriers prevent gun hits from detonating magazines", TestProtectedMagazines);
         yield return ("BattleRules.DamageFactor", TestDamageFactor);
         yield return ("BattleRules.GunDamage", TestGunDamage);
         yield return ("BattleSimulation applies gun damage multipliers", TestSimGunDamageMultipliers);
@@ -394,6 +398,107 @@ internal static class BattleTests
         Close(rules.DamageFactor(HitResult.OverPenetration, ShellType.AP, 0f), 0.336, msg: "DamageFactor over 0");
         Close(rules.DamageFactor(HitResult.OverPenetration, ShellType.AP, 30f), 1.288, msg: "DamageFactor over 30");
         Close(rules.DamageFactor(HitResult.OverPenetration, ShellType.AP, 90f), 2.24, msg: "DamageFactor over 90");
+    }
+
+    private static void TestInnerArmor()
+    {
+        var rules = RulesWith(
+            ("penetration_1st_layer_reduction", "0.75"),
+            ("penetration_2nd_layer_reduction", "0.5"),
+            ("penetration_3rd_layer_reduction", "0.25"));
+        HitResult Resolve(InnerArmor layers, float penetration = 200f) =>
+            rules.ClassifyProtectedHit(ShellType.AP, penetration, 90f, 30f, 1f, layers, 0f);
+
+        Assert(Resolve(new(4f, 3.5f, 1.5f)) == HitResult.Penetration,
+            "All three plates pass at 150, 100 and 50 mm of penetration");
+        Assert(Resolve(new(6f, 0f, 0f)) == HitResult.Partial, "first plate stops the shell");
+        Assert(Resolve(new(4f, 4f, 0f)) == HitResult.Partial, "second plate stops the shell");
+        Assert(Resolve(new(4f, 3f, 2f)) == HitResult.Partial, "third plate stops the shell");
+        Assert(Resolve(new(0f, 4f, 0f)) == HitResult.Partial, "missing first plate does not renumber the second");
+        Assert(Resolve(new(4f, 3f, 2f), 1f) == HitResult.Blocked, "outer plate still blocks first");
+        Assert(Resolve(default) == rules.Classify(ShellType.AP, 200f, 90f, 30f, 1f),
+            "existing ships without internal armour retain their classification");
+
+        var increasing = RulesWith(
+            ("penetration_1st_layer_reduction", "0.25"),
+            ("penetration_2nd_layer_reduction", "0.9"));
+        Assert(increasing.ClassifyProtectedHit(ShellType.AP, 200f, 90f, 30f, 1f, new(1f, 3f, 0f), 0f)
+            == HitResult.Partial, "a later plate cannot give back lost penetration");
+    }
+
+    private static void TestProtectionRouting()
+    {
+        var rules = RulesWith(("barbette_armor_modifier", "2"), ("penetration_1st_layer_reduction", "0.5"));
+        var sim = new BattleSimulation(rules, 3);
+        var armor = new ArmorScheme(BarbetteInches: 3f)
+        {
+            InnerBelt = new(5f, 0f, 0f),
+            InnerDeck = new(1f, 0f, 0f),
+        };
+        var gun = BattleGun("main", Gun("g", 12f), -10f, 0f, 180f);
+        var spec = Battleship("target", 1, ShipType(), 30000f, armor, new[] { gun })
+            with { CitadelMinZ = -50f, CitadelMaxZ = 50f };
+        var ship = sim.AddShip(spec, 0f, 0f, 0f, 0f);
+        HitResult Hit(float z, bool side, bool turretHit = false) =>
+            sim.ClassifyGunHit(ship, ship.Sections[ship.SectionAt(z, side ? 1 : 3)], side, turretHit,
+                ShellType.AP, 200f, 90f, 30f);
+
+        Assert(Hit(10f, true) == HitResult.Partial, "side hit uses the thicker inner belt");
+        Assert(Hit(10f, false) == HitResult.Penetration, "deck hit uses the thinner inner deck");
+        Assert(Hit(90f, true) == HitResult.Penetration, "bow hit does not cross citadel armour");
+        Assert(Hit(-10f, false) == HitResult.Partial, "barbette stops a shell that passes through the inner deck");
+        Assert(Hit(-10f, false, turretHit: true) == HitResult.Penetration, "direct turret hit uses its own plates");
+    }
+
+    private static void TestProtectedMagazines()
+    {
+        var rules = RulesWith(("ammo_detonation_chance", "200"), ("ammo_detonation_big_cal", "1"));
+        var gun = Gun("fixture", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
+            ammo: 1000, muzzleVelocity: 950f, rangeMeters: 10000f, fireRate: 10f);
+
+        List<BattleEvent> Run(ArmorScheme armor)
+        {
+            var sim = new BattleSimulation(rules, 17) { AutoOrders = false };
+            var shooter = Battleship("shooter", 0, ShipType(), 30000f, new ArmorScheme(),
+                new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 96) });
+            var mounts = Enumerable.Range(0, 10)
+                .Select(i => BattleGun($"mount {i}", gun, -90f + 20f * i, 0f, 0f)).ToArray();
+            var target = Battleship("target", 1, ShipType(), 30000f, armor, mounts)
+                with { CitadelMinZ = -60f, CitadelMaxZ = 60f };
+            sim.AddShip(shooter, 0f, 0f, 0f, 0f);
+            var ship = sim.AddShip(target, 0f, 200f, 90f, 0f);
+            return Enumerable.Range(0, 30).SelectMany(_ => sim.NextTick()).Where(e => e.Ship == ship).ToList();
+        }
+
+        var baseline = new ArmorScheme(TurretInches: 100f, TurretTopInches: 100f);
+        var control = Run(baseline);
+        Assert(control.Any(e => e.Kind == BattleEventKind.Detonation),
+            "control run needs a detonation to exercise the magazine check");
+        var protectedHits = Run(baseline with { BarbetteInches = 100f });
+        Assert(protectedHits.Any(e => e.Kind == BattleEventKind.Hit && e.Result == HitResult.Partial),
+            "barbette produces partial hits in live strike resolution");
+        Assert(protectedHits.All(e => e.Kind != BattleEventKind.Detonation),
+            "shots stopped by armour cannot trigger magazine rolls");
+    }
+
+    private static void TestSavedInnerArmor()
+    {
+        var type = ShipType();
+        var catalog = new ShipCatalog(new Dictionary<string, PartSpec>(), new Dictionary<string, GunSpec>(),
+            new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+        {
+            ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = type },
+        };
+        var saved = new SavedShip("Fixture", "bb", "test", "hull", 1000f, 1900, 100f, 12f,
+            new Dictionary<string, float>
+            {
+                ["InnerBelt_1st"] = 25.4f, ["InnerBelt_3rd"] = 50.8f,
+                ["InnerDeck_2nd"] = 12.7f, ["Barbette"] = 50.8f,
+            }, Array.Empty<SavedShipPart>());
+        var armor = CampaignFleet.ToFleetShip(saved, catalog)!.Spec.Armor;
+        Assert(armor.InnerBelt == new InnerArmor(1f, 0f, 2f), "saved belt plates retain their slots");
+        Assert(armor.InnerDeck == new InnerArmor(0f, 0.5f, 0f), "saved deck plates convert to inches");
+        Close(armor.BarbetteInches, 2f, msg: "saved barbette armour");
     }
 
     private static void TestGunDamage()

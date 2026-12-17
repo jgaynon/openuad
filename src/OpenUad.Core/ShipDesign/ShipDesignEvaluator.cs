@@ -5,6 +5,9 @@ using OpenUad.Data;
 
 namespace OpenUad.Core.ShipDesign;
 
+/// <summary>Armour thickness in inches, ordered from the outside in. Zero means a plate is absent.</summary>
+public readonly record struct InnerArmor(float FirstInches, float SecondInches, float ThirdInches);
+
 public sealed record ArmorScheme(
     float BeltInches = 0f,
     float BeltExtendedInches = 0f,
@@ -15,7 +18,11 @@ public sealed record ArmorScheme(
     float TurretInches = 0f,
     float TurretTopInches = 0f,
     float BarbetteInches = 0f,
-    float SecondaryTurretInches = 0f);
+    float SecondaryTurretInches = 0f)
+{
+    public InnerArmor InnerBelt { get; init; }
+    public InnerArmor InnerDeck { get; init; }
+}
 
 public sealed record PlacedPart(
     string MountKey,

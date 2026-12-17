@@ -70,7 +70,14 @@ public static class CampaignFleet
             TurretInches: Inches("TurretSide"),
             TurretTopInches: Inches("TurretTop"),
             BarbetteInches: Inches("Barbette"),
-            SecondaryTurretInches: Inches("TurretSide"));
+            SecondaryTurretInches: Inches("TurretSide"))
+        {
+            InnerBelt = ReadLayers("InnerBelt"),
+            InnerDeck = ReadLayers("InnerDeck"),
+        };
+
+        InnerArmor ReadLayers(string zone) =>
+            new(Inches(zone + "_1st"), Inches(zone + "_2nd"), Inches(zone + "_3rd"));
 
         var battle = new BattleShipSpec(saved.Name, 0, type, saved.Tonnage, length, beam, 20f, scheme,
             -0.3f * length, 0.3f * length, gunSpecs.Select(g => g.Spec).ToArray())
