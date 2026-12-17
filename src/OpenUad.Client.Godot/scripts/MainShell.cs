@@ -299,6 +299,7 @@ public partial class MainShell : Control
         var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         var left = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
         split.AddChild(left);
+        BuildEncounterControls(left);
 
         _tacticalButton = new Button { Text = "Fight tactical battle", Disabled = true };
         _tacticalButton.Pressed += OnTacticalBattlePressed;
@@ -369,6 +370,15 @@ public partial class MainShell : Control
 
     private void OnFightPressed()
     {
+        if (_sim.HasPendingFleetBattle) return;
+        if (_sim.PendingWartimeEncounter is { } offer)
+        {
+            var selected = SelectedDeployment();
+            if (selected.Length == 0) return;
+            var result = _sim.AutoResolveWartimeBattle(selected);
+            FinishWartimeEncounter(offer, result);
+            return;
+        }
         if (_battleRules is null || _enemyNation is null) return;
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null) return;
@@ -378,10 +388,20 @@ public partial class MainShell : Control
 
     private void OnTacticalBattlePressed()
     {
-        if (_battle is not { } view || _battleRules is not { } rules || _enemyNation is not { } enemy) return;
-        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
-        if (player is null) return;
-        var encounter = _sim.BeginFleetBattle(player, enemy, rules, _sim.BattleRangeMeters, (ulong)(_sim.CurrentTurn + 1));
+        if (_battle is not { } view || _sim.HasPendingFleetBattle) return;
+        FleetEngagement? encounter;
+        if (_sim.PendingWartimeEncounter is not null)
+        {
+            var selected = SelectedDeployment();
+            if (selected.Length == 0) return;
+            encounter = _sim.BeginWartimeBattle(selected);
+        }
+        else
+        {
+            var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+            if (player is null || _battleRules is not { } rules || _enemyNation is not { } enemy) return;
+            encounter = _sim.BeginFleetBattle(player, enemy, rules, _sim.BattleRangeMeters, (ulong)(_sim.CurrentTurn + 1));
+        }
         if (encounter is null) return;
         try
         {
@@ -403,8 +423,8 @@ public partial class MainShell : Control
 
     private void OnTacticalBattleFinished(FleetEngagement engagement)
     {
-        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
-        if (player is null || _enemyNation is null || _sim.CompleteFleetBattle(engagement) is not { } result) return;
+        var offer = _sim.PendingWartimeEncounter;
+        if (_sim.CompleteFleetBattle(engagement) is not { } result) return;
 
         for (int i = 0; i < _tabs.GetTabCount(); i++)
         {
@@ -412,8 +432,13 @@ public partial class MainShell : Control
             if (_tabs.GetChild(i).Name == "Fleet & Battles") _tabs.CurrentTab = i;
         }
         _battle!.LeaveFleetBattle();
-        ShowFleetResult(result, player, _enemyNation);
-        RefreshAllViews();
+        if (offer is not null) FinishWartimeEncounter(offer, result);
+        else
+        {
+            var player = _sim.Nations.First(n => n.IsHuman);
+            ShowFleetResult(result, player, _enemyNation!);
+            RefreshAllViews();
+        }
     }
 
     private void ShowFleetResult(FleetBattleResult? result, NationState human, NationState enemy)
@@ -436,7 +461,7 @@ public partial class MainShell : Control
 
     private void AddConstructorDesignToFleet()
     {
-        if (_sim.HasPendingFleetBattle) return;
+        if (!_sim.IsAtTurnBoundary) return;
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (_ship is not { } ship || _gameData is not { } data || player is null) return;
 
@@ -466,14 +491,10 @@ public partial class MainShell : Control
     private void RefreshFleetView()
     {
         if (_fleetText is null) return;
-        bool HasActiveShip(NationState? nation) =>
-            nation?.Fleet.Any(s => !s.IsSunk && s.Condition > 0f) == true;
-        _fightButton.Disabled = _sim.HasPendingFleetBattle || _battleRules is null || !HasActiveShip(_enemyNation) ||
-            !HasActiveShip(_sim.Nations.FirstOrDefault(n => n.IsHuman));
-        _tacticalButton.Disabled = _fightButton.Disabled || _battle is null;
-        _nextTurnButton.Disabled = _sim.HasPendingFleetBattle;
-        _saveCampaignButton.Disabled = _sim.HasPendingFleetBattle;
-        _loadCampaignButton.Disabled = _sim.HasPendingFleetBattle;
+        RefreshEncounterControls();
+        _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
+        _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
+        _loadCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet).Select(s => s.Spec)
             .ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var spec in _fleetOutfits.Keys.Where(spec => !activeSpecs.Contains(spec)).ToArray())
@@ -664,9 +685,8 @@ public partial class MainShell : Control
 
     private void OnNextTurnPressed()
     {
-        if (_sim.HasPendingFleetBattle) return;
-        var snap = _sim.NextTurn();
-        RefreshAllViews(snap);
+        if (!_sim.IsAtTurnBoundary) return;
+        RefreshTurnProgress(_sim.BeginInteractiveTurn());
     }
 
     private void RefreshAllViews(TurnSummary? lastSnap = null)
@@ -747,7 +767,7 @@ public partial class MainShell : Control
         if (_ship is not null)
         {
             bool canAdd = _gameData is not null && _sim.Nations.Any(n => n.IsHuman);
-            _addToFleetButton.Disabled = _sim.HasPendingFleetBattle || !canAdd || !res.IsValid;
+            _addToFleetButton.Disabled = !_sim.IsAtTurnBoundary || !canAdd || !res.IsValid;
             if (!canAdd) _fleetAdditionStatus.Text = "A player campaign is required.";
             else if (!res.IsValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
         }

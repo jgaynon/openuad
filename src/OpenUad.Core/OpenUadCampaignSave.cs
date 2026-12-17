@@ -19,8 +19,8 @@ public static class OpenUadCampaignSave
 
     public static void Write(string path, CampaignSimulation campaign)
     {
-        if (campaign.HasPendingFleetBattle)
-            throw new InvalidOperationException("Finish the fleet battle before saving the campaign.");
+        if (!campaign.IsAtTurnBoundary)
+            throw new InvalidOperationException("Finish the current turn or fleet battle before saving the campaign.");
         path = SavePath(path);
         var snapshot = new Snapshot
         {

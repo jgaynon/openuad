@@ -29,6 +29,7 @@ internal static class Program
 
         foreach (var (name, body) in ShipDesignTests.All().Concat(BattleTests.All()).Concat(BattleCaptureParityTests.All()).Concat(BattleReplayTests.All()).Concat(FleetBattleTests.All()).Concat(CampaignSaveTests.All())) Run(name, body);
         foreach (var (name, body) in OpenUadCampaignSaveTests.All()) Run(name, body);
+        foreach (var (name, body) in WartimeEncounterTests.All()) Run(name, body);
 
         Console.WriteLine($"OpenUad.Core.Tests: {_passed} passed, {_failed} failed, {_skipped} skipped");
         return _failed == 0 ? 0 : 1;

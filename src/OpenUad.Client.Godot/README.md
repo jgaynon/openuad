@@ -44,7 +44,7 @@ campaign fleet battles.
 
 ### Campaign saves
 
-Use **Save campaign** and **Load campaign** between battles. OpenUAD stores
+Use **Save campaign** and **Load campaign** after completing the current turn and any battle. OpenUAD stores
 `.openuad` files in its own `user://campaigns` folder by default. Saves retain the
 date, finances, research, diplomacy, commissioned designs, surviving ships and
 their readiness. Return to the fleet after a tactical battle to apply the result
@@ -57,11 +57,15 @@ current campaign open.
 ### Fleet and battles
 
 The Fleet & Battles tab gives the player nation and one rival a small fleet of outfitted hulls.
-Choose **Fight tactical battle** to watch the current fleets fight, or **Auto-resolve battle** to
-get the outcome immediately. In the tactical view, **Resolve remaining battle** speeds through
-the rest of the fight. Choose **Return to fleet** when the result is ready to apply the losses,
-survivor condition and any wartime victory points, then continue the campaign.
-Campaign turns also auto-resolve wartime engagements when `CampaignSimulation.BattleRules` is set.
+Use **Declare war** in that tab to start a war with the rival. When **Next Turn** brings ready
+opposing fleets together at war, it pauses on **Fleet & Battles** so you can choose which ships
+to deploy. **Fight tactical battle** opens the engagement and **Auto-resolve battle** gets the
+outcome immediately. In the tactical view, **Resolve remaining battle** speeds through the rest
+of the fight. Choose **Return to fleet** to apply its result.
+
+After each encounter the same month resumes. It can bring up another deployment or finish and
+enable the next turn and saving. AI-only encounters resolve automatically. Between turns,
+the fleet screen also offers immediate battles with the rival.
 
 ### Battle
 

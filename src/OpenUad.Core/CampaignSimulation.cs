@@ -28,6 +28,13 @@ public sealed record TurnSummary(
         = Array.Empty<(string, string, FleetBattleResult)>();
 }
 
+/// <summary>A player decision during a campaign turn, with both fleets in deployment order.</summary>
+public sealed record WartimeEncounter(
+    NationState Player,
+    NationState Opponent,
+    IReadOnlyList<FleetShip> AvailableShips,
+    IReadOnlyList<FleetShip> OpposingShips);
+
 /// <summary>
 /// Deterministic, pure-.NET headless campaign simulation loop (Milestone 1).
 /// Combines <see cref="UadCalendar"/> date math, <see cref="EconomyEngine"/>,
@@ -51,8 +58,23 @@ public sealed class CampaignSimulation
     internal int RandomSeed { get; }
     internal IReadOnlyList<int> RandomDraws => _randomDraws;
     private (FleetEngagement Engagement, NationState First, NationState Second)? _pendingBattle;
+    private (WartimeEncounter Offer, BattleRules Rules, float Range, ulong Seed)? _encounter;
+    private TurnProgress? _turn;
 
     public bool HasPendingFleetBattle => _pendingBattle is not null;
+    public bool IsAtTurnBoundary => _turn is null && !HasPendingFleetBattle;
+    public WartimeEncounter? PendingWartimeEncounter => _encounter?.Offer;
+
+    private sealed class TurnProgress(
+        bool interactive, Dictionary<string, NationState> nations, List<NationTurnSnapshot> snapshots)
+    {
+        public bool Interactive { get; } = interactive;
+        public Dictionary<string, NationState> Nations { get; } = nations;
+        public List<NationTurnSnapshot> Snapshots { get; } = snapshots;
+        public int NextRelation { get; set; }
+        public List<(string, string, PeaceTriggerReason)> PeaceTriggers { get; } = new();
+        public List<(string, string, FleetBattleResult)> Battles { get; } = new();
+    }
 
     /// <summary>The battle rules (parameters and penetration table) used to fight fleet battles. Without them, no battles.</summary>
     public BattleRules? BattleRules { get; set; }
@@ -106,9 +128,15 @@ public sealed class CampaignSimulation
         return $"{dur.Years} years, {dur.Months} months";
     }
 
-    public TurnSummary NextTurn()
+    public TurnSummary NextTurn() => StartTurn(interactive: false)!;
+
+    /// <summary>Advances a month until an eligible player fleet must deploy or the turn finishes.</summary>
+    public TurnSummary? BeginInteractiveTurn() => StartTurn(interactive: true);
+
+    private TurnSummary? StartTurn(bool interactive)
     {
-        if (HasPendingFleetBattle) throw new InvalidOperationException("Finish the fleet battle before advancing the campaign.");
+        if (!IsAtTurnBoundary) throw new InvalidOperationException("Finish the current turn or battle before advancing the campaign.");
+        var byId = Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
         CurrentTurn++;
         var diffMult = EconomyEngine.ReadDifficultyMultipliers(Difficulty, Params);
         double maxMajorBudget = Nations.Count > 0 ? Nations.Max(n => n.StateBudget) : 0.0;
@@ -123,7 +151,6 @@ public sealed class CampaignSimulation
 
         // 2. Economy & Research ticks per nation
         var nationSnapshots = new List<NationTurnSnapshot>(Nations.Count);
-        var byId = Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
         foreach (var nation in Nations)
         {
             var econ = EconomyEngine.ApplyMonthlyTick(nation, Params, diffMult.AiIncome);
@@ -138,25 +165,52 @@ public sealed class CampaignSimulation
                 completed));
         }
 
-        // 3. Diplomacy, blockades, and peace eligibility checks
-        var peaceTriggers = new List<(string, string, PeaceTriggerReason)>();
-        var battles = new List<(string, string, FleetBattleResult)>();
-        foreach (var rel in Relations)
+        _turn = new TurnProgress(interactive, byId, nationSnapshots);
+        try
         {
-            if (byId.TryGetValue(rel.NationA, out var na) && byId.TryGetValue(rel.NationB, out var nb))
+            return ResumeInteractiveTurn();
+        }
+        finally
+        {
+            // The headless API has no caller-driven resume. Release it even if resolution throws.
+            if (!interactive) _turn = null;
+        }
+    }
+
+    /// <summary>Continues after collecting a battle result. Null means another deployment decision awaits.</summary>
+    public TurnSummary? ResumeInteractiveTurn()
+    {
+        if (_turn is not { } turn || _encounter is not null || HasPendingFleetBattle)
+            throw new InvalidOperationException("A turn can resume only after its pending encounter has been resolved.");
+
+        // Diplomacy and engagements share relation order. Later encounters see earlier losses.
+        while (turn.NextRelation < Relations.Count)
+        {
+            var rel = Relations[turn.NextRelation++];
+            if (!turn.Nations.TryGetValue(rel.NationA, out var na) ||
+                !turn.Nations.TryGetValue(rel.NationB, out var nb)) continue;
+            DiplomacyEngine.TickWarAndBlockades(rel, na, nb, Params);
+            var reason = DiplomacyEngine.EvaluatePeaceEligibility(rel, Params);
+            if (reason != PeaceTriggerReason.None) turn.PeaceTriggers.Add((na.Id, nb.Id, reason));
+            if (!rel.AtWar || BattleRules is not { } rules) continue;
+
+            ulong seed = NextBattleSeed();
+            if (ReferenceEquals(na, nb)) continue;
+            var a = ReadyShips(na);
+            var b = ReadyShips(nb);
+            if (a.Length == 0 || b.Length == 0) continue;
+            if (turn.Interactive && (na.IsHuman || nb.IsHuman))
             {
-                DiplomacyEngine.TickWarAndBlockades(rel, na, nb, Params);
-                var reason = DiplomacyEngine.EvaluatePeaceEligibility(rel, Params);
-                if (reason != PeaceTriggerReason.None)
-                {
-                    peaceTriggers.Add((rel.NationA, rel.NationB, reason));
-                }
-                if (rel.AtWar && BattleRules is { } rules &&
-                    ResolveFleetBattle(na, nb, rules, BattleRangeMeters, NextBattleSeed()) is { } battle)
-                {
-                    battles.Add((na.Id, nb.Id, battle));
-                }
+                // The tactical view always puts the player on side zero.
+                var offer = na.IsHuman
+                    ? new WartimeEncounter(na, nb, Array.AsReadOnly(a), Array.AsReadOnly(b))
+                    : new WartimeEncounter(nb, na, Array.AsReadOnly(b), Array.AsReadOnly(a));
+                _encounter = (offer, rules, BattleRangeMeters, seed);
+                return null;
             }
+
+            var engagement = StartBattle(na, nb, a, b, rules, BattleRangeMeters, seed, BattleResolver.DefaultMaxSeconds);
+            turn.Battles.Add((na.Id, nb.Id, ResolveBattle(engagement)));
         }
 
         // 4. Repairs: survivors recover readiness while they are not fighting.
@@ -171,8 +225,30 @@ public sealed class CampaignSimulation
         }
 
         var dt = CurrentDate;
-        return new TurnSummary(CurrentTurn, dt.Year, dt.Month, FormatDuration(), nationSnapshots, peaceTriggers) { Battles = battles };
+        _turn = null;
+        return new TurnSummary(CurrentTurn, dt.Year, dt.Month, FormatDuration(), turn.Snapshots, turn.PeaceTriggers)
+        {
+            Battles = turn.Battles,
+        };
     }
+
+    /// <summary>Commits the selected ready ships in fleet order using the turn's reserved battle seed.</summary>
+    public FleetEngagement BeginWartimeBattle(IEnumerable<FleetShip> selected, float maxSeconds = BattleResolver.DefaultMaxSeconds)
+    {
+        if (_encounter is not { } pending || HasPendingFleetBattle)
+            throw new InvalidOperationException("No wartime deployment is awaiting a decision.");
+        var offer = pending.Offer;
+        var requested = selected.ToArray();
+        var chosen = new HashSet<FleetShip>(requested, ReferenceEqualityComparer.Instance);
+        var deployment = offer.AvailableShips.Where(chosen.Contains).ToArray();
+        if (deployment.Length == 0 || deployment.Length != requested.Length)
+            throw new ArgumentException("Select at least one available ship and select each ship only once.", nameof(selected));
+        return StartBattle(offer.Player, offer.Opponent, deployment, offer.OpposingShips,
+            pending.Rules, pending.Range, pending.Seed, maxSeconds);
+    }
+
+    public FleetBattleResult AutoResolveWartimeBattle(IEnumerable<FleetShip> selected) =>
+        ResolveBattle(BeginWartimeBattle(selected));
 
     /// <summary>
     /// Fights two nations' fleets, applies the losses to their fleets and returns the result.
@@ -181,7 +257,11 @@ public sealed class CampaignSimulation
     public FleetBattleResult? ResolveFleetBattle(NationState first, NationState second, BattleRules rules, float rangeMeters, ulong seed)
     {
         var engagement = BeginFleetBattle(first, second, rules, rangeMeters, seed);
-        if (engagement is null) return null;
+        return engagement is null ? null : ResolveBattle(engagement);
+    }
+
+    private FleetBattleResult ResolveBattle(FleetEngagement engagement)
+    {
         try
         {
             engagement.Resolve();
@@ -191,16 +271,24 @@ public sealed class CampaignSimulation
             _pendingBattle = null;
             throw;
         }
-        return CompleteFleetBattle(engagement);
+        return CompleteFleetBattle(engagement)!;
     }
 
     public FleetEngagement? BeginFleetBattle(NationState first, NationState second, BattleRules rules, float rangeMeters,
         ulong seed, float maxSeconds = BattleResolver.DefaultMaxSeconds)
     {
-        if (HasPendingFleetBattle || ReferenceEquals(first, second)) return null;
-        var a = first.Fleet.Where(s => !s.IsSunk && s.Condition > 0f).ToList();
-        var b = second.Fleet.Where(s => !s.IsSunk && s.Condition > 0f).ToList();
-        if (a.Count == 0 || b.Count == 0) return null;
+        if (!IsAtTurnBoundary || ReferenceEquals(first, second)) return null;
+        var a = ReadyShips(first);
+        var b = ReadyShips(second);
+        return a.Length == 0 || b.Length == 0 ? null : StartBattle(first, second, a, b, rules, rangeMeters, seed, maxSeconds);
+    }
+
+    private static FleetShip[] ReadyShips(NationState nation) =>
+        nation.Fleet.Where(s => !s.IsSunk && s.Condition > 0f).ToArray();
+
+    private FleetEngagement StartBattle(NationState first, NationState second, IReadOnlyList<FleetShip> a,
+        IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds)
+    {
         var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds);
         _pendingBattle = (engagement, first, second);
         return engagement;
@@ -240,6 +328,11 @@ public sealed class CampaignSimulation
             war.VictoryPointsB += winner == war.NationB ? 10f : -5f;
         }
         _pendingBattle = null;
+        if (_encounter is not null)
+        {
+            _turn!.Battles.Add((pending.First.Id, pending.Second.Id, result));
+            _encounter = null;
+        }
         return result;
     }
 

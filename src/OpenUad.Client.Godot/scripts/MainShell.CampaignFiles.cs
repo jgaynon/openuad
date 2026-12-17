@@ -47,7 +47,7 @@ public partial class MainShell
 
     private void OpenCampaignDialog(bool save)
     {
-        if (_sim.HasPendingFleetBattle) return;
+        if (!_sim.IsAtTurnBoundary) return;
         try
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(CampaignDirectory));
@@ -65,7 +65,7 @@ public partial class MainShell
 
     private void SaveCampaign(string path)
     {
-        if (_sim.HasPendingFleetBattle) return;
+        if (!_sim.IsAtTurnBoundary) return;
         try
         {
             OpenUadCampaignSave.Write(ProjectSettings.GlobalizePath(path), _sim);
@@ -79,7 +79,7 @@ public partial class MainShell
 
     private void LoadCampaign(string path)
     {
-        if (_sim.HasPendingFleetBattle) return;
+        if (!_sim.IsAtTurnBoundary) return;
         CampaignSimulation loaded;
         Dictionary<BattleShipSpec, OutfittedShip> outfits;
         try
