@@ -46,9 +46,10 @@ campaign fleet battles.
 
 Use **Save campaign** and **Load campaign** after completing the current turn and any battle. OpenUAD stores
 `.openuad` files in its own `user://campaigns` folder by default. Saves retain the
-date, finances, research, diplomacy, commissioned designs, surviving ships and
-their readiness. Return to the fleet after a tactical battle to apply the result
-before saving.
+date, finances, research, diplomacy, commissioned designs, surviving ships,
+readiness, fleet positions and queued orders. Return to the fleet after a tactical
+battle to apply the result before saving. Version 1 campaigns start with both fleets
+in their home ports when opened in Godot.
 
 Load with the same local campaign and combat data used to save. The client also
 needs the hulls and fittings for its tactical models. A failed load leaves the
@@ -56,16 +57,18 @@ current campaign open.
 
 ### Fleet and battles
 
-The Fleet & Battles tab gives the player nation and one rival a small fleet of outfitted hulls.
-Use **Declare war** in that tab to start a war with the rival. When **Next Turn** brings ready
-opposing fleets together at war, it pauses on **Fleet & Battles** so you can choose which ships
-to deploy. **Fight tactical battle** opens the engagement and **Auto-resolve battle** gets the
-outcome immediately. In the tactical view, **Resolve remaining battle** speeds through the rest
-of the fight. Choose **Return to fleet** to apply its result.
+The Fleet & Battles tab gives the player and rival a home port and a shared patrol area in the
+North Sea. Choose **Patrol the North Sea** or **Return to port** to queue a move, then press
+**Next Turn** to execute it. Your fleet stays at its destination until you give it another order.
+Ships repair at the end of a month spent in port or on arrival at port. Commission new ships
+while your fleet is in port.
 
-After each encounter the same month resumes. It can bring up another deployment or finish and
-enable the next turn and saving. AI-only encounters resolve automatically. Between turns,
-the fleet screen also offers immediate battles with the rival.
+Use **Declare war** to start a war with the rival. A ready rival fleet patrols automatically
+during war. When ready hostile fleets are both in the patrol area, **Next Turn** pauses on
+**Fleet & Battles** so you can select which ships to deploy. Choose **Fight tactical battle**
+or **Auto-resolve battle**. In the tactical view, **Resolve remaining battle** speeds through
+the fight and **Return to fleet** applies the result. The same month then resumes and completes
+before the next save.
 
 ### Battle
 

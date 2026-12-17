@@ -146,10 +146,10 @@ internal static class OpenUadCampaignSaveTests
         Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, null));
         Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, new ParamStore(new Dictionary<string, string>()), rules));
         var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-        root["version"] = 2;
+        root["version"] = 99;
         File.WriteAllText(path, root.ToJsonString());
         Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, rules));
-        root["version"] = 1;
+        root["version"] = 2;
         root["turn"] = -1;
         File.WriteAllText(path, root.ToJsonString());
         Throws<InvalidDataException>(() => OpenUadCampaignSave.Read(path, original.Params, rules));

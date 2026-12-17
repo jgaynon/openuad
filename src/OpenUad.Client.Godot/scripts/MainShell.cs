@@ -299,6 +299,7 @@ public partial class MainShell : Control
         var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         var left = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
         split.AddChild(left);
+        BuildFleetOrders(left);
         BuildEncounterControls(left);
 
         _tacticalButton = new Button { Text = "Fight tactical battle", Disabled = true };
@@ -328,13 +329,14 @@ public partial class MainShell : Control
 
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null) return;
-        _enemyNation = FindFleetRival();
+        _enemyNation = FindFleetRival(_sim);
         if (_enemyNation is null) return;
 
         var hulls = _hulls.Where(h => h.Params.ShipType is "bb" or "bc" or "ca" or "cl" or "dd").ToList();
         if (hulls.Count == 0) return;
         AddFleetShips(human, hulls, 0, 2, side: 0);
         AddFleetShips(_enemyNation, hulls, 2, 2, side: 1);
+        ConfigureDefaultFleetTheatre(_sim);
         RefreshFleetView();
     }
 
@@ -379,7 +381,7 @@ public partial class MainShell : Control
             FinishWartimeEncounter(offer, result);
             return;
         }
-        if (_battleRules is null || _enemyNation is null) return;
+        if (_sim.FleetTheatre is not null || _battleRules is null || _enemyNation is null) return;
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null) return;
         ShowFleetResult(_sim.ResolveFleetBattle(human, _enemyNation, _battleRules,
@@ -398,6 +400,7 @@ public partial class MainShell : Control
         }
         else
         {
+            if (_sim.FleetTheatre is not null) return;
             var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
             if (player is null || _battleRules is not { } rules || _enemyNation is not { } enemy) return;
             encounter = _sim.BeginFleetBattle(player, enemy, rules, _sim.BattleRangeMeters, (ulong)(_sim.CurrentTurn + 1));
@@ -463,7 +466,8 @@ public partial class MainShell : Control
     {
         if (!_sim.IsAtTurnBoundary) return;
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
-        if (_ship is not { } ship || _gameData is not { } data || player is null) return;
+        if (_ship is not { } ship || _gameData is not { } data || player is null ||
+            _sim.FleetTheatre?.StationFor(player.Id)?.Position == FleetPosition.PatrolArea) return;
 
         var design = ConstructorBlueprint(ship);
         var evaluation = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params);
@@ -492,6 +496,7 @@ public partial class MainShell : Control
     {
         if (_fleetText is null) return;
         RefreshEncounterControls();
+        RefreshFleetOrders();
         _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
         _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         _loadCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
@@ -503,6 +508,8 @@ public partial class MainShell : Control
         foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman))
         {
             lines.Add($"=== {nation.DisplayName} ===");
+            if (!nation.IsHuman && _sim.FleetTheatre is { } theatre && theatre.StationFor(nation.Id) is { } station)
+                lines.Add(station.Position == FleetPosition.HomePort ? $"  At {station.HomePort}" : $"  Patrolling the {theatre.PatrolArea}");
             if (nation.Fleet.Count == 0) lines.Add("  (no ships)");
             foreach (var ship in nation.Fleet)
                 lines.Add($"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}");
@@ -766,9 +773,12 @@ public partial class MainShell : Control
         var res = ShipDesignEvaluator.Evaluate(bp, _shipCatalog, _sim.Params);
         if (_ship is not null)
         {
-            bool canAdd = _gameData is not null && _sim.Nations.Any(n => n.IsHuman);
-            _addToFleetButton.Disabled = !_sim.IsAtTurnBoundary || !canAdd || !res.IsValid;
+            var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+            bool canAdd = _gameData is not null && player is not null;
+            bool atSea = player is not null && _sim.FleetTheatre?.StationFor(player.Id)?.Position == FleetPosition.PatrolArea;
+            _addToFleetButton.Disabled = !_sim.IsAtTurnBoundary || !canAdd || atSea || !res.IsValid;
             if (!canAdd) _fleetAdditionStatus.Text = "A player campaign is required.";
+            else if (atSea) _fleetAdditionStatus.Text = "Return to port to commission ships.";
             else if (!res.IsValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
         }
         var lines = new List<string>

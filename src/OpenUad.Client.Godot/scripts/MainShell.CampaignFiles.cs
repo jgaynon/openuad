@@ -86,6 +86,7 @@ public partial class MainShell
         {
             loaded = OpenUadCampaignSave.Read(ProjectSettings.GlobalizePath(path), _sim.Params, _battleRules);
             outfits = RestoreFleetOutfits(loaded);
+            ConfigureDefaultFleetTheatre(loaded);
         }
         catch (Exception ex) when (IsCampaignFileError(ex))
         {
@@ -96,7 +97,7 @@ public partial class MainShell
         _sim = loaded;
         _fleetOutfits.Clear();
         foreach (var (spec, outfit) in outfits) _fleetOutfits.Add(spec, outfit);
-        _enemyNation = FindFleetRival();
+        _enemyNation = FindFleetRival(_sim);
         _battleLog.Text = "";
         RefreshAllViews();
         SetCampaignFileStatus($"Loaded {Path.GetFileName(path)}");
@@ -118,8 +119,9 @@ public partial class MainShell
         return outfits;
     }
 
-    private NationState? FindFleetRival() => _sim.Nations.FirstOrDefault(n => !n.IsHuman && n.Id == "germany")
-        ?? _sim.Nations.FirstOrDefault(n => !n.IsHuman);
+    private static NationState? FindFleetRival(CampaignSimulation campaign) =>
+        campaign.Nations.FirstOrDefault(n => !n.IsHuman && n.Id == "germany")
+        ?? campaign.Nations.FirstOrDefault(n => !n.IsHuman);
 
     private static bool IsCampaignFileError(Exception ex) =>
         ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException;

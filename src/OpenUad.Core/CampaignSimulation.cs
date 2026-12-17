@@ -40,7 +40,7 @@ public sealed record WartimeEncounter(
 /// Combines <see cref="UadCalendar"/> date math, <see cref="EconomyEngine"/>,
 /// <see cref="ResearchEngine"/>, <see cref="DiplomacyEngine"/>, and province population ticks.
 /// </summary>
-public sealed class CampaignSimulation
+public sealed partial class CampaignSimulation
 {
     public int StartYear { get; }
     public int CurrentTurn { get; private set; }
@@ -165,6 +165,7 @@ public sealed class CampaignSimulation
                 completed));
         }
 
+        AdvanceFleetOrders(byId);
         _turn = new TurnProgress(interactive, byId, nationSnapshots);
         try
         {
@@ -193,6 +194,7 @@ public sealed class CampaignSimulation
             var reason = DiplomacyEngine.EvaluatePeaceEligibility(rel, Params);
             if (reason != PeaceTriggerReason.None) turn.PeaceTriggers.Add((na.Id, nb.Id, reason));
             if (!rel.AtWar || BattleRules is not { } rules) continue;
+            if (FleetTheatre is { } theatre && !theatre.CanMeet(na.Id, nb.Id)) continue;
 
             ulong seed = NextBattleSeed();
             if (ReferenceEquals(na, nb)) continue;
@@ -213,9 +215,10 @@ public sealed class CampaignSimulation
             turn.Battles.Add((na.Id, nb.Id, ResolveBattle(engagement)));
         }
 
-        // 4. Repairs: survivors recover readiness while they are not fighting.
+        // 4. Repairs at the end of the month. Fleets in the patrol area must return to port.
         foreach (var nation in Nations)
         {
+            if (FleetTheatre?.StationFor(nation.Id)?.Position == FleetPosition.PatrolArea) continue;
             for (int i = 0; i < nation.Fleet.Count; i++)
             {
                 var ship = nation.Fleet[i];

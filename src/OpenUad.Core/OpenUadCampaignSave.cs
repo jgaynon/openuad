@@ -10,7 +10,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 1;
+    private const int Version = 2;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -31,6 +31,8 @@ public static class OpenUadCampaignSave
             RandomSeed = campaign.RandomSeed, RandomDraws = campaign.RandomDraws.ToArray(),
             Nations = campaign.Nations.Select(NationSnapshot.Capture).ToArray(),
             Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
+            FleetMovement = campaign.FleetTheatre is { } theatre
+                ? new FleetMovementSnapshot(theatre.PatrolArea, theatre.Stations.ToArray()) : null,
         };
         Validate(snapshot);
         string temp = Path.Combine(Path.GetDirectoryName(path)!, $".{Guid.NewGuid():N}.tmp");
@@ -61,8 +63,10 @@ public static class OpenUadCampaignSave
             format.ValueKind != JsonValueKind.String || format.GetString() != Format)
             throw new InvalidDataException("This file is not an OpenUAD campaign.");
         if (!root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
-            !version.TryGetInt32(out int number) || number != Version)
+            !version.TryGetInt32(out int number) || number is not (1 or Version))
             throw new InvalidDataException("This OpenUAD campaign save version is unsupported.");
+        if (number == Version && !root.TryGetProperty("fleetMovement", out _))
+            throw new InvalidDataException("The campaign is missing its fleet movement state.");
 
         var snapshot = root.Deserialize<Snapshot>(Json)!;
         Validate(snapshot);
@@ -81,6 +85,17 @@ public static class OpenUadCampaignSave
         campaign.Nations.AddRange(snapshot.Nations.Select(nation => nation.Restore()));
         campaign.Provinces.AddRange(snapshot.Provinces);
         campaign.Relations.AddRange(snapshot.Relations);
+        if (number == Version && snapshot.FleetMovement is { } movement)
+        {
+            try
+            {
+                campaign.ConfigureFleetTheatre(movement.PatrolArea, movement.Stations);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new InvalidDataException("The campaign's fleet movement state is invalid.", ex);
+            }
+        }
         return campaign;
     }
 
@@ -146,7 +161,10 @@ public static class OpenUadCampaignSave
         public required NationSnapshot[] Nations { get; init; }
         public required ProvinceState[] Provinces { get; init; }
         public required DiplomaticRelation[] Relations { get; init; }
+        public FleetMovementSnapshot? FleetMovement { get; init; }
     }
+
+    private sealed record FleetMovementSnapshot(string PatrolArea, FleetStation[] Stations);
 
     private sealed record NationSnapshot(
         string Id, string DisplayName, bool IsHuman, double Cash, double StateBudget,

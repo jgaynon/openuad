@@ -23,7 +23,9 @@ public partial class MainShell
         _declareWarButton.Pressed += () =>
         {
             if (PeacefulRival() is null) return;
-            _confirmWar.DialogText = $"Declare war on {_enemyNation!.DisplayName}? Ready fleets can meet on the next turn.";
+            _confirmWar.DialogText = _sim.FleetTheatre is { } theatre
+                ? $"Declare war on {_enemyNation!.DisplayName}? The opposing fleet can patrol the {theatre.PatrolArea} next turn."
+                : $"Declare war on {_enemyNation!.DisplayName}? Ready fleets can meet on the next turn.";
             _confirmWar.PopupCentered();
         };
         parent.AddChild(_declareWarButton);
@@ -101,12 +103,14 @@ public partial class MainShell
     private void RefreshBattleButtons()
     {
         static bool HasReadyShip(NationState? nation) => nation?.Fleet.Any(s => !s.IsSunk && s.Condition > 0f) == true;
-        bool canFight = _sim.PendingWartimeEncounter is not null
+        bool hasEncounter = _sim.PendingWartimeEncounter is not null;
+        bool canFight = hasEncounter
             ? !_sim.HasPendingFleetBattle && _shipChoices.Any(entry => entry.Choice.ButtonPressed)
             : _sim.IsAtTurnBoundary && _battleRules is not null && HasReadyShip(_enemyNation) &&
                 HasReadyShip(_sim.Nations.FirstOrDefault(n => n.IsHuman));
         _fightButton.Disabled = !canFight;
         _tacticalButton.Disabled = !canFight || _battle is null;
+        _fightButton.Visible = _tacticalButton.Visible = hasEncounter || _sim.FleetTheatre is null;
     }
 
     private void FinishWartimeEncounter(WartimeEncounter offer, FleetBattleResult result)
