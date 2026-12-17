@@ -15,6 +15,8 @@ internal static class FleetBattleTests
         yield return ("BattleResolver is deterministic and reports every ship", Deterministic);
         yield return ("ResolveFleetBattle removes sunk ships and wears down survivors", AppliesLosses);
         yield return ("A campaign turn fights and applies fleet battles", CampaignTurnFightsBattles);
+        yield return ("A tactical engagement commits once to the exact ships and awards wartime points", TacticalCampaignHandoff);
+        yield return ("A fleet engagement can be cancelled before it starts and resolves at its time limit", TacticalTimeoutAndCancel);
         yield return ("A strong fleet beats a weak one", Lopsided);
         yield return ("No battle without ships on both sides", NoFleets);
     }
@@ -158,6 +160,77 @@ internal static class FleetBattleTests
         var result = BattleResolver.Resolve(rules, strong, weak, 3000f, 5, maxSeconds: 1800f);
         Assert(result.Winner == 0, $"the strong fleet should win, got {result.Winner}");
         Assert(result.Sunk.All(s => s.Side == 1), "only the weak side loses ships");
+    }
+
+    private static void TacticalCampaignHandoff()
+    {
+        var rules = Rules();
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var player = new NationState("player", "Player", true, 1000, 1000);
+        var rival = new NationState("rival", "Rival", false, 1000, 1000);
+        campaign.Nations.AddRange(new[] { player, rival });
+        var war = new DiplomaticRelation(rival.Id, player.Id) { AtWar = true };
+        campaign.Relations.Add(war);
+
+        var strong = Ship("Strong", 0, 14f, 2f, 8f);
+        var docked = Ship("Twin", 1, 2f, 0.05f, 0.2f) with { Condition = 0f };
+        var deployed = Ship("Twin", 1, 2f, 0.05f, 0.2f);
+        player.Fleet.Add(strong);
+        rival.Fleet.AddRange(new[] { docked, deployed });
+
+        var tactical = campaign.BeginFleetBattle(player, rival, rules, 3000f, 7)
+            ?? throw new Exception("eligible fleets must open an encounter");
+        Assert(tactical.Fleet.Count == 2 && ReferenceEquals(deployed, tactical.Fleet[1]), "only the ready twin deploys");
+        Assert(campaign.CompleteFleetBattle(tactical) is null, "an unfinished battle cannot change the campaign");
+        Assert(campaign.ResolveFleetBattle(player, rival, rules, 3000f, 7) is null, "auto-resolve cannot start a second battle");
+        try
+        {
+            campaign.NextTurn();
+            throw new Exception("advancing the turn should be blocked");
+        }
+        catch (InvalidOperationException)
+        {
+            Assert(campaign.CurrentTurn == 0, "the blocked turn did not advance time");
+        }
+
+        var expected = BattleResolver.Resolve(rules, new[] { strong }, new[] { deployed }, 3000f, 7);
+        while (tactical.Result is null) tactical.Step();
+        Assert(rival.Fleet.Count == 2 && war.VictoryPointsA == 0f, "stepping the tactical battle cannot change the campaign");
+        var result = campaign.CompleteFleetBattle(tactical)!;
+        Assert(result.Winner == expected.Winner && result.Duration == expected.Duration &&
+            result.Ships.SequenceEqual(expected.Ships), "auto and tactical resolve the same battle");
+        Assert(rival.Fleet.Count == 1 && ReferenceEquals(docked, rival.Fleet[0]), "only the deployed twin is removed");
+        float condition = player.Fleet[0].Condition;
+        Assert(condition == 1f - result.Ships[0].DamageShare, "the reported damage updates the deployed ship");
+        Assert(war.VictoryPointsA == -5f && war.VictoryPointsB == 10f, "wartime points follow nation ids rather than encounter order");
+        Assert(campaign.CompleteFleetBattle(tactical) is null && player.Fleet[0].Condition == condition &&
+            war.VictoryPointsB == 10f, "the result applies only once");
+        campaign.NextTurn();
+        Assert(campaign.CurrentTurn == 1 && player.Fleet[0].Condition >= condition, "campaign resumes with the surviving fleet");
+    }
+
+    private static void TacticalTimeoutAndCancel()
+    {
+        var rules = Rules();
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var player = new NationState("a", "A", true, 0, 0);
+        var rival = new NationState("b", "B", false, 0, 0);
+        player.Fleet.Add(Ship("A", 0, 12f, 1f, 2f));
+        rival.Fleet.Add(Ship("B", 1, 12f, 1f, 2f));
+
+        var cancelled = campaign.BeginFleetBattle(player, rival, rules, 8000f, 1)!;
+        campaign.CancelUnstartedFleetBattle(cancelled);
+        Assert(!campaign.HasPendingFleetBattle && campaign.CompleteFleetBattle(cancelled) is null,
+            "a failed tactical setup releases the campaign");
+        var next = campaign.BeginFleetBattle(player, rival, rules, 8000f, 1, maxSeconds: 0.5f)!;
+        next.Step();
+        campaign.CancelUnstartedFleetBattle(next);
+        Assert(campaign.HasPendingFleetBattle && next.Result is null, "a running battle cannot be discarded");
+        next.Step();
+        Assert(next.Result is { Duration: 0.5f, Winner: -1 } && next.Step().Count == 0 && next.Simulation.Time == 0.5f,
+            "the time limit freezes the result and simulation");
+        Assert(campaign.CompleteFleetBattle(next) is not null && !campaign.HasPendingFleetBattle,
+            "a timed-out battle can be collected");
     }
 
     private static void NoFleets()

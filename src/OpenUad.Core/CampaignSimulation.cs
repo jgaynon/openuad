@@ -45,6 +45,9 @@ public sealed class CampaignSimulation
     public List<DiplomaticRelation> Relations { get; } = new();
 
     private readonly Random _rng;
+    private (FleetEngagement Engagement, NationState First, NationState Second)? _pendingBattle;
+
+    public bool HasPendingFleetBattle => _pendingBattle is not null;
 
     /// <summary>The battle rules (parameters and penetration table) used to fight fleet battles. Without them, no battles.</summary>
     public BattleRules? BattleRules { get; set; }
@@ -89,6 +92,7 @@ public sealed class CampaignSimulation
 
     public TurnSummary NextTurn()
     {
+        if (HasPendingFleetBattle) throw new InvalidOperationException("Finish the fleet battle before advancing the campaign.");
         CurrentTurn++;
         var diffMult = EconomyEngine.ReadDifficultyMultipliers(Difficulty, Params);
         double maxMajorBudget = Nations.Count > 0 ? Nations.Max(n => n.StateBudget) : 0.0;
@@ -135,8 +139,6 @@ public sealed class CampaignSimulation
                     ResolveFleetBattle(na, nb, rules, BattleRangeMeters, (ulong)_rng.NextInt64()) is { } battle)
                 {
                     battles.Add((na.Id, nb.Id, battle));
-                    rel.VictoryPointsA += battle.Winner == 0 ? 10f : battle.Winner == 1 ? -5f : 0f;
-                    rel.VictoryPointsB += battle.Winner == 1 ? 10f : battle.Winner == 0 ? -5f : 0f;
                 }
             }
         }
@@ -162,28 +164,70 @@ public sealed class CampaignSimulation
     /// </summary>
     public FleetBattleResult? ResolveFleetBattle(NationState first, NationState second, BattleRules rules, float rangeMeters, ulong seed)
     {
+        var engagement = BeginFleetBattle(first, second, rules, rangeMeters, seed);
+        if (engagement is null) return null;
+        try
+        {
+            engagement.Resolve();
+        }
+        catch
+        {
+            _pendingBattle = null;
+            throw;
+        }
+        return CompleteFleetBattle(engagement);
+    }
+
+    public FleetEngagement? BeginFleetBattle(NationState first, NationState second, BattleRules rules, float rangeMeters,
+        ulong seed, float maxSeconds = BattleResolver.DefaultMaxSeconds)
+    {
+        if (HasPendingFleetBattle || ReferenceEquals(first, second)) return null;
         var a = first.Fleet.Where(s => !s.IsSunk && s.Condition > 0f).ToList();
         var b = second.Fleet.Where(s => !s.IsSunk && s.Condition > 0f).ToList();
         if (a.Count == 0 || b.Count == 0) return null;
-        var result = BattleResolver.Resolve(rules, a, b, rangeMeters, seed);
-        ApplyBattle(first, 0, result);
-        ApplyBattle(second, 1, result);
+        var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds);
+        _pendingBattle = (engagement, first, second);
+        return engagement;
+    }
+
+    /// <summary>Releases an encounter whose tactical view could not open.</summary>
+    public void CancelUnstartedFleetBattle(FleetEngagement engagement)
+    {
+        if (ReferenceEquals(_pendingBattle?.Engagement, engagement) && engagement.Simulation.Time == 0f)
+            _pendingBattle = null;
+    }
+
+    /// <summary>Applies the finished pending encounter once and unlocks the campaign.</summary>
+    public FleetBattleResult? CompleteFleetBattle(FleetEngagement engagement)
+    {
+        if (_pendingBattle is not { } pending || !ReferenceEquals(pending.Engagement, engagement) ||
+            engagement.Result is not { } result) return null;
+
+        for (int i = 0; i < result.Ships.Count; i++)
+        {
+            var outcome = result.Ships[i];
+            var fleet = (outcome.Side == 0 ? pending.First : pending.Second).Fleet;
+            var original = engagement.Fleet[i];
+            int index = fleet.FindIndex(ship => ReferenceEquals(ship, original));
+            if (index < 0) continue;
+            if (outcome.Sunk) fleet.RemoveAt(index);
+            else fleet[index] = original with { Condition = Math.Clamp(original.Condition * (1f - outcome.DamageShare), 0f, 1f) };
+        }
+
+        var war = Relations.Find(r => r.AtWar &&
+            ((r.NationA == pending.First.Id && r.NationB == pending.Second.Id) ||
+             (r.NationA == pending.Second.Id && r.NationB == pending.First.Id)));
+        if (war is not null && result.Winner >= 0)
+        {
+            string winner = result.Winner == 0 ? pending.First.Id : pending.Second.Id;
+            war.VictoryPointsA += winner == war.NationA ? 10f : -5f;
+            war.VictoryPointsB += winner == war.NationB ? 10f : -5f;
+        }
+        _pendingBattle = null;
         return result;
     }
 
     private const float RepairPerTurn = 0.05f;
-
-    private static void ApplyBattle(NationState nation, int side, FleetBattleResult result)
-    {
-        foreach (var outcome in result.Ships.Where(s => s.Side == side))
-        {
-            int index = nation.Fleet.FindIndex(s => s.Name == outcome.Name && !s.IsSunk);
-            if (index < 0) continue;
-            var ship = nation.Fleet[index];
-            if (outcome.Sunk) nation.Fleet.RemoveAt(index);
-            else nation.Fleet[index] = ship with { Condition = Math.Clamp(ship.Condition * (1f - outcome.DamageShare), 0f, 1f) };
-        }
-    }
 
     public int DeclinePeaceOffer(DiplomaticRelation relation)
     {

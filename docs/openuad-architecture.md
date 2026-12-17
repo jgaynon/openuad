@@ -53,25 +53,19 @@ flowchart TD
 ### Current status (2026-12-17)
 
 - **M0–M3 foundations.** The data loader, headless campaign, designer and Godot views are in place.
-- **M4 prototype.** The tactical view runs a deterministic battle between two selected hulls.
-  The campaign can resolve fleet engagements and apply losses, damage and victory points.
-  The designer preview, the demo fleets and the tactical view have separate entry points.
-  The fleet demo starts with auto-outfitted ships.
+- **M4 prototype.** The constructor can add a design to the player fleet. The fleet screen
+  uses the same engagement for tactical viewing and auto-resolve. The campaign applies
+  fleet losses, condition changes and wartime victory points before the next turn.
+  The tactical view also supports a standalone two-hull skirmish.
 - **Gunnery validation.** The battle core covers ballistics, layered protection, crew loss and gun
   tuning. Recorded replays expose gaps in firing eligibility, cadence and accuracy. These are open
   diagnostics for the tactical prototype.
 
-### Next M4 checkpoint
+### M4 playable checkpoint
 
-Connect the existing screens into a short playable campaign. Start with one player nation, one rival
-and an engagement small enough to exercise manually and in an automated scenario.
-
-1. Add the current constructor design to the player's fleet. Carry its identity, loadout and
-   current condition into a campaign engagement.
-2. Open that engagement in the tactical view and return its result to the campaign. Reuse the
-   campaign's outcome handling so losses, surviving ship condition and victory points apply once.
-3. Advance the campaign and verify the updated fleet across the next turn. Cover the state changes
-   with a deterministic synthetic fixture and exercise the full path in Godot using local data.
+In Godot, add a constructor design to the player fleet, engage the rival fleet, view or
+resolve the battle, collect its result, and advance the campaign. Synthetic tests cover
+fleet identity, the time limit, and applying the same result at most once.
 
 Prioritize campaign or tactical defects that prevent this sequence from working. Keep individual
 capture discrepancies in the research backlog until they affect that sequence or expose a

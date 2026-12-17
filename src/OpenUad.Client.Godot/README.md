@@ -44,14 +44,16 @@ campaign fleet battles during the current session.
 
 ### Fleet and battles
 
-The Fleet & Battles tab gives the player nation and one rival a small fleet of real outfitted hulls. Press
-**Fight next battle** to resolve a battle between them with `BattleResolver`; sunk ships leave the fleet, survivors
-lose condition and the log lists the outcome. The same battle also runs inside campaign turns when
-`CampaignSimulation.BattleRules` is set.
+The Fleet & Battles tab gives the player nation and one rival a small fleet of outfitted hulls.
+Choose **Fight tactical battle** to watch the current fleets fight, or **Auto-resolve battle** to
+get the outcome immediately. In the tactical view, **Resolve remaining battle** speeds through
+the rest of the fight. Choose **Return to fleet** when the result is ready to apply the losses,
+survivor condition and any wartime victory points, then continue the campaign.
+Campaign turns also auto-resolve wartime engagements when `CampaignSimulation.BattleRules` is set.
 
 ### Battle
 
-Pick two hulls, a range and a seed, then start the battle. Drag to orbit and scroll to zoom. The same ships, range and seed always give the same battle. Penetration, hit chance, damage, fire and flooding follow the game's rules (see [docs/RESEARCH-EVIDENCE.md](../../docs/RESEARCH-EVIDENCE.md)); ship handling, aiming progress and where a shell lands are OpenUAD's own rules.
+For a standalone skirmish, pick two hulls, a range and a seed, then start the battle. Drag to orbit and scroll to zoom. The same ships, range and seed always give the same battle. Penetration, hit chance, damage, fire and flooding follow the game's rules (see [docs/RESEARCH-EVIDENCE.md](../../docs/RESEARCH-EVIDENCE.md)); ship handling, aiming progress and where a shell lands are OpenUAD's own rules.
 
 ### Command line
 

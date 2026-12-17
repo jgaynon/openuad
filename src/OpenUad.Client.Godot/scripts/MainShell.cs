@@ -42,6 +42,9 @@ public partial class MainShell : Control
     private RichTextLabel _fleetText = null!;
     private RichTextLabel _battleLog = null!;
     private Button _fightButton = null!;
+    private Button _tacticalButton = null!;
+    private Button _nextTurnButton = null!;
+    private readonly Dictionary<BattleShipSpec, OutfittedShip> _fleetOutfits = new(ReferenceEqualityComparer.Instance);
     private BattleRules? _battleRules;
     private NationState? _enemyNation;
 
@@ -248,15 +251,15 @@ public partial class MainShell : Control
         _dateLabel = new Label { Text = "Date: --" };
         _cashLabel = new Label { Text = "Cash: --" };
         _sourceLabel = new Label { Text = $"Data: {_dataSourceLabel}" };
-        var nextTurnBtn = new Button { Text = "Next Turn (+1 Month)" };
-        nextTurnBtn.Pressed += OnNextTurnPressed;
+        _nextTurnButton = new Button { Text = "Next Turn (+1 Month)" };
+        _nextTurnButton.Pressed += OnNextTurnPressed;
 
         topBar.AddChild(_dateLabel);
         topBar.AddChild(new VSeparator());
         topBar.AddChild(_cashLabel);
         topBar.AddChild(new VSeparator());
         topBar.AddChild(_sourceLabel);
-        topBar.AddChild(nextTurnBtn);
+        topBar.AddChild(_nextTurnButton);
 
         // Main Tabs
         _tabs = new TabContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
@@ -275,6 +278,7 @@ public partial class MainShell : Control
         if (_gameData is not null && _outfitter is not null && _shipRenderer is not null && _hulls.Count > 0)
         {
             _battle = new BattleView(_gameData, _shipCatalog, _outfitter, _shipRenderer, _hulls) { Name = "Battle" };
+            _battle.FleetBattleFinished += OnTacticalBattleFinished;
             _tabs.AddChild(_battle);
         }
 
@@ -289,7 +293,11 @@ public partial class MainShell : Control
         var left = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
         split.AddChild(left);
 
-        _fightButton = new Button { Text = "Fight next battle", Disabled = true };
+        _tacticalButton = new Button { Text = "Fight tactical battle", Disabled = true };
+        _tacticalButton.Pressed += OnTacticalBattlePressed;
+        left.AddChild(_tacticalButton);
+
+        _fightButton = new Button { Text = "Auto-resolve battle", Disabled = true };
         _fightButton.Pressed += OnFightPressed;
         left.AddChild(_fightButton);
 
@@ -340,6 +348,7 @@ public partial class MainShell : Control
                 var spec = OutfittedDesign.ToBattleSpec(outfit, design, _shipCatalog,
                     TorpedoTech.ForYear(_gameData!, year), side, name);
                 nation.Fleet.Add(new FleetShip(name, hull.Params.ShipType, spec));
+                _fleetOutfits.Add(spec, outfit);
             }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException)
             {
@@ -353,14 +362,59 @@ public partial class MainShell : Control
         if (_battleRules is null || _enemyNation is null) return;
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null) return;
-        var result = _sim.ResolveFleetBattle(human, _enemyNation, _battleRules, 8000f, (ulong)(_sim.CurrentTurn + 1));
+        ShowFleetResult(_sim.ResolveFleetBattle(human, _enemyNation, _battleRules,
+            _sim.BattleRangeMeters, (ulong)(_sim.CurrentTurn + 1)), human, _enemyNation);
+    }
+
+    private void OnTacticalBattlePressed()
+    {
+        if (_battle is not { } view || _battleRules is not { } rules || _enemyNation is not { } enemy) return;
+        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (player is null) return;
+        var encounter = _sim.BeginFleetBattle(player, enemy, rules, _sim.BattleRangeMeters, (ulong)(_sim.CurrentTurn + 1));
+        if (encounter is null) return;
+        try
+        {
+            view.StartFleetBattle(encounter, _fleetOutfits);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)
+        {
+            _sim.CancelUnstartedFleetBattle(encounter);
+            _battleLog.Text = $"Cannot open the tactical battle: {ex.Message}";
+            return;
+        }
+
+        int tacticalTab = view.GetIndex();
+        _tabs.CurrentTab = tacticalTab;
+        for (int i = 0; i < _tabs.GetTabCount(); i++)
+            if (i != tacticalTab) _tabs.SetTabDisabled(i, true);
+        RefreshAllViews();
+    }
+
+    private void OnTacticalBattleFinished(FleetEngagement engagement)
+    {
+        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (player is null || _enemyNation is null || _sim.CompleteFleetBattle(engagement) is not { } result) return;
+
+        for (int i = 0; i < _tabs.GetTabCount(); i++)
+        {
+            _tabs.SetTabDisabled(i, false);
+            if (_tabs.GetChild(i).Name == "Fleet & Battles") _tabs.CurrentTab = i;
+        }
+        _battle!.LeaveFleetBattle();
+        ShowFleetResult(result, player, _enemyNation);
+        RefreshAllViews();
+    }
+
+    private void ShowFleetResult(FleetBattleResult? result, NationState human, NationState enemy)
+    {
         if (result is null)
         {
             _battleLog.Text = "No ships left on both sides.";
         }
         else
         {
-            string winner = result.Winner < 0 ? "a draw" : result.Winner == 0 ? human.DisplayName : _enemyNation.DisplayName;
+            string winner = result.Winner < 0 ? "a draw" : result.Winner == 0 ? human.DisplayName : enemy.DisplayName;
             var lines = new List<string> { $"Battle after {result.Duration / 60f:F0} minutes: {winner}." };
             foreach (var sunk in result.Sunk) lines.Add($"  {sunk.Name} sank ({sunk.SinkReason}).");
             foreach (var ship in result.Ships.Where(s => !s.Sunk))
@@ -372,6 +426,7 @@ public partial class MainShell : Control
 
     private void AddConstructorDesignToFleet()
     {
+        if (_sim.HasPendingFleetBattle) return;
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (_ship is not { } ship || _gameData is not { } data || player is null) return;
 
@@ -393,6 +448,7 @@ public partial class MainShell : Control
         var spec = OutfittedDesign.ToBattleSpec(ship, design, _shipCatalog, torpedoTech, side: 0, name: name)
             with { TotalCrew = evaluation.TotalCrew };
         player.Fleet.Add(new FleetShip(name, ship.Hull.Params.ShipType, spec) { Blueprint = design });
+        _fleetOutfits.Add(spec, ship);
         RefreshFleetView();
         _fleetAdditionStatus.Text = $"Added {name} to your campaign fleet.";
     }
@@ -402,8 +458,14 @@ public partial class MainShell : Control
         if (_fleetText is null) return;
         bool HasActiveShip(NationState? nation) =>
             nation?.Fleet.Any(s => !s.IsSunk && s.Condition > 0f) == true;
-        _fightButton.Disabled = _battleRules is null || !HasActiveShip(_enemyNation) ||
+        _fightButton.Disabled = _sim.HasPendingFleetBattle || _battleRules is null || !HasActiveShip(_enemyNation) ||
             !HasActiveShip(_sim.Nations.FirstOrDefault(n => n.IsHuman));
+        _tacticalButton.Disabled = _fightButton.Disabled || _battle is null;
+        _nextTurnButton.Disabled = _sim.HasPendingFleetBattle;
+        var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet).Select(s => s.Spec)
+            .ToHashSet(ReferenceEqualityComparer.Instance);
+        foreach (var spec in _fleetOutfits.Keys.Where(spec => !activeSpecs.Contains(spec)).ToArray())
+            _fleetOutfits.Remove(spec);
         var lines = new List<string>();
         foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman))
         {
@@ -590,6 +652,7 @@ public partial class MainShell : Control
 
     private void OnNextTurnPressed()
     {
+        if (_sim.HasPendingFleetBattle) return;
         var snap = _sim.NextTurn();
         RefreshAllViews(snap);
     }
@@ -671,7 +734,7 @@ public partial class MainShell : Control
         if (_ship is not null)
         {
             bool canAdd = _gameData is not null && _sim.Nations.Any(n => n.IsHuman);
-            _addToFleetButton.Disabled = !canAdd || !res.IsValid;
+            _addToFleetButton.Disabled = _sim.HasPendingFleetBattle || !canAdd || !res.IsValid;
             if (!canAdd) _fleetAdditionStatus.Text = "A player campaign is required.";
             else if (!res.IsValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
         }

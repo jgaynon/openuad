@@ -30,6 +30,48 @@ public sealed record FleetBattleResult(int Winner, float Duration, IReadOnlyList
     public IEnumerable<ShipBattleResult> Sunk => Ships.Where(s => s.Sunk);
 }
 
+/// <summary>A fleet encounter that can be stepped by a tactical view or driven to completion headlessly.</summary>
+public sealed class FleetEngagement
+{
+    private readonly float _maxSeconds;
+    public IReadOnlyList<FleetShip> Fleet { get; }
+    public BattleSimulation Simulation { get; }
+    public FleetBattleResult? Result { get; private set; }
+
+    internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds)
+    {
+        Simulation = simulation;
+        Fleet = Array.AsReadOnly(fleet);
+        _maxSeconds = maxSeconds;
+        FinishIfReady();
+    }
+
+    public IReadOnlyList<BattleEvent> Step()
+    {
+        if (Result is not null) return Array.Empty<BattleEvent>();
+        var events = Simulation.NextTick();
+        FinishIfReady();
+        return events;
+    }
+
+    public FleetBattleResult Resolve()
+    {
+        while (Result is null) Step();
+        return Result!;
+    }
+
+    private void FinishIfReady()
+    {
+        if (Simulation.Winner is null && Simulation.Time < _maxSeconds) return;
+
+        var outcomes = Simulation.Ships.Select((ship, index) => new ShipBattleResult(
+            Fleet[index].Name, ship.Spec.Side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
+            ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage))).ToArray();
+        Result = new FleetBattleResult(Simulation.Winner ?? BattleResolver.Decide(Simulation),
+            Simulation.Time, Array.AsReadOnly(outcomes));
+    }
+}
+
 /// <summary>
 /// Fights two fleets with <see cref="BattleSimulation"/> and reports what each ship took, so a campaign can
 /// apply the losses. The simulation itself is deterministic for a given seed and ship order.
@@ -43,30 +85,22 @@ public static class BattleResolver
     /// <param name="rangeMeters">How far apart the fleets start.</param>
     /// <param name="maxSeconds">When nobody has won by then, the side with less damage wins.</param>
     public static FleetBattleResult Resolve(BattleRules rules, IReadOnlyList<FleetShip> first, IReadOnlyList<FleetShip> second,
+        float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds, BattleConditions? conditions = null) =>
+        Start(rules, first, second, rangeMeters, seed, maxSeconds, conditions).Resolve();
+
+    public static FleetEngagement Start(BattleRules rules, IReadOnlyList<FleetShip> first, IReadOnlyList<FleetShip> second,
         float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds, BattleConditions? conditions = null)
     {
         if (first.Count == 0 || second.Count == 0) throw new ArgumentException("Both fleets need at least one ship.");
+        if (!float.IsFinite(maxSeconds) || maxSeconds < 0f) throw new ArgumentOutOfRangeException(nameof(maxSeconds));
         var sim = new BattleSimulation(rules, seed, conditions);
-        var byShip = new Dictionary<BattleShip, (FleetShip Fleet, int Side)>();
-        Add(sim, first, 0, 0f, rangeMeters, byShip);
-        Add(sim, second, 1, rangeMeters, 0f, byShip);
-        while (sim.Winner is null && sim.Time < maxSeconds) sim.NextTick();
-
-        var results = new List<ShipBattleResult>();
-        foreach (var ship in sim.Ships)
-        {
-            var (fleet, side) = byShip[ship];
-            float damage = ship.Sections.Sum(s => s.Damage);
-            results.Add(new ShipBattleResult(fleet.Name, side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
-                ship.StructureRatio, ship.FloodingRatio, damage));
-        }
-        int winner = sim.Winner ?? Decide(sim);
-        return new FleetBattleResult(winner, sim.Time, results);
+        Add(sim, first, 0, 0f, rangeMeters);
+        Add(sim, second, 1, rangeMeters, 0f);
+        return new FleetEngagement(sim, first.Concat(second).ToArray(), maxSeconds);
     }
 
     /// <summary>Both ships are laid out side by side, broadside to the enemy line.</summary>
-    private static void Add(BattleSimulation sim, IReadOnlyList<FleetShip> fleet, int side, float x, float z,
-        Dictionary<BattleShip, (FleetShip Fleet, int Side)> byShip)
+    private static void Add(BattleSimulation sim, IReadOnlyList<FleetShip> fleet, int side, float x, float z)
     {
         const float spacing = 400f;
         float start = -(fleet.Count - 1) * spacing * 0.5f;
@@ -78,14 +112,13 @@ public static class BattleResolver
             // The fleet's side decides, not whatever side the spec was built with.
             var spec = ship.Spec with { Side = side, IsFlagship = ship.Spec.IsFlagship || (!hasFlagship && i == 0) };
             var battle = sim.AddShip(spec, x, z + start + i * spacing, heading, MathF.Min(15f, MathF.Max(0f, ship.Spec.MaxSpeedKnots)));
-            byShip[battle] = (ship, side);
             battle.OrderedHeading = heading;
             battle.OrderedSpeedKnots = MathF.Min(12f, ship.Spec.MaxSpeedKnots);
         }
     }
 
     /// <summary>The stalemate rule's outcome when the loop hit its time limit before the simulation chose one.</summary>
-    private static int Decide(BattleSimulation sim)
+    internal static int Decide(BattleSimulation sim)
     {
         var sides = sim.Ships.GroupBy(s => s.Spec.Side).Select(g =>
             (Side: g.Key, Harm: g.Average(s => s.IsSunk ? 1f : MathF.Max(s.StructureRatio, s.FloodingRatio)))).ToList();
