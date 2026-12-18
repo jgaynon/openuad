@@ -125,7 +125,7 @@ public partial class CampaignChart : Control
     {
         var region = Bounds(map.Places.Select(p => new Vector2((float)p.Longitude, (float)p.Latitude)));
         var center = region.GetCenter();
-        var extent = new Vector2(Math.Clamp(region.Size.X + 7, 12, 32), Math.Clamp(region.Size.Y + 7, 9, 24));
+        var extent = new Vector2(Math.Clamp(region.Size.X + 7, 12, 42), Math.Clamp(region.Size.Y + 7, 9, 30));
         if ((region.Size.X >= extent.X || region.Size.Y >= extent.Y) &&
             selected is not null && map.FindPlace(selected) is { } focus)
             center = new Vector2((float)focus.Longitude, (float)focus.Latitude);
@@ -221,8 +221,13 @@ public partial class CampaignChart : Control
             var font = GetThemeDefaultFont();
             bool nearPort = place.Kind == CampaignPlaceKind.SeaArea && _map!.Places.Any(other =>
                 other.Kind == CampaignPlaceKind.Port && Project(other).DistanceSquaredTo(point) < 24 * 24);
-            float offset = nearPort ? -10 - font.GetStringSize(place.Name, fontSize: fontSize).X : 10;
-            DrawString(font, point + new Vector2(offset, -10), place.Name, fontSize: fontSize, modulate: color);
+            float width = font.GetStringSize(place.Name, fontSize: fontSize).X;
+            float offset = nearPort ? -10 - width : 10;
+            float minX = _chart.Position.X + 2;
+            float x = Math.Clamp(point.X + offset, minX, MathF.Max(minX, _chart.End.X - width - 2));
+            float minY = _chart.Position.Y + font.GetAscent(fontSize) + 2;
+            float y = Math.Clamp(point.Y - 10, minY, MathF.Max(minY, _chart.End.Y - font.GetDescent(fontSize) - 2));
+            DrawString(font, new Vector2(x, y), place.Name, fontSize: fontSize, modulate: color);
         }
     }
 

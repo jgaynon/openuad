@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using Godot;
 using OpenUad.Core;
 using OpenUad.Core.Battle;
 using OpenUad.Core.ShipDesign;
@@ -9,6 +11,69 @@ namespace OpenUad.Client.Godot;
 public partial class MainShell
 {
     private bool _demoCampaign;
+    private MenuButton? _newDemoButton;
+    private ConfirmationDialog _confirmDemo = null!;
+    private DemoScenario? _requestedDemo;
+
+    private sealed record DemoScenario(string Name, string OpponentId, string OpponentName, string OpponentProvinceId,
+        string PlayerPort, string OpponentPort, string PatrolArea);
+
+    private static readonly DemoScenario[] DemoScenarios =
+    {
+        new("North Sea", "germany", "Germany", "home_de", NorthSeaCampaignMap.WesternPort,
+            NorthSeaCampaignMap.EasternPort, NorthSeaCampaignMap.NorthSea),
+        new("Western Pacific", "japan", "Japan", "home_jp", "hong-kong", "yokosuka", "philippine-sea"),
+    };
+
+    private static CampaignSimulation CreateSyntheticCampaign(ParamStore parameters, DemoScenario scenario)
+    {
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, parameters, new OpenUadRuleset());
+        var britain = new NationState("britain", "Britain", isHuman: true, 250_000, 12_000_000) { TechBudgetPercent = 12f };
+        britain.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
+        britain.Technologies.Add(new TechState("boiler_oil", "engines", 1901, 1, cost: 1.2f));
+        var opponent = new NationState(scenario.OpponentId, scenario.OpponentName, isHuman: false, 200_000, 10_000_000)
+            { TechBudgetPercent = 10f };
+        opponent.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
+        campaign.Nations.Add(britain);
+        campaign.Nations.Add(opponent);
+        campaign.Provinces.Add(new ProvinceState("home_uk", britain.Id, 40_000_000, 8f));
+        campaign.Provinces.Add(new ProvinceState(scenario.OpponentProvinceId, opponent.Id, 50_000_000, 7f));
+        campaign.Relations.Add(new DiplomaticRelation(britain.Id, opponent.Id) { Tension = 45f });
+        return campaign;
+    }
+
+    private void BuildDemoScenarioMenu(HBoxContainer row)
+    {
+        var menu = new MenuButton { Text = "New demo" };
+        _newDemoButton = menu;
+        row.AddChild(menu);
+        _confirmDemo = new ConfirmationDialog { Title = "Start a new demo", OkButtonText = "Start demo" };
+        AddChild(_confirmDemo);
+        var popup = menu.GetPopup();
+        for (int i = 0; i < DemoScenarios.Length; i++) popup.AddItem(DemoScenarios[i].Name, i);
+        popup.IdPressed += id =>
+        {
+            if (!_sim.IsAtTurnBoundary) return;
+            _requestedDemo = DemoScenarios[(int)id];
+            _confirmDemo.DialogText = $"Start {_requestedDemo.Name}? Unsaved progress in the current demo will be lost.";
+            _confirmDemo.PopupCentered();
+        };
+        _confirmDemo.Canceled += () => _requestedDemo = null;
+        _confirmDemo.Confirmed += () =>
+        {
+            var scenario = _requestedDemo;
+            _requestedDemo = null;
+            if (scenario is null || !_sim.IsAtTurnBoundary) return;
+            StartDemoScenario(scenario);
+            _tabs.CurrentTab = _tabs.GetChildren().OfType<Control>().First(tab => tab.Name == "Campaign Map").GetIndex();
+        };
+    }
+
+    private DemoScenario? CurrentDemoScenario()
+    {
+        var homePort = _sim.FleetTheatre?.StationFor("britain")?.HomePortId;
+        return DemoScenarios.FirstOrDefault(scenario => scenario.PlayerPort == homePort && scenario.OpponentId == _enemyNation?.Id);
+    }
 
     private void PrepareDemoCampaign()
     {
@@ -20,13 +85,29 @@ public partial class MainShell
                 new float[] { 15, 20, 30, 40, 48, 55, 61, 68, 76 }),
         });
         _battleRules = new BattleRules(combat, penetration);
-        _sim.BattleRules = _battleRules;
-        _sim.BattleRangeMeters = 4800f;
-        _sim.Nations[0].Fleet.Add(DemoCruiser("Cormorant", 0));
-        _sim.Nations[1].Fleet.Add(DemoCruiser("Sea Eagle", 1));
-        _enemyNation = FindFleetRival(_sim);
-        ConfigureDefaultFleetTheatre(_sim);
-        RefreshFleetView();
+        StartDemoScenario(DemoScenarios[0]);
+    }
+
+    private void StartDemoScenario(DemoScenario scenario)
+    {
+        var campaign = CreateSyntheticCampaign(_sim.Params, scenario);
+        campaign.BattleRules = _battleRules;
+        campaign.BattleRangeMeters = 4800f;
+        campaign.Nations[0].Fleet.Add(DemoCruiser("Cormorant", 0));
+        campaign.Nations[1].Fleet.Add(DemoCruiser("Sea Eagle", 1));
+        var map = NorthSeaCampaignMap.Create();
+        FleetStation AtPort(string nation, string portId) => new(nation, map.FindPlace(portId)!.Name)
+            { HomePortId = portId, LocationId = portId, PatrolAreaId = scenario.PatrolArea };
+        campaign.ConfigureFleetTheatre(map, new[] { AtPort("britain", scenario.PlayerPort),
+            AtPort(scenario.OpponentId, scenario.OpponentPort) });
+        _sim = campaign;
+        _fleetOutfits.Clear();
+        _enemyNation = FindFleetRival(campaign);
+        _listedMap = null;
+        _worldChart.SetPressedNoSignal(false);
+        _battleLog.Text = "";
+        SetCampaignFileStatus("");
+        RefreshAllViews();
     }
 
     private static FleetShip DemoCruiser(string name, int side)

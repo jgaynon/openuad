@@ -35,10 +35,14 @@ synthetic combat data. The demo runs without a Steam installation.
 powershell -File scripts/run_godot.ps1 --path src/OpenUad.Client.Godot -- --demo-campaign
 ```
 
-In **Fleet & Battles**, declare war on Germany. In **Campaign Map**, order the British fleet to
-patrol the North Sea and advance one turn. Select a ship in the deployment panel and choose
-**Auto-resolve battle**. You can save after the turn ends. Demo saves open in the same mode and
-default to `user://demo-campaigns`. The tactical view and hull assembly require local game assets.
+**New demo** lets you choose a regional start. The **North Sea** start pits Britain against Germany.
+**Western Pacific** starts Britain at Hong Kong and Japan at Yokosuka, with the Philippine Sea as the
+patrol area. Both are fictional scenarios.
+
+Declare war in **Fleet & Battles**, then order a patrol in **Campaign Map** and advance until the
+fleets meet. Select a ship in the deployment panel and choose **Auto-resolve battle**. You can
+start another demo or save once the turn ends. Saves from either scenario open in the same demo
+mode and default to `user://demo-campaigns`. The tactical view and hull assembly require local game assets.
 
 ### Ship constructor
 
@@ -93,7 +97,7 @@ Land outlines are made with [Natural Earth](https://www.naturalearthdata.com/abo
 1:110m data.
 
 Use **Declare war** in **Fleet & Battles** to start a war with the rival. A ready rival fleet
-patrols the North Sea during war. When ready hostile fleets finish their routes in the same
+heads to its assigned patrol area during war. When ready hostile fleets finish their routes in the same
 sea area, **Next Turn** pauses on
 **Fleet & Battles** so you can select which ships to deploy. Choose **Fight tactical battle**
 or **Auto-resolve battle**. In the tactical view, **Resolve remaining battle** speeds through

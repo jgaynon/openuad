@@ -31,6 +31,7 @@ public partial class MainShell
         };
         row.AddChild(_saveCampaignButton);
         row.AddChild(_loadCampaignButton);
+        if (_demoCampaign) BuildDemoScenarioMenu(row);
         row.AddChild(_campaignFileStatus);
 
         _campaignFiles = new FileDialog { Access = FileDialog.AccessEnum.Userdata };
@@ -54,7 +55,8 @@ public partial class MainShell
             _campaignFiles.FileMode = save ? FileDialog.FileModeEnum.SaveFile : FileDialog.FileModeEnum.OpenFile;
             _campaignFiles.Title = save ? "Save campaign" : "Load campaign";
             _campaignFiles.CurrentDir = CampaignDirectory;
-            _campaignFiles.CurrentFile = save ? $"Campaign {_sim.StartYear}{OpenUadCampaignSave.Extension}" : "";
+            string prefix = _demoCampaign ? CurrentDemoScenario()?.Name ?? "Demo campaign" : "Campaign";
+            _campaignFiles.CurrentFile = save ? $"{prefix} {_sim.StartYear}{OpenUadCampaignSave.Extension}" : "";
             _campaignFiles.PopupCenteredRatio(0.7f);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

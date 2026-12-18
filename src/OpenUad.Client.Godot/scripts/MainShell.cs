@@ -196,17 +196,7 @@ public partial class MainShell : Control
         });
         _dataSourceLabel = _demoCampaign ? "Standalone demo campaign" : "Synthetic Demo Dataset";
 
-        _sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, ps, new OpenUadRuleset());
-        var uk = new NationState("britain", "Britain", isHuman: true, 250_000, 12_000_000) { TechBudgetPercent = 12f };
-        uk.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
-        uk.Technologies.Add(new TechState("boiler_oil", "engines", 1901, 1, cost: 1.2f));
-        var de = new NationState("germany", "Germany", isHuman: false, 200_000, 10_000_000) { TechBudgetPercent = 10f };
-        de.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
-        _sim.Nations.Add(uk);
-        _sim.Nations.Add(de);
-        _sim.Provinces.Add(new ProvinceState("home_uk", "britain", 40_000_000, 8f));
-        _sim.Provinces.Add(new ProvinceState("home_de", "germany", 50_000_000, 7f));
-        _sim.Relations.Add(new DiplomaticRelation("britain", "germany") { Tension = 45f });
+        _sim = CreateSyntheticCampaign(ps, DemoScenarios[0]);
 
         _shipCatalog = new ShipCatalog(
             parts: new Dictionary<string, PartSpec>
@@ -507,6 +497,7 @@ public partial class MainShell : Control
         RefreshCampaignMap();
         _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
         _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
+        if (_newDemoButton is not null) _newDemoButton.Disabled = !_sim.IsAtTurnBoundary;
         _loadCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet).Select(s => s.Spec)
             .ToHashSet(ReferenceEqualityComparer.Instance);
