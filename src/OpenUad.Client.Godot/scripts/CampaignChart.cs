@@ -24,6 +24,7 @@ public partial class CampaignChart : Control
     private CampaignMap? _map;
     private FleetTheatre? _theatre;
     private string? _playerId;
+    private IReadOnlySet<string>? _nationsWithShips;
     private string? _selected;
     private SeaRoute? _route;
     private bool _world;
@@ -39,13 +40,15 @@ public partial class CampaignChart : Control
         Resized += () => { _landDirty = true; QueueRedraw(); };
     }
 
-    public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route, bool world)
+    public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route, bool world,
+        IReadOnlySet<string>? nationsWithShips = null)
     {
         if (!ReferenceEquals(_map, theatre?.Map) || _world != world || (!world && _selected != selected))
             _landDirty = true;
         _theatre = theatre;
         _map = theatre?.Map;
         _playerId = playerId;
+        _nationsWithShips = nationsWithShips;
         _selected = selected;
         _route = route;
         _world = world;
@@ -237,6 +240,7 @@ public partial class CampaignChart : Control
         var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var station in _theatre.Stations)
         {
+            if (_nationsWithShips is not null && !_nationsWithShips.Contains(station.NationId)) continue;
             var home = Project(map.FindPlace(station.LocationId!)!);
             if (station.Route?.NextLocationId is { } next)
             {

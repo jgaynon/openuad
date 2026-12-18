@@ -294,6 +294,16 @@ public sealed partial class CampaignSimulation
     }
 
     private static bool HasReadyShips(NationState nation) => nation.Fleet.Any(s => !s.IsSunk && s.Condition > 0f);
+
+    private static bool CanBlockade(FleetTheatre theatre, NationState attacker, NationState defender)
+    {
+        if (theatre.StationFor(attacker.Id) is not { Position: FleetPosition.PatrolArea, LocationId: { } area } ||
+            theatre.StationFor(defender.Id) is not { } destination || !HasReadyShips(attacker) ||
+            theatre.Map.FindPassage(area, destination.HomePortId!) is null)
+            return false;
+        return destination.Position != FleetPosition.PatrolArea || destination.LocationId != area || !HasReadyShips(defender);
+    }
+
     private static FleetPosition PositionAt(CampaignPlace place) =>
         place.Kind == CampaignPlaceKind.Port ? FleetPosition.HomePort : FleetPosition.PatrolArea;
     private static FleetOrder OrderFor(CampaignPlace place) =>

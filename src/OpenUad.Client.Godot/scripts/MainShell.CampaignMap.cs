@@ -18,6 +18,7 @@ public partial class MainShell
     private Button _mapReturn = null!;
     private Button _mapCancel = null!;
     private Label _mapRival = null!;
+    private Label _mapBlockades = null!;
     private CampaignMap? _listedMap;
     private string? _selectedPlace;
 
@@ -87,6 +88,7 @@ public partial class MainShell
         controls.AddChild(_mapReturn);
         controls.AddChild(_mapCancel);
         _mapRival = ChartLabel(controls);
+        _mapBlockades = ChartLabel(controls);
         return frame;
     }
 
@@ -131,6 +133,7 @@ public partial class MainShell
             _mapReturn.Hide();
             _mapCancel.Hide();
             _mapRival.Hide();
+            _mapBlockades.Hide();
             _worldChart.Disabled = true;
             _worldChart.Text = "World overview";
             _campaignChart.SetState(null, null, null, null, world: true);
@@ -200,15 +203,36 @@ public partial class MainShell
             !isPatrolArea || !_sim.CanSetPatrolOrder(player.Id, placeSelected!.Id, SelectedWaypoint);
         _mapReturn.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.ReturnToPort);
         _mapCancel.Disabled = !_sim.CanSetFleetOrder(player.Id, null);
+        var nationsWithShips = _sim.Nations.Where(nation => nation.Fleet.Any(ship => !ship.IsSunk))
+            .Select(nation => nation.Id).ToHashSet(StringComparer.Ordinal);
         if (_enemyNation is { } opponent && theatre.StationFor(opponent.Id) is { } contact)
         {
             string route = FleetRouteText(theatre, contact);
-            _mapRival.Text = $"{opponent.DisplayName} · {FleetLocationText(theatre, contact)}" +
-                (route.Length > 0 ? $"\n{route}" : "");
+            _mapRival.Text = nationsWithShips.Contains(opponent.Id)
+                ? $"{opponent.DisplayName} · {FleetLocationText(theatre, contact)}" + (route.Length > 0 ? $"\n{route}" : "")
+                : $"{opponent.DisplayName} · No surviving ships";
             _mapRival.Show();
         }
         else _mapRival.Hide();
-        _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station), _worldChart.ButtonPressed);
+        var blockades = _sim.Relations.Where(relation => relation.AtWar &&
+            (relation.NationA == player.Id || relation.NationB == player.Id));
+        var details = blockades.SelectMany(relation => new[]
+        {
+            relation.ABlockadesB ? BlockadeText(relation.NationA, relation.NationB) : "",
+            relation.BBlockadesA ? BlockadeText(relation.NationB, relation.NationA) : "",
+        }).Where(detail => detail.Length > 0);
+        _mapBlockades.Text = string.Join("\n", details);
+        _mapBlockades.Visible = _sim.IsAtTurnBoundary && _mapBlockades.Text.Length > 0;
+        _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station),
+            _worldChart.ButtonPressed, nationsWithShips);
+    }
+
+    private string BlockadeText(string attackerId, string defenderId)
+    {
+        string attacker = _sim.Nations.Find(nation => nation.Id == attackerId)?.DisplayName ?? attackerId;
+        string defender = _sim.FleetTheatre?.StationFor(defenderId)?.HomePort ??
+            _sim.Nations.Find(nation => nation.Id == defenderId)?.DisplayName ?? defenderId;
+        return $"{attacker} blockades {defender}";
     }
 
     private static Label ChartLabel(Control parent, int size = 15)

@@ -15,7 +15,8 @@ public sealed record OpenUadRuleset(
     bool FixCampaignDurationTurn12 = true,
     bool FixTechPrereqNumericMax = true,
     bool FixPeaceCooldownMinOne = true,
-    bool PeaceAfterFleetDefeat = false);
+    bool PeaceAfterFleetDefeat = false,
+    bool FleetPositionBlockades = false);
 
 public sealed class TechState
 {

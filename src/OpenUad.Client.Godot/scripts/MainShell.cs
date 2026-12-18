@@ -170,7 +170,8 @@ public partial class MainShell : Control
         if (!_demoCampaign && File.Exists(resPath))
         {
             var gameData = VanillaAssetsDataLoader.LoadFromInstall(installRoot);
-            _sim = CampaignFactory.CreateFromData(gameData, 1900, "britain", CampaignDifficulty.Normal, new OpenUadRuleset());
+            _sim = CampaignFactory.CreateFromData(gameData, 1900, "britain", CampaignDifficulty.Normal,
+                new OpenUadRuleset(FleetPositionBlockades: true));
             _gameData = gameData;
             _shipCatalog = ShipCatalog.FromGameData(gameData);
             _assetsReader = UnityAssetsReader.Open(resPath);

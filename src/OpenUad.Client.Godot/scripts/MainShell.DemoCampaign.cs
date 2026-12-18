@@ -28,7 +28,7 @@ public partial class MainShell
     private static CampaignSimulation CreateSyntheticCampaign(ParamStore parameters, DemoScenario scenario, bool standalone = false)
     {
         var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, parameters,
-            new OpenUadRuleset(PeaceAfterFleetDefeat: standalone));
+            new OpenUadRuleset(PeaceAfterFleetDefeat: standalone, FleetPositionBlockades: standalone));
         var britain = new NationState("britain", "Britain", isHuman: true, 250_000, 12_000_000) { TechBudgetPercent = 12f };
         britain.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
         britain.Technologies.Add(new TechState("boiler_oil", "engines", 1901, 1, cost: 1.2f));

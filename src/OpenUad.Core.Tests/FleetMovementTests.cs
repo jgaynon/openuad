@@ -16,6 +16,8 @@ internal static class FleetMovementTests
         yield return ("Hostile fleets fight after reaching the same sea area", RegionalContacts);
         yield return ("Rival fleets pursue nearby hostile patrols using pre-movement positions", RivalPursuit);
         yield return ("An underway rival keeps its course across reload and returning peace", RivalCrossing);
+        yield return ("A blockade scores only while a ready fleet holds the enemy port approach", BlockadeControl);
+        yield return ("Control of a contested port approach is resolved after the battle", BlockadeAfterBattle);
         yield return ("A saved crossing keeps its destination and remaining months", TravelAndReload);
         yield return ("Version two North Sea saves gain the regional map and keep fleet orders", MigrateNorthSea);
         yield return ("Version three starter maps expand while custom maps and fleet orders survive", MigrateRegionalMap);
@@ -25,10 +27,10 @@ internal static class FleetMovementTests
         yield return ("Pacific and Atlantic routes connect the stock map and preserve a date-line crossing across saves", OceanCrossing);
     }
 
-    private static CampaignSimulation Campaign(bool atWar = true, bool configureTheatre = true)
+    private static CampaignSimulation Campaign(bool atWar = true, bool configureTheatre = true, bool fleetBlockades = false)
     {
         var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal,
-            new ParamStore(new Dictionary<string, string>()))
+            new ParamStore(new Dictionary<string, string>()), new OpenUadRuleset(FleetPositionBlockades: fleetBlockades))
         {
             BattleRules = FleetBattleTests.Rules(),
             BattleRangeMeters = 3000f,
@@ -294,6 +296,57 @@ internal static class FleetMovementTests
             File.Delete(path);
             folder.Delete();
         }
+    }
+
+    private static void BlockadeControl()
+    {
+        var campaign = Campaign(fleetBlockades: true);
+        var rival = campaign.Nations[1];
+        rival.Fleet.Clear();
+        var war = campaign.Relations.Single();
+        Check(campaign.TrySetFleetOrder("player", FleetOrder.Patrol));
+        campaign.NextTurn();
+        Check(!war.ABlockadesB && war.BBlockadesA && war.VictoryPointsB == 100f && rival.Unrest == 1f);
+        var folder = Directory.CreateTempSubdirectory("openuad-blockade-");
+        string path = Path.Combine(folder.FullName, "blockade.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var resumed = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            var restored = resumed.Relations.Single();
+            Check(restored.BBlockadesA && resumed.Ruleset.FleetPositionBlockades);
+            Check(resumed.TrySetFleetOrder("player", FleetOrder.ReturnToPort));
+            resumed.NextTurn();
+            Check(!restored.BBlockadesA && restored.VictoryPointsB == 100f && resumed.Nations[1].Unrest == 1f);
+            Check(resumed.TrySetFleetOrder("player", FleetOrder.Patrol));
+            resumed.NextTurn();
+            Check(restored.BBlockadesA && restored.VictoryPointsB == 200f);
+            restored.VictoryPointsB = 20_000f;
+            Check(resumed.TryResolvePeaceOffer(restored, accept: true, out _) && !restored.BBlockadesA);
+            resumed.NextTurn();
+            Check(restored.VictoryPointsB == 20_000f && resumed.Nations[1].Unrest == 2f);
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
+        }
+    }
+
+    private static void BlockadeAfterBattle()
+    {
+        var campaign = Campaign(fleetBlockades: true);
+        var war = campaign.Relations.Single();
+        Check(campaign.TrySetFleetOrder("player", FleetOrder.Patrol));
+        Check(campaign.BeginInteractiveTurn() is null);
+        Check(!war.ABlockadesB && !war.BBlockadesA && war.VictoryPointsB == 0f);
+        FinishEncounter(campaign);
+        Check(!war.ABlockadesB && !war.BBlockadesA && war.WarMonths == 1 && campaign.Nations[1].Unrest == 0f);
+        Check(campaign.BeginInteractiveTurn() is null);
+        campaign.AutoResolveWartimeBattle(campaign.PendingWartimeEncounter!.AvailableShips);
+        Check(campaign.ResumeInteractiveTurn() is not null);
+        Check(campaign.Nations[1].Fleet.Count == 0 && war.BBlockadesA &&
+            war.VictoryPointsB == 110f && war.WarMonths == 2 && campaign.Nations[1].Unrest == 1f);
     }
 
     private static void TravelAndReload()

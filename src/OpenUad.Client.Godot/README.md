@@ -105,6 +105,11 @@ or **Auto-resolve battle**. In the tactical view, **Resolve remaining battle** s
 the fight and **Return to fleet** applies the result. The same month then resumes and completes
 before the next save.
 
+In new campaigns, a ready fleet can blockade an enemy home port by holding a connected sea area.
+A ready defender in the same area contests the blockade. Control is assessed after the month's
+battles and earns war points while raising unrest in the blockaded nation. The map sidebar shows
+active blockades.
+
 When a peace offer becomes available, open **Review peace offer** in **Fleet & Battles**. Accepting
 ends the war and lifts both blockades. Declining starts a cooldown, and **Decide later** leaves the
 offer open. In new standalone demos, the destruction of a fleet can trigger a peace offer after

@@ -189,7 +189,8 @@ public sealed partial class CampaignSimulation
             var rel = Relations[turn.NextRelation++];
             if (!turn.Nations.TryGetValue(rel.NationA, out var na) ||
                 !turn.Nations.TryGetValue(rel.NationB, out var nb)) continue;
-            DiplomacyEngine.TickWarAndBlockades(rel, na, nb, Params);
+            if (!Ruleset.FleetPositionBlockades || FleetTheatre is null)
+                DiplomacyEngine.TickWarAndBlockades(rel, na, nb, Params);
             if (!rel.AtWar || BattleRules is not { } rules) continue;
             if (FleetTheatre is { } theatre && !theatre.CanMeet(na.Id, nb.Id)) continue;
 
@@ -230,6 +231,14 @@ public sealed partial class CampaignSimulation
         {
             if (!turn.Nations.TryGetValue(relation.NationA, out var first) ||
                 !turn.Nations.TryGetValue(relation.NationB, out var second)) continue;
+            if (Ruleset.FleetPositionBlockades && FleetTheatre is { } theatre)
+            {
+                // Score control after all engagements, including withdrawals and sinking losses.
+                bool atWar = relation.AtWar && first.Id != second.Id;
+                relation.ABlockadesB = atWar && CanBlockade(theatre, first, second);
+                relation.BBlockadesA = atWar && CanBlockade(theatre, second, first);
+                DiplomacyEngine.TickWarAndBlockades(relation, first, second, Params);
+            }
             var reason = EvaluatePeace(relation, first, second);
             if (reason != PeaceTriggerReason.None) peace.Add((first.Id, second.Id, reason));
         }
