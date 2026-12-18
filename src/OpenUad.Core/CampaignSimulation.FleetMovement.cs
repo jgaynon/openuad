@@ -62,6 +62,8 @@ public sealed class FleetTheatre
 
 public sealed partial class CampaignSimulation
 {
+    private const int RivalResponseMonths = 3;
+
     public FleetTheatre? FleetTheatre { get; private set; }
 
     /// <summary>Creates a theatre from the original single-area format, including saved positions and orders.</summary>
@@ -214,7 +216,9 @@ public sealed partial class CampaignSimulation
     private void AdvanceFleetOrders(Dictionary<string, NationState> nations)
     {
         if (FleetTheatre is not { } theatre) return;
-        foreach (var station in theatre.Stations)
+        // Every rival responds to the same positions at the start of the month.
+        var stations = theatre.Stations.ToDictionary(station => station.NationId, StringComparer.Ordinal);
+        foreach (var station in stations.Values)
         {
             if (!nations.TryGetValue(station.NationId, out var nation)) continue;
             var moving = station;
@@ -223,7 +227,7 @@ public sealed partial class CampaignSimulation
                 bool ready = HasReadyShips(nation);
                 if (!nation.IsHuman)
                 {
-                    string goal = RivalDestination(theatre, station, ready);
+                    string goal = RivalDestination(theatre.Map, station, ready, nations, stations);
                     if (goal == station.LocationId) continue;
                     moving = Queue(station, theatre.Map.FindPlace(goal)!);
                 }
@@ -262,12 +266,31 @@ public sealed partial class CampaignSimulation
         };
     }
 
-    private string RivalDestination(FleetTheatre theatre, FleetStation station, bool ready)
+    private string RivalDestination(CampaignMap map, FleetStation station, bool ready,
+        Dictionary<string, NationState> nations, Dictionary<string, FleetStation> stations)
     {
-        bool hasEnemy = Relations.Any(r => r.AtWar && r.NationA != r.NationB &&
-            ((r.NationA == station.NationId && theatre.StationFor(r.NationB) is not null) ||
-             (r.NationB == station.NationId && theatre.StationFor(r.NationA) is not null)));
-        return ready && hasEnemy ? station.PatrolAreaId! : station.HomePortId!;
+        if (!ready) return station.HomePortId!;
+        bool hasEnemy = false;
+        string? target = null;
+        long closest = RivalResponseMonths + 1;
+        foreach (var relation in Relations)
+        {
+            if (!relation.AtWar || relation.NationA == relation.NationB) continue;
+            string? opponentId = relation.NationA == station.NationId ? relation.NationB :
+                relation.NationB == station.NationId ? relation.NationA : null;
+            if (opponentId is null || !stations.TryGetValue(opponentId, out var opponent)) continue;
+            hasEnemy = true;
+            if (opponent is not { Position: FleetPosition.PatrolArea, LocationId: { } area } ||
+                !nations.TryGetValue(opponentId, out var nation) || !HasReadyShips(nation) ||
+                map.FindRoute(station.LocationId!, area) is not { Months: <= RivalResponseMonths } route)
+                continue;
+            if (route.Months < closest || (route.Months == closest && StringComparer.Ordinal.Compare(area, target) < 0))
+            {
+                target = area;
+                closest = route.Months;
+            }
+        }
+        return target ?? (hasEnemy ? station.PatrolAreaId! : station.HomePortId!);
     }
 
     private static bool HasReadyShips(NationState nation) => nation.Fleet.Any(s => !s.IsSunk && s.Condition > 0f);

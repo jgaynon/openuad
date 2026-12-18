@@ -96,9 +96,10 @@ route. **Show region** zooms in around the selected location.
 Land outlines are made with [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
 1:110m data.
 
-Use **Declare war** in **Fleet & Battles** to start a war with the rival. A ready rival fleet
-heads to its assigned patrol area during war. When ready hostile fleets finish their routes in the same
-sea area, **Next Turn** pauses on
+Use **Declare war** in **Fleet & Battles** to start a war with the rival. Each month, a ready rival
+fleet can pursue an enemy already patrolling a sea area within three months' travel. Otherwise, it
+heads to its assigned patrol area. The map sidebar shows where the rival fleet is sailing.
+When ready hostile fleets finish their routes in the same sea area, **Next Turn** pauses on
 **Fleet & Battles** so you can select which ships to deploy. Choose **Fight tactical battle**
 or **Auto-resolve battle**. In the tactical view, **Resolve remaining battle** speeds through
 the fight and **Return to fleet** applies the result. The same month then resumes and completes

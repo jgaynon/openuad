@@ -17,6 +17,7 @@ public partial class MainShell
     private Button _mapPatrol = null!;
     private Button _mapReturn = null!;
     private Button _mapCancel = null!;
+    private Label _mapRival = null!;
     private CampaignMap? _listedMap;
     private string? _selectedPlace;
 
@@ -85,6 +86,7 @@ public partial class MainShell
         controls.AddChild(_mapPatrol);
         controls.AddChild(_mapReturn);
         controls.AddChild(_mapCancel);
+        _mapRival = ChartLabel(controls);
         return frame;
     }
 
@@ -128,6 +130,7 @@ public partial class MainShell
             _mapPatrol.Hide();
             _mapReturn.Hide();
             _mapCancel.Hide();
+            _mapRival.Hide();
             _worldChart.Disabled = true;
             _worldChart.Text = "World overview";
             _campaignChart.SetState(null, null, null, null, world: true);
@@ -197,6 +200,14 @@ public partial class MainShell
             !isPatrolArea || !_sim.CanSetPatrolOrder(player.Id, placeSelected!.Id, SelectedWaypoint);
         _mapReturn.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.ReturnToPort);
         _mapCancel.Disabled = !_sim.CanSetFleetOrder(player.Id, null);
+        if (_enemyNation is { } opponent && theatre.StationFor(opponent.Id) is { } contact)
+        {
+            string route = FleetRouteText(theatre, contact);
+            _mapRival.Text = $"{opponent.DisplayName} · {FleetLocationText(theatre, contact)}" +
+                (route.Length > 0 ? $"\n{route}" : "");
+            _mapRival.Show();
+        }
+        else _mapRival.Hide();
         _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station), _worldChart.ButtonPressed);
     }
 

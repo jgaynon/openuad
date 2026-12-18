@@ -24,7 +24,7 @@ public partial class MainShell
         {
             if (PeacefulRival() is null) return;
             _confirmWar.DialogText = _sim.FleetTheatre is { } theatre && theatre.StationFor(_enemyNation!.Id) is { } station
-                ? $"Declare war on {_enemyNation.DisplayName}? The opposing fleet can patrol {theatre.Map.FindPlace(station.PatrolAreaId!)!.Name} next turn."
+                ? $"Declare war on {_enemyNation.DisplayName}? Its fleet can patrol {theatre.Map.FindPlace(station.PatrolAreaId!)!.Name} or pursue a nearby hostile patrol."
                 : $"Declare war on {_enemyNation!.DisplayName}? Ready fleets can meet on the next turn.";
             _confirmWar.PopupCentered();
         };

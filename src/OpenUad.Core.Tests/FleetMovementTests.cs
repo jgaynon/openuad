@@ -14,6 +14,8 @@ internal static class FleetMovementTests
         yield return ("Version seven saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
         yield return ("Sea routing minimizes travel months and avoids ports as waypoints", FastestRoute);
         yield return ("Hostile fleets fight after reaching the same sea area", RegionalContacts);
+        yield return ("Rival fleets pursue nearby hostile patrols using pre-movement positions", RivalPursuit);
+        yield return ("An underway rival keeps its course across reload and returning peace", RivalCrossing);
         yield return ("A saved crossing keeps its destination and remaining months", TravelAndReload);
         yield return ("Version two North Sea saves gain the regional map and keep fleet orders", MigrateNorthSea);
         yield return ("Version three starter maps expand while custom maps and fleet orders survive", MigrateRegionalMap);
@@ -220,10 +222,78 @@ internal static class FleetMovementTests
         Check(campaign.BeginInteractiveTurn() is { Turn: 1, Battles.Count: 0 });
         Check(Station(campaign).LocationId == NorthSeaCampaignMap.EnglishChannel &&
             Station(campaign, "rival").LocationId == NorthSeaCampaignMap.NorthSea);
-        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.NorthSea));
         Check(campaign.BeginInteractiveTurn() is null && campaign.PendingWartimeEncounter?.Opponent.Id == "rival");
         FinishEncounter(campaign);
-        Check(Station(campaign).LocationId == NorthSeaCampaignMap.NorthSea);
+        Check(Station(campaign).LocationId == NorthSeaCampaignMap.EnglishChannel);
+    }
+
+    private static void RivalPursuit()
+    {
+        foreach (bool playerFirst in new[] { true, false })
+        {
+            var campaign = Campaign(atWar: true, configureTheatre: false);
+            var player = new FleetStation("player", "Western port", FleetPosition.PatrolArea)
+            {
+                HomePortId = NorthSeaCampaignMap.WesternPort, PatrolAreaId = NorthSeaCampaignMap.NorthSea,
+                LocationId = NorthSeaCampaignMap.EnglishChannel,
+            };
+            var rival = new FleetStation("rival", "Eastern port", FleetPosition.PatrolArea)
+            {
+                HomePortId = NorthSeaCampaignMap.EasternPort, PatrolAreaId = NorthSeaCampaignMap.NorthSea,
+                LocationId = NorthSeaCampaignMap.NorthSea,
+            };
+            campaign.ConfigureFleetTheatre(NorthSeaCampaignMap.Create(), playerFirst ? new[] { player, rival } : new[] { rival, player });
+            Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.NorthSea));
+            Check(campaign.BeginInteractiveTurn() is { Turn: 1, Battles.Count: 0 });
+            Check(Station(campaign).LocationId == NorthSeaCampaignMap.NorthSea &&
+                Station(campaign, "rival").LocationId == NorthSeaCampaignMap.EnglishChannel);
+        }
+
+        foreach (var (area, ready) in new[] { ("biscay", true), (NorthSeaCampaignMap.EnglishChannel, false) })
+        {
+            var campaign = Campaign(atWar: true, configureTheatre: false);
+            if (!ready) campaign.Nations[0].Fleet.Clear();
+            campaign.ConfigureFleetTheatre(NorthSeaCampaignMap.Create(), new[]
+            {
+                new FleetStation("player", "Western port", FleetPosition.PatrolArea)
+                    { HomePortId = NorthSeaCampaignMap.WesternPort, PatrolAreaId = NorthSeaCampaignMap.NorthSea, LocationId = area },
+                new FleetStation("rival", "Eastern port", FleetPosition.PatrolArea)
+                    { HomePortId = NorthSeaCampaignMap.EasternPort, PatrolAreaId = NorthSeaCampaignMap.NorthSea, LocationId = NorthSeaCampaignMap.NorthSea },
+            });
+            Check(campaign.BeginInteractiveTurn() is { Turn: 1, Battles.Count: 0 });
+            Check(Station(campaign, "rival") is { LocationId: NorthSeaCampaignMap.NorthSea, Route: null });
+        }
+    }
+
+    private static void RivalCrossing()
+    {
+        var campaign = Regional();
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.WesternApproaches));
+        for (int month = 1; month <= 4; month++)
+            Check(campaign.BeginInteractiveTurn() is { Battles.Count: 0 });
+        // The three-month pursuit began in month four, after the player reached the patrol on month three.
+        Check(Station(campaign, "rival") is { LocationId: NorthSeaCampaignMap.EnglishChannel, Route: { NextLocationId: null } });
+        Check(campaign.BeginInteractiveTurn() is { Turn: 5, Battles.Count: 0 });
+        Check(Station(campaign, "rival").Route is { NextLocationId: NorthSeaCampaignMap.WesternApproaches, RemainingLegMonths: 1 });
+        var folder = Directory.CreateTempSubdirectory("openuad-pursuit-");
+        string path = Path.Combine(folder.FullName, "pursuit.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var resumed = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(Station(resumed, "rival") == Station(campaign, "rival"));
+            resumed.Relations.Single().AtWar = false;
+            Check(resumed.BeginInteractiveTurn() is { Turn: 6, Battles.Count: 0 });
+            Check(Station(resumed, "rival") is { Position: FleetPosition.PatrolArea,
+                LocationId: NorthSeaCampaignMap.WesternApproaches, Route: null });
+            Check(resumed.BeginInteractiveTurn() is { Turn: 7, Battles.Count: 0 });
+            Check(Station(resumed, "rival").Route is { DestinationId: NorthSeaCampaignMap.EasternPort });
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
+        }
     }
 
     private static void TravelAndReload()
