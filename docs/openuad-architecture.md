@@ -40,6 +40,30 @@ flowchart TD
 
 ---
 
+## Campaign parity plan
+
+The supported vanilla build defines the baseline. A playable prototype establishes
+that the systems connect. Parity requires matching the original player actions,
+eligibility, timing, outcomes and saved state, including behaviours that appear
+unusual or inconvenient.
+
+1. Inventory vanilla workflows and record each as unverified, partially matched
+   or verified. Cover campaign setup, world map and task forces, dockyards and
+   shipbuilding, economy and research, diplomacy and war, mission generation,
+   battle handoff, and save/load.
+2. Start with one vanilla campaign from setup through the first monthly turns.
+   Record the available actions and the state before and after each transition.
+   Use private static analysis to trace rules and call order, then check them
+   against runtime observations from isolated saves on the same build.
+3. Implement each verified contract in the clean-room core and expose the matching
+   player workflow in Godot. Add original synthetic regression fixtures and run
+   the comparison against local vanilla evidence. Keep native evidence and
+   captures in the private companion repository.
+4. Extend the comparison through fleet movement, a generated wartime mission,
+   tactical or automatic resolution, campaign consequences, and save/reload.
+   Track unresolved discrepancies explicitly. Defer gameplay improvements
+   until the vanilla baseline is established and make them opt-in.
+
 ## Milestones
 
 | Milestone | Projects | Scope | Exit Criteria |

@@ -2,7 +2,7 @@
 
 A clean-room, open-source reimplementation of the naval strategy game
 **Ultimate Admiral: Dreadnoughts**, in the spirit of **OpenMW** and **OpenRCT2**:
-a new, permissively-licenced engine that plays the game's data files, with the
+a new, GPL-licensed engine that plays the game's data files, with the
 original game as a black-box behavioural reference only.
 
 - **Engine-agnostic `.NET 8` simulation core** — pure C# class libraries with no
@@ -18,6 +18,17 @@ material** — no decompiled code, addresses, identifiers, shipped parameter val
 captures or extracted assets. The native-evidence side of the work (decompilation,
 parity oracle, probes and captures) lives in a private companion repository; see
 [docs/RESEARCH-EVIDENCE.md](docs/RESEARCH-EVIDENCE.md).
+
+## Campaign parity first
+
+The goal is exact feature and behavioural parity with the supported vanilla
+game build. The current campaign demo exercises the gameplay loop with simplified
+rules and scenarios. Its routes, shipyards, encounters, blockades and peace offers
+are prototypes with unverified vanilla behaviour.
+
+Campaign development now prioritizes reproducing the original workflows and
+rules. Gameplay improvements follow the vanilla baseline as opt-in changes.
+See the [campaign parity plan](docs/openuad-architecture.md#campaign-parity-plan).
 
 ## Licence
 
