@@ -10,6 +10,7 @@ public partial class MainShell
     private CampaignChart _campaignChart = null!;
     private Button _worldChart = null!;
     private OptionButton _mapPlaces = null!;
+    private OptionButton _mapWaypoints = null!;
     private Label _mapFleet = null!;
     private Label _mapRoute = null!;
     private Label _mapDestination = null!;
@@ -64,6 +65,9 @@ public partial class MainShell
         _mapPlaces = new OptionButton { FitToLongestItem = false, ClipText = true };
         _mapPlaces.ItemSelected += index => SelectMapPlace(_mapPlaces.GetItemMetadata((int)index).AsString());
         controls.AddChild(_mapPlaces);
+        _mapWaypoints = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Optional sea waypoint" };
+        _mapWaypoints.ItemSelected += _ => RefreshCampaignMap();
+        controls.AddChild(_mapWaypoints);
         _mapDestination = ChartLabel(controls);
         _mapPatrol = new Button { Text = "Patrol selected area" };
         _mapReturn = new Button { Text = "Return to port" };
@@ -73,7 +77,7 @@ public partial class MainShell
             if (_selectedPlace is not { } id || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player)
                 return;
             bool ordered = _sim.FleetTheatre?.Map.FindPlace(id)?.Kind == CampaignPlaceKind.Port
-                ? _sim.TrySetDockOrder(player.Id, id) : _sim.TrySetPatrolOrder(player.Id, id);
+                ? _sim.TrySetDockOrder(player.Id, id, SelectedWaypoint) : _sim.TrySetPatrolOrder(player.Id, id, SelectedWaypoint);
             if (ordered) RefreshFleetView();
         };
         _mapReturn.Pressed += () => SetFleetOrder(FleetOrder.ReturnToPort);
@@ -86,8 +90,29 @@ public partial class MainShell
 
     private void SelectMapPlace(string id)
     {
+        if (id != _selectedPlace)
+        {
+            var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+            var order = player is null ? null : _sim.FleetTheatre?.StationFor(player.Id)?.Route;
+            SelectWaypoint(order is { } route && route.DestinationId == id ? route.WaypointId : null);
+        }
         _selectedPlace = id;
         RefreshCampaignMap();
+    }
+
+    private string? SelectedWaypoint => _mapWaypoints.Selected > 0
+        ? _mapWaypoints.GetItemMetadata(_mapWaypoints.Selected).AsString() : null;
+
+    private void SelectWaypoint(string? id)
+    {
+        if (_mapWaypoints.ItemCount == 0) return;
+        for (int i = 1; id is not null && i < _mapWaypoints.ItemCount; i++)
+        {
+            if (_mapWaypoints.GetItemMetadata(i).AsString() != id) continue;
+            _mapWaypoints.Select(i);
+            return;
+        }
+        _mapWaypoints.Select(0);
     }
 
     private void RefreshCampaignMap()
@@ -99,6 +124,7 @@ public partial class MainShell
             _mapRoute.Text = "";
             _mapDestination.Text = "";
             _mapPlaces.Hide();
+            _mapWaypoints.Hide();
             _mapPatrol.Hide();
             _mapReturn.Hide();
             _mapCancel.Hide();
@@ -113,11 +139,19 @@ public partial class MainShell
             _listedMap = theatre.Map;
             _selectedPlace = station.Route?.DestinationId ?? station.PatrolAreaId;
             _mapPlaces.Clear();
+            _mapWaypoints.Clear();
+            _mapWaypoints.AddItem("Fastest route");
             foreach (var place in theatre.Map.Places)
             {
                 _mapPlaces.AddItem(place.Name);
                 _mapPlaces.SetItemMetadata(_mapPlaces.ItemCount - 1, place.Id);
+                if (place.Kind == CampaignPlaceKind.SeaArea)
+                {
+                    _mapWaypoints.AddItem($"Via {place.Name}");
+                    _mapWaypoints.SetItemMetadata(_mapWaypoints.ItemCount - 1, place.Id);
+                }
             }
+            SelectWaypoint(station.Route?.WaypointId);
         }
         for (int i = 0; i < _mapPlaces.ItemCount; ++i)
             if (_mapPlaces.GetItemMetadata(i).AsString() == _selectedPlace) _mapPlaces.Select(i);
@@ -129,11 +163,19 @@ public partial class MainShell
         bool isPatrolArea = placeSelected?.Kind == CampaignPlaceKind.SeaArea;
         bool isPort = placeSelected?.Kind == CampaignPlaceKind.Port;
         bool dockAllowed = isPort && _sim.CanDockAt(player.Id, placeSelected!.Id);
-        var preview = (isPatrolArea || dockAllowed) && placeSelected!.Id != station.LocationId && station.Position != FleetPosition.InTransit
-            ? theatre.Map.FindRoute(station.LocationId!, placeSelected.Id) : null;
+        bool mayPlan = (isPatrolArea || dockAllowed) && placeSelected!.Id != station.LocationId &&
+            station.Position != FleetPosition.InTransit && _sim.IsAtTurnBoundary;
+        _mapWaypoints.Visible = mayPlan && _mapWaypoints.ItemCount > 1;
+        for (int i = 1; mayPlan && i < _mapWaypoints.ItemCount; i++)
+        {
+            string waypoint = _mapWaypoints.GetItemMetadata(i).AsString();
+            _mapWaypoints.SetItemDisabled(i, waypoint == station.LocationId || waypoint == placeSelected!.Id);
+        }
+        var preview = mayPlan ? theatre.Map.FindRoute(station.LocationId!, placeSelected!.Id, SelectedWaypoint) : null;
         string travel = preview is not null ? $"Travel time · {TravelTime(preview.Months)}" :
             placeSelected?.Id == station.LocationId ? "Current position" : "";
-        if (placeSelected?.Id == station.Route?.DestinationId) travel = "";
+        if (mayPlan && preview is null) travel = "No route to this destination";
+        if (placeSelected?.Id == station.Route?.DestinationId && station.Route?.WaypointId == SelectedWaypoint) travel = "";
         if (isPort)
         {
             string? ownerId = theatre.PortOwner(placeSelected!);
@@ -147,11 +189,11 @@ public partial class MainShell
         _mapPatrol.Text = isPort ? "Dock at selected port" : "Patrol selected area";
         _mapReturn.Show();
         _mapCancel.Visible = station.Route is not null && station.Position != FleetPosition.InTransit;
-        _mapPatrol.Disabled = isPort ? !_sim.CanSetDockOrder(player.Id, placeSelected!.Id) :
-            !isPatrolArea || !_sim.CanSetPatrolOrder(player.Id, placeSelected!.Id);
+        _mapPatrol.Disabled = isPort ? !_sim.CanSetDockOrder(player.Id, placeSelected!.Id, SelectedWaypoint) :
+            !isPatrolArea || !_sim.CanSetPatrolOrder(player.Id, placeSelected!.Id, SelectedWaypoint);
         _mapReturn.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.ReturnToPort);
         _mapCancel.Disabled = !_sim.CanSetFleetOrder(player.Id, null);
-        _campaignChart.SetState(theatre, player.Id, _selectedPlace, theatre.RemainingRoute(station) ?? preview, _worldChart.ButtonPressed);
+        _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station), _worldChart.ButtonPressed);
     }
 
     private static Label ChartLabel(Control parent, int size = 15)

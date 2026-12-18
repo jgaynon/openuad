@@ -4,7 +4,8 @@ public enum FleetPosition { HomePort, PatrolArea, InTransit }
 public enum FleetOrder { Patrol, ReturnToPort }
 
 /// <summary>The destination and, while crossing a passage, the next waypoint and time remaining.</summary>
-public sealed record FleetRoute(string DestinationId, string? NextLocationId = null, int RemainingLegMonths = 0);
+public sealed record FleetRoute(string DestinationId, string? NextLocationId = null, int RemainingLegMonths = 0,
+    string? WaypointId = null);
 
 /// <summary>One nation's fleet and its movement state.</summary>
 public sealed record FleetStation(
@@ -42,7 +43,7 @@ public sealed class FleetTheatre
     public SeaRoute? RemainingRoute(FleetStation station)
     {
         if (station.Route is not { } route) return null;
-        var remaining = Map.FindRoute(route.NextLocationId ?? station.LocationId!, route.DestinationId);
+        var remaining = Map.FindRoute(route.NextLocationId ?? station.LocationId!, route.DestinationId, route.WaypointId);
         if (remaining is null || route.NextLocationId is not { } next) return remaining;
         var underway = Map.FindPassage(station.LocationId!, next)! with { Months = route.RemainingLegMonths };
         return new SeaRoute(Array.AsReadOnly(remaining.Legs.Prepend(underway).ToArray()), remaining.Months + underway.Months);
@@ -121,19 +122,20 @@ public sealed partial class CampaignSimulation
         if (station.Route is not { } route)
             return station.Position != FleetPosition.InTransit && station.PendingOrder is null;
 
-        if (route.DestinationId is null || route.DestinationId == location ||
+        if (route.DestinationId is null || route.DestinationId == location || route.WaypointId == location ||
             map.FindPlace(route.DestinationId) is not { } destination ||
             (destination.Kind == CampaignPlaceKind.Port && !FleetTheatre.CanDock(station, destination)) ||
             station.PendingOrder != OrderFor(destination))
             return false;
 
         if (route.NextLocationId is not { } next)
-            return route.RemainingLegMonths == 0 && map.FindRoute(location, destination.Id) is not null &&
+            return route.RemainingLegMonths == 0 && map.FindRoute(location, destination.Id, route.WaypointId) is not null &&
                 (station.Position != FleetPosition.InTransit || place.Kind == CampaignPlaceKind.SeaArea);
         return station.Position == FleetPosition.InTransit &&
             map.FindPassage(location, next) is { } passage &&
             route.RemainingLegMonths > 0 && route.RemainingLegMonths < passage.Months &&
-            map.FindRoute(next, destination.Id) is not null &&
+            (next != destination.Id || route.WaypointId is null) &&
+            map.FindRoute(next, destination.Id, route.WaypointId) is not null &&
             (next == destination.Id || map.FindPlace(next)?.Kind == CampaignPlaceKind.SeaArea);
     }
 
@@ -147,38 +149,39 @@ public sealed partial class CampaignSimulation
             _ => false,
         };
 
-    public bool CanSetPatrolOrder(string nationId, string areaId) =>
-        FleetTheatre?.Map.FindPlace(areaId)?.Kind == CampaignPlaceKind.SeaArea && CanRouteTo(nationId, areaId);
+    public bool CanSetPatrolOrder(string nationId, string areaId, string? waypointId = null) =>
+        FleetTheatre?.Map.FindPlace(areaId)?.Kind == CampaignPlaceKind.SeaArea && CanRouteTo(nationId, areaId, waypointId);
 
     public bool CanDockAt(string nationId, string portId) =>
         FleetTheatre is { } theatre && theatre.StationFor(nationId) is { } station &&
         theatre.Map.FindPlace(portId) is { } port && FleetTheatre.CanDock(station, port);
 
-    public bool CanSetDockOrder(string nationId, string portId) =>
-        CanDockAt(nationId, portId) && CanRouteTo(nationId, portId);
+    public bool CanSetDockOrder(string nationId, string portId, string? waypointId = null) =>
+        CanDockAt(nationId, portId) && CanRouteTo(nationId, portId, waypointId);
 
-    public bool TrySetDockOrder(string nationId, string portId)
+    public bool TrySetDockOrder(string nationId, string portId, string? waypointId = null)
     {
-        if (!CanSetDockOrder(nationId, portId)) return false;
-        SetDestination(nationId, portId);
+        if (!CanSetDockOrder(nationId, portId, waypointId)) return false;
+        SetDestination(nationId, portId, waypointId);
         return true;
     }
 
-    private bool CanRouteTo(string nationId, string destinationId)
+    private bool CanRouteTo(string nationId, string destinationId, string? waypointId = null)
     {
         if (!IsAtTurnBoundary || FleetTheatre is not { } theatre ||
             theatre.StationFor(nationId) is not { Position: not FleetPosition.InTransit } station ||
             Nations.Find(n => n.Id == nationId) is not { IsHuman: true } nation ||
-            station.LocationId == destinationId || station.Route?.DestinationId == destinationId)
+            station.LocationId == destinationId || (waypointId is not null && station.LocationId == waypointId) ||
+            (station.Route is { } queued && queued.DestinationId == destinationId && queued.WaypointId == waypointId))
             return false;
         return (CanDockAt(nationId, destinationId) || HasReadyShips(nation)) &&
-            theatre.Map.FindRoute(station.LocationId!, destinationId) is not null;
+            theatre.Map.FindRoute(station.LocationId!, destinationId, waypointId) is not null;
     }
 
-    public bool TrySetPatrolOrder(string nationId, string areaId)
+    public bool TrySetPatrolOrder(string nationId, string areaId, string? waypointId = null)
     {
-        if (!CanSetPatrolOrder(nationId, areaId)) return false;
-        SetDestination(nationId, areaId);
+        if (!CanSetPatrolOrder(nationId, areaId, waypointId)) return false;
+        SetDestination(nationId, areaId, waypointId);
         return true;
     }
 
@@ -196,17 +199,17 @@ public sealed partial class CampaignSimulation
         return true;
     }
 
-    private void SetDestination(string nationId, string? destination)
+    private void SetDestination(string nationId, string? destination, string? waypointId = null)
     {
         var theatre = FleetTheatre!;
         var station = theatre.StationFor(nationId)!;
         theatre.Update(destination is null
             ? station with { Route = null, PendingOrder = null }
-            : Queue(station, theatre.Map.FindPlace(destination)!));
+            : Queue(station, theatre.Map.FindPlace(destination)!, waypointId));
     }
 
-    private static FleetStation Queue(FleetStation station, CampaignPlace destination) =>
-        station with { Route = new FleetRoute(destination.Id), PendingOrder = OrderFor(destination) };
+    private static FleetStation Queue(FleetStation station, CampaignPlace destination, string? waypointId = null) =>
+        station with { Route = new FleetRoute(destination.Id, WaypointId: waypointId), PendingOrder = OrderFor(destination) };
 
     private void AdvanceFleetOrders(Dictionary<string, NationState> nations)
     {
@@ -243,7 +246,7 @@ public sealed partial class CampaignSimulation
         }
         else
         {
-            var leg = map.FindRoute(station.LocationId!, route.DestinationId)!.Legs[0];
+            var leg = map.FindRoute(station.LocationId!, route.DestinationId, route.WaypointId)!.Legs[0];
             next = leg.ToId;
             months = leg.Months;
         }
@@ -252,7 +255,11 @@ public sealed partial class CampaignSimulation
             return station with { Position = FleetPosition.InTransit, Route = route with { NextLocationId = next, RemainingLegMonths = months - 1 } };
         if (next == route.DestinationId)
             return station with { LocationId = next, Position = PositionAt(map.FindPlace(next)!), Route = null, PendingOrder = null };
-        return station with { LocationId = next, Position = FleetPosition.InTransit, Route = new FleetRoute(route.DestinationId) };
+        return station with
+        {
+            LocationId = next, Position = FleetPosition.InTransit,
+            Route = new FleetRoute(route.DestinationId, WaypointId: next == route.WaypointId ? null : route.WaypointId),
+        };
     }
 
     private string RivalDestination(FleetTheatre theatre, FleetStation station, bool ready)

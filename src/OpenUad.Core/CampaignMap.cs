@@ -54,7 +54,17 @@ public sealed class CampaignMap
         _connections.GetValueOrDefault(fromId)?.Find(leg => leg.ToId == toId);
 
     /// <summary>Finds the fastest route in months. Ports are endpoints so a fleet cannot transit through a port.</summary>
-    public SeaRoute? FindRoute(string originId, string destinationId)
+    public SeaRoute? FindRoute(string originId, string destinationId, string? waypointId = null)
+    {
+        if (waypointId is null) return FindDirectRoute(originId, destinationId);
+        if (waypointId == destinationId || FindPlace(waypointId)?.Kind != CampaignPlaceKind.SeaArea ||
+            FindDirectRoute(originId, waypointId, excluded: destinationId) is not { } first ||
+            FindDirectRoute(waypointId, destinationId) is not { } last)
+            return null;
+        return new SeaRoute(Array.AsReadOnly(first.Legs.Concat(last.Legs).ToArray()), first.Months + last.Months);
+    }
+
+    private SeaRoute? FindDirectRoute(string originId, string destinationId, string? excluded = null)
     {
         if (!_byId.ContainsKey(originId) || !_byId.ContainsKey(destinationId)) return null;
         var queue = new PriorityQueue<string, (long Months, long Order)>();
@@ -78,6 +88,7 @@ public sealed class CampaignMap
             }
             foreach (var leg in _connections[current])
             {
+                if (leg.ToId == excluded) continue;
                 if (leg.ToId != destinationId && _byId[leg.ToId].Kind == CampaignPlaceKind.Port) continue;
                 long cost = priority.Months + leg.Months;
                 if (distance.TryGetValue(leg.ToId, out long known) && cost >= known) continue;

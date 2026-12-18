@@ -74,7 +74,10 @@ current campaign open.
 
 In **Campaign Map**, select a location on the chart or in the destination list. Routes run
 from the North Sea through the Channel, Bay of Biscay and Gibraltar to the Indian Ocean,
-via the Mediterranean and Suez or around the Cape of Good Hope. Orders take the fastest route.
+via the Mediterranean and Suez or around the Cape of Good Hope. Orders take the fastest route by
+default. To take a different route, choose a sea waypoint in the route selector, such as
+**Via Cape of Good Hope**, before queuing the order. The fleet continues to its destination after
+passing the waypoint.
 The sidebar shows travel time and port ownership. You can dock at ports your nation owns,
 including Gibraltar for Britain. Port ownership is set by the scenario.
 **Return to port** orders a return to your assigned home port.

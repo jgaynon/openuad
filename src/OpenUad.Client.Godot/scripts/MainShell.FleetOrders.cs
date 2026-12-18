@@ -84,7 +84,8 @@ public partial class MainShell
     private static string FleetRouteText(FleetTheatre theatre, FleetStation station)
     {
         if (station.Route is not { } order || theatre.RemainingRoute(station) is not { } route) return "";
-        return $"{theatre.Map.FindPlace(order.DestinationId)!.Name} · {TravelTime(route.Months)} remaining";
+        string via = order.WaypointId is { } waypoint ? $" via {theatre.Map.FindPlace(waypoint)!.Name}" : "";
+        return $"{theatre.Map.FindPlace(order.DestinationId)!.Name}{via} · {TravelTime(route.Months)} remaining";
     }
 
     private static string TravelTime(long months) => months == 1 ? "1 month" : $"{months} months";

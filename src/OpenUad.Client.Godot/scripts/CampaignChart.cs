@@ -226,8 +226,10 @@ public partial class CampaignChart : Control
             }
             int index = offsets.GetValueOrDefault(station.LocationId!);
             offsets[station.LocationId!] = index + 1;
+            if (!_chart.HasPoint(home)) continue;
             var token = home + new Vector2(1 + index * 15, 13);
-            if (!_chart.HasPoint(token)) continue;
+            var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
+            token = token.Clamp(inset.Position, inset.End);
             DrawCircle(token, 7, Water);
             DrawCircle(token, 5, station.NationId == _playerId ? SelectedRoute : Rival);
         }
