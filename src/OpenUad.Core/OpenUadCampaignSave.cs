@@ -10,7 +10,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 3;
+    private const int Version = 4;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -93,7 +93,11 @@ public static class OpenUadCampaignSave
                 if (number == 2)
                     campaign.ConfigureFleetTheatre(movement.PatrolArea!, movement.Stations);
                 else if (movement.Map is { } map)
-                    campaign.ConfigureFleetTheatre(new CampaignMap(map.Places, map.Passages), movement.Stations);
+                {
+                    var routeMap = new CampaignMap(map.Places, map.Passages);
+                    campaign.ConfigureFleetTheatre(number == 3 ? NorthSeaCampaignMap.ExpandVersionThree(routeMap) : routeMap,
+                        movement.Stations);
+                }
                 else
                     throw new InvalidDataException("The campaign is missing its route map.");
             }

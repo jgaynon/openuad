@@ -3,7 +3,7 @@ namespace OpenUad.Core;
 public enum CampaignPlaceKind { Port, SeaArea }
 
 public sealed record ChartCoordinate(double Longitude, double Latitude);
-public sealed record CampaignPlace(string Id, string Name, CampaignPlaceKind Kind, double Longitude, double Latitude);
+public sealed record CampaignPlace(string Id, string Name, CampaignPlaceKind Kind, double Longitude, double Latitude, string? OwnerId = null);
 public sealed record SeaPassage(string FromId, string ToId, int Months, ChartCoordinate? Bend = null);
 public sealed record SeaRoute(IReadOnlyList<SeaPassage> Legs, long Months);
 
@@ -23,6 +23,7 @@ public sealed class CampaignMap
         {
             if (place is null || string.IsNullOrWhiteSpace(place.Id) || string.IsNullOrWhiteSpace(place.Name) ||
                 !Enum.IsDefined(place.Kind) || !ValidCoordinates(place.Longitude, place.Latitude) ||
+                (place.OwnerId is not null && (place.Kind != CampaignPlaceKind.Port || string.IsNullOrWhiteSpace(place.OwnerId))) ||
                 !_byId.TryAdd(place.Id, place))
                 throw new ArgumentException("Map places need unique IDs, names and valid coordinates.", nameof(places));
             _connections.Add(place.Id, new List<SeaPassage>());
@@ -98,19 +99,25 @@ public static class NorthSeaCampaignMap
     public const string EnglishChannel = "english-channel";
     public const string WesternApproaches = "western-approaches";
 
-    public static CampaignMap Create() => new(new[]
+    public const string Gibraltar = "gibraltar";
+    public const string Toulon = "toulon";
+
+    private static readonly Lazy<CampaignMap> Catalogue = new(() =>
     {
-        new CampaignPlace(WesternPort, "Western port", CampaignPlaceKind.Port, 1.43, 51.11),
-        new CampaignPlace(EasternPort, "Eastern port", CampaignPlaceKind.Port, 8.10, 53.57),
-        new CampaignPlace(NorthSea, "North Sea", CampaignPlaceKind.SeaArea, 3.30, 55.60),
-        new CampaignPlace(EnglishChannel, "English Channel", CampaignPlaceKind.SeaArea, -2.50, 49.96),
-        new CampaignPlace(WesternApproaches, "Western Approaches", CampaignPlaceKind.SeaArea, -8.0, 48.35),
-    }, new[]
-    {
-        new SeaPassage(WesternPort, NorthSea, 1),
-        new SeaPassage(EasternPort, NorthSea, 1),
-        new SeaPassage(WesternPort, EnglishChannel, 1),
-        new SeaPassage(NorthSea, EnglishChannel, 1, new ChartCoordinate(1.70, 50.99)),
-        new SeaPassage(EnglishChannel, WesternApproaches, 2),
+        using var stream = typeof(NorthSeaCampaignMap).Assembly.GetManifestResourceStream("OpenUad.AtlanticMediterranean")!;
+        var data = System.Text.Json.JsonSerializer.Deserialize<MapCatalogue>(stream,
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        return new CampaignMap(data.Places, data.Passages);
     });
+
+    public static CampaignMap Create() => Catalogue.Value;
+
+    internal static CampaignMap ExpandVersionThree(CampaignMap map)
+    {
+        var expanded = Create();
+        return map.Places.Count == 5 && map.Passages.Count == 5 &&
+            map.Places.All(expanded.Places.Contains) && map.Passages.All(expanded.Passages.Contains) ? expanded : map;
+    }
+
+    private sealed record MapCatalogue(CampaignPlace[] Places, SeaPassage[] Passages);
 }

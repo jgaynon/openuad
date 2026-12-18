@@ -44,7 +44,11 @@ public partial class MainShell
             SizeFlagsVertical = SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(320, 300),
         };
-        _campaignChart.PlaceSelected += SelectMapPlace;
+        _campaignChart.PlaceSelected += id =>
+        {
+            _worldChart.SetPressedNoSignal(false);
+            SelectMapPlace(id);
+        };
         atlas.AddChild(_campaignChart);
 
         var sidebar = new PanelContainer { CustomMinimumSize = new Vector2(275, 0) };
@@ -69,8 +73,11 @@ public partial class MainShell
         _mapCancel = new Button { Text = "Cancel order" };
         _mapPatrol.Pressed += () =>
         {
-            if (_selectedPlace is { } area && _sim.Nations.FirstOrDefault(n => n.IsHuman) is { } player &&
-                _sim.TrySetPatrolOrder(player.Id, area)) RefreshFleetView();
+            if (_selectedPlace is not { } id || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player)
+                return;
+            bool ordered = _sim.FleetTheatre?.Map.FindPlace(id)?.Kind == CampaignPlaceKind.Port
+                ? _sim.TrySetDockOrder(player.Id, id) : _sim.TrySetPatrolOrder(player.Id, id);
+            if (ordered) RefreshFleetView();
         };
         _mapReturn.Pressed += () => SetFleetOrder(FleetOrder.ReturnToPort);
         _mapCancel.Pressed += () => SetFleetOrder(null);
@@ -123,16 +130,28 @@ public partial class MainShell
         _mapRoute.Text = station.Route is not null ? FleetRouteText(theatre, station) : "Fleet holding position";
         var placeSelected = _selectedPlace is { } selected ? theatre.Map.FindPlace(selected) : null;
         bool isPatrolArea = placeSelected?.Kind == CampaignPlaceKind.SeaArea;
-        var preview = isPatrolArea && placeSelected!.Id != station.LocationId && station.Position != FleetPosition.InTransit
+        bool isPort = placeSelected?.Kind == CampaignPlaceKind.Port;
+        bool dockAllowed = isPort && _sim.CanDockAt(player.Id, placeSelected!.Id);
+        var preview = (isPatrolArea || dockAllowed) && placeSelected!.Id != station.LocationId && station.Position != FleetPosition.InTransit
             ? theatre.Map.FindRoute(station.LocationId!, placeSelected.Id) : null;
-        _mapDestination.Text = preview is not null ? $"Travel time · {TravelTime(preview.Months)}" :
+        string travel = preview is not null ? $"Travel time · {TravelTime(preview.Months)}" :
             placeSelected?.Id == station.LocationId ? "Current position" : "";
-        _mapDestination.Visible = _mapDestination.Text.Length > 0 && placeSelected?.Id != station.Route?.DestinationId;
+        if (placeSelected?.Id == station.Route?.DestinationId) travel = "";
+        if (isPort)
+        {
+            string? ownerId = theatre.PortOwner(placeSelected!);
+            string owner = _sim.Nations.Find(n => n.Id == ownerId)?.DisplayName ?? ownerId ?? "Unassigned";
+            _mapDestination.Text = $"Owner · {owner}" + (!dockAllowed ? "\nDocking unavailable" : travel.Length > 0 ? $"\n{travel}" : "");
+        }
+        else _mapDestination.Text = travel;
+        _mapDestination.Visible = _mapDestination.Text.Length > 0;
         _mapPlaces.Show();
         _mapPatrol.Show();
+        _mapPatrol.Text = isPort ? "Dock at selected port" : "Patrol selected area";
         _mapReturn.Show();
         _mapCancel.Visible = station.Route is not null && station.Position != FleetPosition.InTransit;
-        _mapPatrol.Disabled = !isPatrolArea || !_sim.CanSetPatrolOrder(player.Id, placeSelected!.Id);
+        _mapPatrol.Disabled = isPort ? !_sim.CanSetDockOrder(player.Id, placeSelected!.Id) :
+            !isPatrolArea || !_sim.CanSetPatrolOrder(player.Id, placeSelected!.Id);
         _mapReturn.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.ReturnToPort);
         _mapCancel.Disabled = !_sim.CanSetFleetOrder(player.Id, null);
         _campaignChart.SetState(theatre, player.Id, _selectedPlace, theatre.RemainingRoute(station) ?? preview, _worldChart.ButtonPressed);

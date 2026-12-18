@@ -49,8 +49,8 @@ Use **Save campaign** and **Load campaign** after completing the current turn an
 date, finances, research, diplomacy, commissioned designs, surviving ships,
 readiness, fleet positions and routes in progress. Return to the fleet after a tactical
 battle to apply the result before saving. Version 1 campaigns start with both fleets
-in their home ports when opened in Godot. Version 2 saves from the starter North Sea
-campaign retain fleet positions and queued orders on the expanded map.
+in their home ports when opened in Godot. Version 2 and 3 saves with the starter North Sea
+map gain the expanded routes and retain fleet positions and orders.
 
 Load with the same local campaign and combat data used to save. The client also
 needs the hulls and fittings for its tactical models. A failed load leaves the
@@ -58,14 +58,17 @@ current campaign open.
 
 ### Fleet and battles
 
-In **Campaign Map**, select the North Sea, English Channel or Western Approaches on the chart or
-in the destination list. The sidebar shows travel time and lets you queue a patrol or return to
-port. **Next Turn** advances one month along the route. You can cancel a queued order before
+In **Campaign Map**, select a location on the chart or in the destination list. Routes run
+from the North Sea through the Channel, Bay of Biscay and Gibraltar to the western Mediterranean.
+The sidebar shows travel time and port ownership. You can dock at ports your nation owns,
+including Gibraltar for Britain. Port ownership is set by the scenario.
+**Return to port** orders a return to your assigned home port.
+**Next Turn** advances one month along the route. You can cancel a queued order before
 departure. Once under way, the fleet follows its route to the destination and holds there.
 Ships repair on arrival at port and at the end of subsequent months in port. Commission new
 ships while your fleet is in port.
 
-**Show world** switches to a world overview. Playable ports and routes cover the starting region.
+**Show world** switches to a world overview. Click a playable location to return to the regional chart.
 Land outlines are made with [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
 1:110m data.
 

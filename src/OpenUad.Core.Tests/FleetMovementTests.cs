@@ -11,11 +11,13 @@ internal static class FleetMovementTests
         yield return ("Fleet orders can be canceled, and rivals return when war ends or their fleet is unready", OrderRules);
         yield return ("A patrol order lapses when the fleet is unready at departure", UnreadyDeparture);
         yield return ("Fleet saves preserve stations and queued orders and still read version one campaigns", SaveMovement);
-        yield return ("Version three saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
+        yield return ("Version four saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
         yield return ("Sea routing minimizes travel months and avoids ports as waypoints", FastestRoute);
         yield return ("Hostile fleets fight after reaching the same sea area", RegionalContacts);
         yield return ("A saved crossing keeps its destination and remaining months", TravelAndReload);
         yield return ("Version two North Sea saves gain the regional map and keep fleet orders", MigrateNorthSea);
+        yield return ("Version three starter maps expand while custom maps and fleet orders survive", MigrateRegionalMap);
+        yield return ("Port ownership controls docking and the voyage to Gibraltar survives a reload", MediterraneanDocking);
     }
 
     private static CampaignSimulation Campaign(bool atWar = true, bool configureTheatre = true)
@@ -149,7 +151,7 @@ internal static class FleetMovementTests
         {
             OpenUadCampaignSave.Write(path, campaign);
             var save = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            Check(save["version"]!.GetValue<int>() == 3 &&
+            Check(save["version"]!.GetValue<int>() == 4 &&
                 save.TryGetPropertyValue("fleetMovement", out var movement) && movement is null);
             var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
             Check(loaded.FleetTheatre is null && !loaded.CanSetFleetOrder("player", FleetOrder.Patrol));
@@ -290,6 +292,97 @@ internal static class FleetMovementTests
 
     private static FleetStation Station(CampaignSimulation campaign, string nationId = "player") =>
         campaign.FleetTheatre!.StationFor(nationId)!;
+
+    private static void MigrateRegionalMap()
+    {
+        var campaign = Regional();
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.NorthSea));
+        var folder = Directory.CreateTempSubdirectory("openuad-legacy-map-");
+        string path = Path.Combine(folder.FullName, "legacy.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var root = JsonNode.Parse(File.ReadAllText(path))!;
+            root["version"] = 3;
+            var map = root["fleetMovement"]!["map"]!;
+            var starterIds = new HashSet<string>
+            {
+                NorthSeaCampaignMap.WesternPort, NorthSeaCampaignMap.EasternPort, NorthSeaCampaignMap.NorthSea,
+                NorthSeaCampaignMap.EnglishChannel, NorthSeaCampaignMap.WesternApproaches,
+            };
+            map["places"] = new JsonArray(map["places"]!.AsArray()
+                .Where(place => starterIds.Contains(place!["id"]!.GetValue<string>()))
+                .Select(place => place!.DeepClone()).ToArray());
+            map["passages"] = new JsonArray(map["passages"]!.AsArray()
+                .Where(leg => starterIds.Contains(leg!["fromId"]!.GetValue<string>()) &&
+                    starterIds.Contains(leg["toId"]!.GetValue<string>()))
+                .Select(leg => leg!.DeepClone()).ToArray());
+            File.WriteAllText(path, root.ToJsonString());
+            var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(loaded.FleetTheatre!.Map.FindPlace(NorthSeaCampaignMap.Gibraltar)?.OwnerId == "britain");
+            Check(Station(loaded) == Station(campaign));
+
+            var westernApproaches = map["places"]!.AsArray()
+                .Single(place => place!["id"]!.GetValue<string>() == NorthSeaCampaignMap.WesternApproaches)!;
+            westernApproaches["name"] = "Custom approaches";
+            File.WriteAllText(path, root.ToJsonString());
+            loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(loaded.FleetTheatre!.Map.FindPlace(NorthSeaCampaignMap.Gibraltar) is null);
+            Check(loaded.FleetTheatre.Map.FindPlace(NorthSeaCampaignMap.WesternApproaches)?.Name == "Custom approaches");
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
+        }
+    }
+
+    private static void MediterraneanDocking()
+    {
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var player = new NationState("britain", "Britain", true, 1000, 1000);
+        player.Fleet.Add(FleetBattleTests.Ship("Cruiser", 0, 8f, 1f, 4f) with { Condition = 0.5f });
+        campaign.Nations.Add(player);
+        campaign.Nations.Add(new NationState("germany", "Germany", false, 1000, 1000));
+        campaign.ConfigureFleetTheatre("North Sea", new[] { new FleetStation("britain", "Western port"), new FleetStation("germany", "Eastern port") });
+        string gibraltar = NorthSeaCampaignMap.Gibraltar;
+        var beforeOrder = Station(campaign, "britain");
+        Check(campaign.CanDockAt("germany", NorthSeaCampaignMap.EasternPort) &&
+            !campaign.CanDockAt("britain", NorthSeaCampaignMap.EasternPort));
+        Check(!campaign.TrySetDockOrder("britain", NorthSeaCampaignMap.Toulon) &&
+            !campaign.TrySetDockOrder("britain", NorthSeaCampaignMap.EasternPort));
+        Check(Station(campaign, "britain") == beforeOrder);
+        Check(campaign.TrySetDockOrder("britain", gibraltar));
+        long eta = campaign.FleetTheatre!.RemainingRoute(Station(campaign, "britain"))!.Months;
+        Check(eta == 8);
+        campaign.NextTurn();
+        campaign.NextTurn();
+        var folder = Directory.CreateTempSubdirectory("openuad-gibraltar-");
+        string path = Path.Combine(folder.FullName, "voyage.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var loaded = OpenUadCampaignSave.Read(path, campaign.Params, null);
+            Check(Station(loaded, "britain") == Station(campaign, "britain"));
+            Check(loaded.FleetTheatre!.Map.FindPlace(gibraltar)?.OwnerId == "britain");
+            for (int month = 2; month < eta; month++) loaded.NextTurn();
+            Check(loaded.CurrentTurn == eta && Station(loaded, "britain") is { LocationId: NorthSeaCampaignMap.Gibraltar, Route: null });
+            Check(loaded.Nations[0].Fleet.Single().Condition == 0.55f);
+            Check(loaded.TrySetPatrolOrder("britain", "western-med"));
+
+            Check(loaded.TrySetFleetOrder("britain", null));
+            OpenUadCampaignSave.Write(path, loaded);
+            var forbidden = JsonNode.Parse(File.ReadAllText(path))!;
+            forbidden["fleetMovement"]!["stations"]![0]!["locationId"] = NorthSeaCampaignMap.Toulon;
+            File.WriteAllText(path, forbidden.ToJsonString());
+            Check(RejectsSave(path, loaded));
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
+        }
+    }
 
     private static void FinishEncounter(CampaignSimulation campaign)
     {

@@ -1,0 +1,28 @@
+{
+  "places": [
+    {"id":"west-port","name":"Western port","kind":0,"longitude":1.43,"latitude":51.11},
+    {"id":"east-port","name":"Eastern port","kind":0,"longitude":8.10,"latitude":53.57},
+    {"id":"north-sea","name":"North Sea","kind":1,"longitude":3.30,"latitude":55.60},
+    {"id":"english-channel","name":"English Channel","kind":1,"longitude":-2.50,"latitude":49.96},
+    {"id":"western-approaches","name":"Western Approaches","kind":1,"longitude":-8.0,"latitude":48.35},
+    {"id":"biscay","name":"Bay of Biscay","kind":1,"longitude":-8.7,"latitude":45.1},
+    {"id":"iberian-atlantic","name":"Iberian Atlantic","kind":1,"longitude":-11.2,"latitude":38.5},
+    {"id":"gibraltar-strait","name":"Strait of Gibraltar","kind":1,"longitude":-5.88,"latitude":35.93},
+    {"id":"western-med","name":"Western Mediterranean","kind":1,"longitude":3.1,"latitude":39.55},
+    {"id":"gibraltar","name":"Gibraltar","kind":0,"longitude":-5.35,"latitude":36.14,"ownerId":"britain"},
+    {"id":"toulon","name":"Toulon","kind":0,"longitude":5.93,"latitude":43.12,"ownerId":"france"}
+  ],
+  "passages": [
+    {"fromId":"west-port","toId":"north-sea","months":1},
+    {"fromId":"east-port","toId":"north-sea","months":1},
+    {"fromId":"west-port","toId":"english-channel","months":1},
+    {"fromId":"north-sea","toId":"english-channel","months":1,"bend":{"longitude":1.70,"latitude":50.99}},
+    {"fromId":"english-channel","toId":"western-approaches","months":2},
+    {"fromId":"western-approaches","toId":"biscay","months":1},
+    {"fromId":"biscay","toId":"iberian-atlantic","months":2},
+    {"fromId":"iberian-atlantic","toId":"gibraltar-strait","months":1,"bend":{"longitude":-9.7,"latitude":35.9}},
+    {"fromId":"gibraltar-strait","toId":"gibraltar","months":1},
+    {"fromId":"gibraltar-strait","toId":"western-med","months":2,"bend":{"longitude":-2.2,"latitude":36.1}},
+    {"fromId":"western-med","toId":"toulon","months":1}
+  ]
+}

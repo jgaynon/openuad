@@ -76,7 +76,7 @@ public partial class MainShell
 
     private static string FleetLocationText(FleetTheatre theatre, FleetStation station) => station.Position switch
     {
-        FleetPosition.HomePort => $"At {station.HomePort}",
+        FleetPosition.HomePort => $"At {theatre.Map.FindPlace(station.LocationId!)!.Name}",
         FleetPosition.PatrolArea => $"Patrolling {theatre.Map.FindPlace(station.LocationId!)!.Name}",
         _ => $"Underway from {theatre.Map.FindPlace(station.LocationId!)!.Name}",
     };

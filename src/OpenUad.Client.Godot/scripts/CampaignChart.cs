@@ -53,7 +53,7 @@ public partial class CampaignChart : Control
 
     public override void _GuiInput(InputEvent input)
     {
-        if (_world || _map is null || input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click)
+        if (_map is null || input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click)
             return;
         const float hitRadius = 24;
         var place = _map.Places.MinBy(p => Project(p).DistanceSquaredTo(click.Position));
@@ -164,7 +164,14 @@ public partial class CampaignChart : Control
         else
             DrawCircle(point, 5, color);
         if (!_world || place.Id == _selected)
-            DrawString(GetThemeDefaultFont(), point + new Vector2(10, -10), place.Name, fontSize: 15, modulate: color);
+        {
+            const int fontSize = 15;
+            var font = GetThemeDefaultFont();
+            bool nearPort = place.Kind == CampaignPlaceKind.SeaArea && _map!.Places.Any(other =>
+                other.Kind == CampaignPlaceKind.Port && Project(other).DistanceSquaredTo(point) < 24 * 24);
+            float offset = nearPort ? -10 - font.GetStringSize(place.Name, fontSize: fontSize).X : 10;
+            DrawString(font, point + new Vector2(offset, -10), place.Name, fontSize: fontSize, modulate: color);
+        }
     }
 
     private void DrawFleets(CampaignMap map)

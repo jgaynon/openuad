@@ -32,6 +32,13 @@ public sealed class FleetTheatre
 
     public FleetStation? StationFor(string nationId) => Array.Find(_stations, station => station.NationId == nationId);
 
+    public string? PortOwner(CampaignPlace port) =>
+        port.OwnerId ?? Array.Find(_stations, station => station.HomePortId == port.Id)?.NationId;
+
+    internal static bool CanDock(FleetStation station, CampaignPlace port) =>
+        port.Kind == CampaignPlaceKind.Port &&
+        (port.OwnerId is { } owner ? owner == station.NationId : port.Id == station.HomePortId);
+
     public SeaRoute? RemainingRoute(FleetStation station)
     {
         if (station.Route is not { } route) return null;
@@ -105,10 +112,10 @@ public sealed partial class CampaignSimulation
     private static bool ValidStation(CampaignMap map, FleetStation station)
     {
         if (station.HomePortId is not { } homeId || map.FindPlace(homeId) is not { Kind: CampaignPlaceKind.Port } home ||
-            home.Name != station.HomePort || station.PatrolAreaId is not { } patrolId ||
+            home.Name != station.HomePort || !FleetTheatre.CanDock(station, home) || station.PatrolAreaId is not { } patrolId ||
             map.FindPlace(patrolId)?.Kind != CampaignPlaceKind.SeaArea || map.FindRoute(homeId, patrolId) is null ||
             station.LocationId is not { } location || map.FindPlace(location) is not { } place ||
-            (place.Kind == CampaignPlaceKind.Port && place.Id != homeId) || !Enum.IsDefined(station.Position) ||
+            (place.Kind == CampaignPlaceKind.Port && !FleetTheatre.CanDock(station, place)) || !Enum.IsDefined(station.Position) ||
             (station.Position != FleetPosition.InTransit && station.Position != PositionAt(place)))
             return false;
         if (station.Route is not { } route)
@@ -116,7 +123,7 @@ public sealed partial class CampaignSimulation
 
         if (route.DestinationId is null || route.DestinationId == location ||
             map.FindPlace(route.DestinationId) is not { } destination ||
-            (destination.Kind == CampaignPlaceKind.Port && destination.Id != homeId) ||
+            (destination.Kind == CampaignPlaceKind.Port && !FleetTheatre.CanDock(station, destination)) ||
             station.PendingOrder != OrderFor(destination))
             return false;
 
@@ -143,6 +150,20 @@ public sealed partial class CampaignSimulation
     public bool CanSetPatrolOrder(string nationId, string areaId) =>
         FleetTheatre?.Map.FindPlace(areaId)?.Kind == CampaignPlaceKind.SeaArea && CanRouteTo(nationId, areaId);
 
+    public bool CanDockAt(string nationId, string portId) =>
+        FleetTheatre is { } theatre && theatre.StationFor(nationId) is { } station &&
+        theatre.Map.FindPlace(portId) is { } port && FleetTheatre.CanDock(station, port);
+
+    public bool CanSetDockOrder(string nationId, string portId) =>
+        CanDockAt(nationId, portId) && CanRouteTo(nationId, portId);
+
+    public bool TrySetDockOrder(string nationId, string portId)
+    {
+        if (!CanSetDockOrder(nationId, portId)) return false;
+        SetDestination(nationId, portId);
+        return true;
+    }
+
     private bool CanRouteTo(string nationId, string destinationId)
     {
         if (!IsAtTurnBoundary || FleetTheatre is not { } theatre ||
@@ -150,7 +171,7 @@ public sealed partial class CampaignSimulation
             Nations.Find(n => n.Id == nationId) is not { IsHuman: true } nation ||
             station.LocationId == destinationId || station.Route?.DestinationId == destinationId)
             return false;
-        return (destinationId == station.HomePortId || HasReadyShips(nation)) &&
+        return (CanDockAt(nationId, destinationId) || HasReadyShips(nation)) &&
             theatre.Map.FindRoute(station.LocationId!, destinationId) is not null;
     }
 
