@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Maps/atlantic-mediterranean.json" LogicalName="OpenUad.AtlanticMediterranean" />
+    <EmbeddedResource Include="Maps/intercontinental.json" LogicalName="OpenUad.Intercontinental" />
     <ProjectReference Include="..\OpenUad.Data\OpenUad.Data.csproj" />
     <ProjectReference Include="..\UadCalendar\UadCalendar.csproj" />
   </ItemGroup>

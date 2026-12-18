@@ -43,12 +43,9 @@ public partial class MainShell
         {
             SizeFlagsVertical = SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(320, 300),
+            ClipContents = true,
         };
-        _campaignChart.PlaceSelected += id =>
-        {
-            _worldChart.SetPressedNoSignal(false);
-            SelectMapPlace(id);
-        };
+        _campaignChart.PlaceSelected += SelectMapPlace;
         atlas.AddChild(_campaignChart);
 
         var sidebar = new PanelContainer { CustomMinimumSize = new Vector2(275, 0) };

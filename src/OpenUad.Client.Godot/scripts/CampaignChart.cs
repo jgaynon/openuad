@@ -41,7 +41,8 @@ public partial class CampaignChart : Control
 
     public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route, bool world)
     {
-        if (!ReferenceEquals(_map, theatre?.Map) || _world != world) _landDirty = true;
+        if (!ReferenceEquals(_map, theatre?.Map) || _world != world || (!world && _selected != selected))
+            _landDirty = true;
         _theatre = theatre;
         _map = theatre?.Map;
         _playerId = playerId;
@@ -53,10 +54,12 @@ public partial class CampaignChart : Control
 
     public override void _GuiInput(InputEvent input)
     {
-        if (_map is null || input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click)
+        if (_map is null || input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click ||
+            !_chart.HasPoint(click.Position))
             return;
         const float hitRadius = 24;
-        var place = _map.Places.MinBy(p => Project(p).DistanceSquaredTo(click.Position));
+        var place = _map.Places.Where(p => _chart.HasPoint(Project(p)))
+            .MinBy(p => Project(p).DistanceSquaredTo(click.Position));
         if (place is not null && Project(place).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
         {
             PlaceSelected?.Invoke(place.Id);
@@ -78,10 +81,10 @@ public partial class CampaignChart : Control
         if (_map is { } map)
         {
             foreach (var link in map.Passages)
-                DrawPolyline(ProjectPassage(map, link), RouteColor, 1.3f, true);
+                DrawPassage(map, link, RouteColor, 1.3f);
             if (_route is not null)
                 foreach (var leg in _route.Legs)
-                    DrawPolyline(ProjectPassage(map, leg), SelectedRoute, 3f, true);
+                    DrawPassage(map, leg, SelectedRoute, 3f);
             foreach (var place in map.Places) DrawPlace(place);
             DrawFleets(map);
         }
@@ -92,7 +95,7 @@ public partial class CampaignChart : Control
     {
         _landDirty = false;
         _visibleLand.Clear();
-        _geography = _world || _map is null ? new Rect2(-180, -73, 360, 157) : RegionalBounds(_map);
+        _geography = _world || _map is null ? new Rect2(-180, -73, 360, 157) : RegionalBounds(_map, _selected);
         var available = Size - new Vector2(24, 24);
         if (available.X < 1 || available.Y < 1)
         {
@@ -113,12 +116,14 @@ public partial class CampaignChart : Control
         }
     }
 
-    private static Rect2 RegionalBounds(CampaignMap map)
+    private static Rect2 RegionalBounds(CampaignMap map, string? selected)
     {
         var region = Bounds(map.Places.Select(p => new Vector2((float)p.Longitude, (float)p.Latitude)));
         var center = region.GetCenter();
-        var extent = new Vector2(MathF.Min(360, MathF.Max(12, region.Size.X + 7)),
-            MathF.Min(180, MathF.Max(9, region.Size.Y + 7)));
+        var extent = new Vector2(Math.Clamp(region.Size.X + 7, 12, 32), Math.Clamp(region.Size.Y + 7, 9, 24));
+        if ((region.Size.X >= extent.X || region.Size.Y >= extent.Y) &&
+            selected is not null && map.FindPlace(selected) is { } focus)
+            center = new Vector2((float)focus.Longitude, (float)focus.Latitude);
         return new Rect2(Mathf.Clamp(center.X - extent.X * 0.5f, -180, 180 - extent.X),
             Mathf.Clamp(center.Y - extent.Y * 0.5f, -90, 90 - extent.Y), extent.X, extent.Y);
     }
@@ -145,6 +150,28 @@ public partial class CampaignChart : Control
             : new[] { from, to };
     }
 
+    private void DrawPassage(CampaignMap map, SeaPassage passage, Color color, float width)
+    {
+        var line = ProjectPassage(map, passage);
+        var corners = new[] { _chart.Position, new Vector2(_chart.End.X, _chart.Position.Y),
+            _chart.End, new Vector2(_chart.Position.X, _chart.End.Y) };
+        for (int i = 1; i < line.Length; i++)
+        {
+            var start = line[i - 1];
+            var end = line[i];
+            var points = new List<Vector2>(2);
+            if (_chart.HasPoint(start)) points.Add(start);
+            if (_chart.HasPoint(end)) points.Add(end);
+            for (int edge = 0; edge < corners.Length && points.Count < 2; edge++)
+            {
+                var hit = Geometry2D.SegmentIntersectsSegment(start, end, corners[edge], corners[(edge + 1) % corners.Length]);
+                if (hit.VariantType != Variant.Type.Nil && !points.Contains(hit.AsVector2()))
+                    points.Add(hit.AsVector2());
+            }
+            if (points.Count == 2) DrawLine(points[0], points[1], color, width, true);
+        }
+    }
+
     private void DrawGrid()
     {
         int interval = _world ? 30 : 2;
@@ -157,6 +184,7 @@ public partial class CampaignChart : Control
     private void DrawPlace(CampaignPlace place)
     {
         var point = Project(place);
+        if (!_chart.HasPoint(point)) return;
         var color = place.Kind == CampaignPlaceKind.Port ? Port : Ink;
         if (place.Id == _selected) DrawArc(point, 12, 0, Mathf.Tau, 28, SelectedRoute, 2, true);
         if (place.Kind == CampaignPlaceKind.Port)
@@ -199,6 +227,7 @@ public partial class CampaignChart : Control
             int index = offsets.GetValueOrDefault(station.LocationId!);
             offsets[station.LocationId!] = index + 1;
             var token = home + new Vector2(1 + index * 15, 13);
+            if (!_chart.HasPoint(token)) continue;
             DrawCircle(token, 7, Water);
             DrawCircle(token, 5, station.NationId == _playerId ? SelectedRoute : Rival);
         }

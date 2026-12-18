@@ -102,21 +102,30 @@ public static class NorthSeaCampaignMap
     public const string Gibraltar = "gibraltar";
     public const string Toulon = "toulon";
 
+    private static readonly Lazy<MapCatalogue> Atlantic = new(() => ReadCatalogue("OpenUad.AtlanticMediterranean"));
     private static readonly Lazy<CampaignMap> Catalogue = new(() =>
     {
-        using var stream = typeof(NorthSeaCampaignMap).Assembly.GetManifestResourceStream("OpenUad.AtlanticMediterranean")!;
-        var data = System.Text.Json.JsonSerializer.Deserialize<MapCatalogue>(stream,
-            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
-        return new CampaignMap(data.Places, data.Passages);
+        var extension = ReadCatalogue("OpenUad.Intercontinental");
+        return new CampaignMap(Atlantic.Value.Places.Concat(extension.Places), Atlantic.Value.Passages.Concat(extension.Passages));
     });
 
     public static CampaignMap Create() => Catalogue.Value;
 
-    internal static CampaignMap ExpandVersionThree(CampaignMap map)
+    internal static CampaignMap Upgrade(CampaignMap map, int version)
     {
-        var expanded = Create();
-        return map.Places.Count == 5 && map.Passages.Count == 5 &&
-            map.Places.All(expanded.Places.Contains) && map.Passages.All(expanded.Passages.Contains) ? expanded : map;
+        if (version is not (3 or 4)) return map;
+        var old = Atlantic.Value;
+        var places = version == 3 ? old.Places.Take(5) : old.Places;
+        var passages = version == 3 ? old.Passages.Take(5) : old.Passages;
+        return places.Count() == map.Places.Count && passages.Count() == map.Passages.Count &&
+            map.Places.All(places.Contains) && map.Passages.All(passages.Contains) ? Create() : map;
+    }
+
+    private static MapCatalogue ReadCatalogue(string resource)
+    {
+        using var stream = typeof(NorthSeaCampaignMap).Assembly.GetManifestResourceStream(resource)!;
+        return System.Text.Json.JsonSerializer.Deserialize<MapCatalogue>(stream,
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
     }
 
     private sealed record MapCatalogue(CampaignPlace[] Places, SeaPassage[] Passages);

@@ -1,0 +1,37 @@
+{
+  "places": [
+    {"id":"central-med","name":"Central Mediterranean","kind":1,"longitude":14,"latitude":35.35},
+    {"id":"malta","name":"Malta","kind":0,"longitude":14.52,"latitude":35.9,"ownerId":"britain"},
+    {"id":"eastern-med","name":"Eastern Mediterranean","kind":1,"longitude":27,"latitude":34.1},
+    {"id":"suez","name":"Suez Canal approaches","kind":1,"longitude":32.32,"latitude":31.32},
+    {"id":"red-sea","name":"Red Sea","kind":1,"longitude":38.2,"latitude":20.4},
+    {"id":"gulf-of-aden","name":"Gulf of Aden","kind":1,"longitude":46.5,"latitude":12.5},
+    {"id":"aden","name":"Aden","kind":0,"longitude":45,"latitude":12.78,"ownerId":"britain"},
+    {"id":"arabian-sea","name":"Arabian Sea","kind":1,"longitude":65,"latitude":17},
+    {"id":"bombay","name":"Bombay","kind":0,"longitude":72.82,"latitude":18.92,"ownerId":"britain"},
+    {"id":"canary-basin","name":"Canary Basin","kind":1,"longitude":-20,"latitude":26},
+    {"id":"south-atlantic","name":"South Atlantic","kind":1,"longitude":-9,"latitude":-16},
+    {"id":"cape","name":"Cape of Good Hope","kind":1,"longitude":18,"latitude":-35.5},
+    {"id":"cape-town","name":"Cape Town","kind":0,"longitude":18.43,"latitude":-33.9,"ownerId":"britain"},
+    {"id":"western-indian-ocean","name":"Western Indian Ocean","kind":1,"longitude":56,"latitude":-23},
+    {"id":"central-indian-ocean","name":"Central Indian Ocean","kind":1,"longitude":66,"latitude":-2}
+  ],
+  "passages": [
+    {"fromId":"western-med","toId":"central-med","months":2,"bend":{"longitude":8.3,"latitude":37.4}},
+    {"fromId":"central-med","toId":"malta","months":1},
+    {"fromId":"central-med","toId":"eastern-med","months":2},
+    {"fromId":"eastern-med","toId":"suez","months":1},
+    {"fromId":"suez","toId":"red-sea","months":2,"bend":{"longitude":32.59,"latitude":29.86}},
+    {"fromId":"red-sea","toId":"gulf-of-aden","months":2,"bend":{"longitude":43.3,"latitude":12.65}},
+    {"fromId":"gulf-of-aden","toId":"aden","months":1},
+    {"fromId":"gulf-of-aden","toId":"arabian-sea","months":2,"bend":{"longitude":52,"latitude":13}},
+    {"fromId":"arabian-sea","toId":"bombay","months":2},
+    {"fromId":"iberian-atlantic","toId":"canary-basin","months":3},
+    {"fromId":"canary-basin","toId":"south-atlantic","months":4,"bend":{"longitude":-24,"latitude":8}},
+    {"fromId":"south-atlantic","toId":"cape","months":4,"bend":{"longitude":4,"latitude":-31}},
+    {"fromId":"cape","toId":"cape-town","months":1,"bend":{"longitude":17.5,"latitude":-34.3}},
+    {"fromId":"cape","toId":"western-indian-ocean","months":4,"bend":{"longitude":39,"latitude":-33}},
+    {"fromId":"western-indian-ocean","toId":"central-indian-ocean","months":3},
+    {"fromId":"central-indian-ocean","toId":"arabian-sea","months":3}
+  ]
+}

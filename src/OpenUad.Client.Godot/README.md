@@ -49,8 +49,8 @@ Use **Save campaign** and **Load campaign** after completing the current turn an
 date, finances, research, diplomacy, commissioned designs, surviving ships,
 readiness, fleet positions and routes in progress. Return to the fleet after a tactical
 battle to apply the result before saving. Version 1 campaigns start with both fleets
-in their home ports when opened in Godot. Version 2 and 3 saves with the starter North Sea
-map gain the expanded routes and retain fleet positions and orders.
+in their home ports when opened in Godot. Stock version 2–4 maps gain the intercontinental
+routes and retain fleet positions and orders. Custom maps keep their routes and ports.
 
 Load with the same local campaign and combat data used to save. The client also
 needs the hulls and fittings for its tactical models. A failed load leaves the
@@ -59,7 +59,8 @@ current campaign open.
 ### Fleet and battles
 
 In **Campaign Map**, select a location on the chart or in the destination list. Routes run
-from the North Sea through the Channel, Bay of Biscay and Gibraltar to the western Mediterranean.
+from the North Sea through the Channel, Bay of Biscay and Gibraltar to the Indian Ocean,
+via the Mediterranean and Suez or around the Cape of Good Hope. Orders take the fastest route.
 The sidebar shows travel time and port ownership. You can dock at ports your nation owns,
 including Gibraltar for Britain. Port ownership is set by the scenario.
 **Return to port** orders a return to your assigned home port.
@@ -68,7 +69,8 @@ departure. Once under way, the fleet follows its route to the destination and ho
 Ships repair on arrival at port and at the end of subsequent months in port. Commission new
 ships while your fleet is in port.
 
-**Show world** switches to a world overview. Click a playable location to return to the regional chart.
+**Show world** switches to a world overview where you can select a destination and review the full
+route. **Show region** zooms in around the selected location.
 Land outlines are made with [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
 1:110m data.
 

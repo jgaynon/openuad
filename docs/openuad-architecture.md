@@ -57,12 +57,12 @@ flowchart TD
   uses the same engagement for tactical viewing and auto-resolve. The campaign applies
   fleet losses, condition changes and wartime victory points before the next turn.
   The tactical view also supports a standalone two-hull skirmish.
-- **Campaign map.** The playable theatre connects the North Sea and English Channel to
-  the western Mediterranean through Biscay and Gibraltar. The scenario catalogue defines
-  port ownership and fleets can dock at their own ports. Fleet locations, connected sea passages and travel time use geographic IDs
-  independently of the chart. The world overview draws global coastlines using the same chart.
-  Expanding playable world coverage starts with a port and sea-area catalogue, ownership by
-  campaign start date, and validated passage links between regions.
+- **Campaign map.** The playable theatre connects the North Sea to the Indian Ocean via
+  Suez and around the Cape of Good Hope. Fleets can dock at ports their nation owns.
+  Fleet positions, sea passages and travel times use geographic IDs independent of the chart.
+  The world overview supports route planning, and the regional view focuses on the selected
+  location. The stock scenario has fixed ownership and passage access. Date-specific access
+  and ownership are future scenario work.
 - **Gunnery validation.** The battle core covers ballistics, layered protection, crew loss and gun
   tuning. Recorded replays expose gaps in firing eligibility, cadence and accuracy. These are open
   diagnostics for the tactical prototype.

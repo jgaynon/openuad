@@ -10,7 +10,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 4;
+    private const int Version = 5;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -95,7 +95,7 @@ public static class OpenUadCampaignSave
                 else if (movement.Map is { } map)
                 {
                     var routeMap = new CampaignMap(map.Places, map.Passages);
-                    campaign.ConfigureFleetTheatre(number == 3 ? NorthSeaCampaignMap.ExpandVersionThree(routeMap) : routeMap,
+                    campaign.ConfigureFleetTheatre(NorthSeaCampaignMap.Upgrade(routeMap, number),
                         movement.Stations);
                 }
                 else
