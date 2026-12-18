@@ -165,6 +165,9 @@ public partial class MainShell
         bool dockAllowed = isPort && _sim.CanDockAt(player.Id, placeSelected!.Id);
         bool mayPlan = (isPatrolArea || dockAllowed) && placeSelected!.Id != station.LocationId &&
             station.Position != FleetPosition.InTransit && _sim.IsAtTurnBoundary;
+        if (mayPlan && SelectedWaypoint is { } selectedWaypoint &&
+            (selectedWaypoint == station.LocationId || selectedWaypoint == placeSelected!.Id))
+            SelectWaypoint(null);
         _mapWaypoints.Visible = mayPlan && _mapWaypoints.ItemCount > 1;
         for (int i = 1; mayPlan && i < _mapWaypoints.ItemCount; i++)
         {
