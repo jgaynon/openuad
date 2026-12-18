@@ -105,6 +105,11 @@ or **Auto-resolve battle**. In the tactical view, **Resolve remaining battle** s
 the fight and **Return to fleet** applies the result. The same month then resumes and completes
 before the next save.
 
+When a peace offer becomes available, open **Review peace offer** in **Fleet & Battles**. Accepting
+ends the war and lifts both blockades. Declining starts a cooldown, and **Decide later** leaves the
+offer open. In new standalone demos, the destruction of a fleet can trigger a peace offer after
+the battle ends.
+
 ### Battle
 
 For a standalone skirmish, pick two hulls, a range and a seed, then start the battle. Drag to orbit and scroll to zoom. The same ships, range and seed always give the same battle. Penetration, hit chance, damage, fire and flooding follow the game's rules (see [docs/RESEARCH-EVIDENCE.md](../../docs/RESEARCH-EVIDENCE.md)); ship handling, aiming progress and where a shell lands are OpenUAD's own rules.

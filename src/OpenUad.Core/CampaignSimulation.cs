@@ -72,7 +72,6 @@ public sealed partial class CampaignSimulation
         public Dictionary<string, NationState> Nations { get; } = nations;
         public List<NationTurnSnapshot> Snapshots { get; } = snapshots;
         public int NextRelation { get; set; }
-        public List<(string, string, PeaceTriggerReason)> PeaceTriggers { get; } = new();
         public List<(string, string, FleetBattleResult)> Battles { get; } = new();
     }
 
@@ -191,8 +190,6 @@ public sealed partial class CampaignSimulation
             if (!turn.Nations.TryGetValue(rel.NationA, out var na) ||
                 !turn.Nations.TryGetValue(rel.NationB, out var nb)) continue;
             DiplomacyEngine.TickWarAndBlockades(rel, na, nb, Params);
-            var reason = DiplomacyEngine.EvaluatePeaceEligibility(rel, Params);
-            if (reason != PeaceTriggerReason.None) turn.PeaceTriggers.Add((na.Id, nb.Id, reason));
             if (!rel.AtWar || BattleRules is not { } rules) continue;
             if (FleetTheatre is { } theatre && !theatre.CanMeet(na.Id, nb.Id)) continue;
 
@@ -228,8 +225,16 @@ public sealed partial class CampaignSimulation
         }
 
         var dt = CurrentDate;
+        var peace = new List<(string, string, PeaceTriggerReason)>();
+        foreach (var relation in Relations)
+        {
+            if (!turn.Nations.TryGetValue(relation.NationA, out var first) ||
+                !turn.Nations.TryGetValue(relation.NationB, out var second)) continue;
+            var reason = EvaluatePeace(relation, first, second);
+            if (reason != PeaceTriggerReason.None) peace.Add((first.Id, second.Id, reason));
+        }
         _turn = null;
-        return new TurnSummary(CurrentTurn, dt.Year, dt.Month, FormatDuration(), turn.Snapshots, turn.PeaceTriggers)
+        return new TurnSummary(CurrentTurn, dt.Year, dt.Month, FormatDuration(), turn.Snapshots, peace)
         {
             Battles = turn.Battles,
         };
@@ -358,5 +363,58 @@ public sealed partial class CampaignSimulation
         int cd = DiplomacyEngine.RollDeclinedPeaceCooldown(NextPeaceCooldown, Params, Ruleset);
         relation.PeaceOfferCooldownTurns = cd;
         return cd;
+    }
+
+    private bool CanChangeRelations(DiplomaticRelation relation, out NationState first, out NationState second)
+    {
+        first = null!;
+        second = null!;
+        if (!IsAtTurnBoundary || relation.NationA == relation.NationB || !Relations.Contains(relation) ||
+            Nations.Find(nation => nation.Id == relation.NationA) is not { } a ||
+            Nations.Find(nation => nation.Id == relation.NationB) is not { } b) return false;
+        first = a;
+        second = b;
+        return first.IsHuman || second.IsHuman;
+    }
+
+    public bool TryDeclareWar(DiplomaticRelation relation)
+    {
+        if (relation.AtWar || !CanChangeRelations(relation, out _, out _)) return false;
+        relation.AtWar = true;
+        relation.WarMonths = 0;
+        relation.VictoryPointsA = relation.VictoryPointsB = 0f;
+        relation.ABlockadesB = relation.BBlockadesA = false;
+        relation.PeaceOfferCooldownTurns = 0;
+        return true;
+    }
+
+    public PeaceTriggerReason GetPeaceOffer(DiplomaticRelation relation) =>
+        CanChangeRelations(relation, out var first, out var second)
+            ? EvaluatePeace(relation, first, second) : PeaceTriggerReason.None;
+
+    private PeaceTriggerReason EvaluatePeace(DiplomaticRelation relation, NationState first, NationState second)
+    {
+        var reason = DiplomacyEngine.EvaluatePeaceEligibility(relation, Params);
+        if (reason != PeaceTriggerReason.None || !Ruleset.PeaceAfterFleetDefeat || !relation.AtWar ||
+            relation.PeaceOfferCooldownTurns > 0) return reason;
+        // A small standalone scenario can end when one fleet has been destroyed.
+        bool firstVictory = relation.VictoryPointsA > 0f && HasReadyShips(first) && second.Fleet.Count == 0;
+        bool secondVictory = relation.VictoryPointsB > 0f && HasReadyShips(second) && first.Fleet.Count == 0;
+        return firstVictory || secondVictory ? PeaceTriggerReason.FleetDefeated : PeaceTriggerReason.None;
+    }
+
+    public bool TryResolvePeaceOffer(DiplomaticRelation relation, bool accept, out int cooldown)
+    {
+        cooldown = 0;
+        if (GetPeaceOffer(relation) == PeaceTriggerReason.None) return false;
+        if (!accept)
+        {
+            cooldown = DeclinePeaceOffer(relation);
+            return true;
+        }
+        relation.AtWar = false;
+        relation.ABlockadesB = relation.BBlockadesA = false;
+        relation.PeaceOfferCooldownTurns = 0;
+        return true;
     }
 }

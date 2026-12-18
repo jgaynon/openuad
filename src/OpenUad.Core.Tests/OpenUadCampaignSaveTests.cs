@@ -14,6 +14,8 @@ internal static class OpenUadCampaignSaveTests
         yield return ("OpenUAD save preserves the seeded campaign draw sequence", RandomContinuation);
         yield return ("OpenUAD save rejects active battles and keeps the previous file after a failed write", FailedWrite);
         yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
+        yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
+        yield return ("The standalone fleet defeat rule offers peace only after an eligible wartime loss", FleetDefeatPeace);
     }
 
     private static CampaignSimulation Campaign(BattleRules? battle = null)
@@ -48,6 +50,70 @@ internal static class OpenUadCampaignSaveTests
             VictoryPointsA = 415f, VictoryPointsB = 13f, PeaceOfferCooldownTurns = 2,
         });
         return simulation;
+    }
+
+    private static void PeaceDecisions()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "diplomacy.openuad");
+        var campaign = Campaign();
+        var relation = campaign.Relations.Single();
+        relation.VictoryPointsA = 15_000f;
+        relation.PeaceOfferCooldownTurns = 0;
+        var outsider = new DiplomaticRelation("a", "b") { AtWar = true, VictoryPointsA = 15_000f };
+        Assert(!campaign.TryResolvePeaceOffer(outsider, accept: true, out _), "reject an unregistered relation");
+        Assert(!campaign.TryDeclareWar(relation), "reject a second declaration during the same war");
+        Assert(campaign.GetPeaceOffer(relation) == PeaceTriggerReason.DecisiveVictory, "offer uses existing eligibility");
+        Assert(campaign.TryResolvePeaceOffer(relation, accept: false, out int cooldown) && cooldown > 0 &&
+            relation.AtWar && relation.ABlockadesB && relation.PeaceOfferCooldownTurns == cooldown, "decline keeps the war and applies the cooldown");
+        Assert(!campaign.TryResolvePeaceOffer(relation, accept: true, out _), "offer unavailable during cooldown");
+        OpenUadCampaignSave.Write(path, campaign);
+        var resumed = OpenUadCampaignSave.Read(path, campaign.Params, null);
+        var restored = resumed.Relations.Single();
+        Assert(restored.PeaceOfferCooldownTurns == cooldown, "cooldown survives a restart");
+        for (int turn = 0; turn < cooldown; turn++) resumed.NextTurn();
+        Assert(resumed.TryResolvePeaceOffer(restored, accept: true, out _) && !restored.AtWar &&
+            !restored.ABlockadesB && !restored.BBlockadesA, "acceptance ends the war and both blockades");
+        Assert(!resumed.TryResolvePeaceOffer(restored, accept: true, out _) && restored.VictoryPointsA > 0,
+            "the same offer cannot be accepted twice and the last war keeps its score");
+        OpenUadCampaignSave.Write(path, resumed);
+        var peace = OpenUadCampaignSave.Read(path, campaign.Params, null);
+        restored = peace.Relations.Single();
+        Assert(!restored.AtWar && peace.TryDeclareWar(restored) && restored.WarMonths == 0 &&
+            restored.VictoryPointsA == 0f && restored.VictoryPointsB == 0f, "a new war starts with a fresh score");
+    }
+
+    private static void FleetDefeatPeace()
+    {
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()),
+            new OpenUadRuleset(PeaceAfterFleetDefeat: true))
+        {
+            BattleRules = FleetBattleTests.Rules(),
+            BattleRangeMeters = 3000f,
+        };
+        var player = new NationState("a", "Nation A", true, 1000, 1000);
+        var rival = new NationState("b", "Nation B", false, 1000, 1000);
+        player.Fleet.Add(FleetBattleTests.Ship("Strong", 0, 14f, 2f, 8f));
+        rival.Fleet.Add(FleetBattleTests.Ship("Weak", 1, 2f, 0.05f, 0.2f));
+        campaign.Nations.AddRange(new[] { player, rival });
+        var war = new DiplomaticRelation("a", "b") { AtWar = true };
+        campaign.Relations.Add(war);
+        Assert(campaign.GetPeaceOffer(war) == PeaceTriggerReason.None, "war begins without an offer");
+        Assert(campaign.BeginInteractiveTurn() is null, "engagement pauses for deployment");
+        war.VictoryPointsA = 20_000f;
+        Assert(!campaign.TryResolvePeaceOffer(war, accept: true, out _), "cannot resolve peace during deployment");
+        war.VictoryPointsA = 0f;
+        campaign.AutoResolveWartimeBattle(player.Fleet);
+        var turn = campaign.ResumeInteractiveTurn();
+        Assert(turn is not null && turn.PeaceTriggers.Single().Reason == PeaceTriggerReason.FleetDefeated,
+            "the same month reports the result");
+        Assert(campaign.GetPeaceOffer(war) == PeaceTriggerReason.FleetDefeated, "a defeated demo fleet opens peace");
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "defeat.openuad");
+        OpenUadCampaignSave.Write(path, campaign);
+        var reopened = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+        Assert(reopened.GetPeaceOffer(reopened.Relations.Single()) == PeaceTriggerReason.FleetDefeated,
+            "eligibility is reconstructed after reload");
     }
 
     private static void RoundTrip()

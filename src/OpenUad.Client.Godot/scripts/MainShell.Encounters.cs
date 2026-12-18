@@ -14,6 +14,9 @@ public partial class MainShell
     private Label _deploymentInstructions = null!;
     private Button _declareWarButton = null!;
     private ConfirmationDialog _confirmWar = null!;
+    private Button _peaceOfferButton = null!;
+    private ConfirmationDialog _peaceDialog = null!;
+    private DiplomaticRelation? _displayedPeaceOffer;
     private WartimeEncounter? _shownEncounter;
     private readonly List<(FleetShip Ship, CheckBox Choice)> _shipChoices = new();
 
@@ -32,12 +35,12 @@ public partial class MainShell
         _confirmWar = new ConfirmationDialog { Title = "Declare war", OkButtonText = "Declare war" };
         _confirmWar.Confirmed += () =>
         {
-            if (PeacefulRival() is not { } relation) return;
-            relation.AtWar = true;
+            if (PeacefulRival() is not { } relation || !_sim.TryDeclareWar(relation)) return;
             _battleLog.Text = $"War declared on {_enemyNation!.DisplayName}.";
             RefreshAllViews();
         };
         AddChild(_confirmWar);
+        BuildPeaceControls(parent);
 
         _deploymentPanel = new VBoxContainer { Visible = false };
         parent.AddChild(_deploymentPanel);
@@ -53,6 +56,56 @@ public partial class MainShell
         _deploymentPanel.AddChild(scroll);
         _deploymentShips = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         scroll.AddChild(_deploymentShips);
+    }
+
+    private void BuildPeaceControls(VBoxContainer parent)
+    {
+        _peaceOfferButton = new Button { Text = "Review peace offer", Visible = false };
+        parent.AddChild(_peaceOfferButton);
+        _peaceDialog = new ConfirmationDialog { Title = "Peace offer", OkButtonText = "Accept peace", CancelButtonText = "Decide later" };
+        _peaceDialog.AddButton("Decline offer", false, "decline");
+        _peaceDialog.Confirmed += () => ResolvePeace(accept: true);
+        _peaceDialog.CustomAction += action =>
+        {
+            if (action == "decline") ResolvePeace(accept: false);
+        };
+        _peaceDialog.Canceled += () => _displayedPeaceOffer = null;
+        AddChild(_peaceDialog);
+        _peaceOfferButton.Pressed += () =>
+        {
+            var relation = FindPeaceOffer();
+            if (relation is null) return;
+            _displayedPeaceOffer = relation;
+            string reason = _sim.GetPeaceOffer(relation) switch
+            {
+                PeaceTriggerReason.DecisiveVictory => "One side has a decisive lead in war points.",
+                PeaceTriggerReason.ProlongedWar => "Both sides have accumulated enough war points to seek peace.",
+                _ => "One side has lost its fleet.",
+            };
+            _peaceDialog.DialogText = $"{reason}\nEnd the war with {PeaceCounterpart(relation)}? Both sides will lift their blockades.";
+            _peaceDialog.PopupCentered();
+        };
+    }
+
+    private DiplomaticRelation? FindPeaceOffer() =>
+        _sim.IsAtTurnBoundary ? _sim.Relations.Find(relation => _sim.GetPeaceOffer(relation) != PeaceTriggerReason.None) : null;
+
+    private string PeaceCounterpart(DiplomaticRelation relation)
+    {
+        var first = _sim.Nations.Find(nation => nation.Id == relation.NationA)!;
+        return first.IsHuman ? _sim.Nations.Find(nation => nation.Id == relation.NationB)!.DisplayName : first.DisplayName;
+    }
+
+    private void ResolvePeace(bool accept)
+    {
+        var relation = _displayedPeaceOffer;
+        _displayedPeaceOffer = null;
+        _peaceDialog.Hide();
+        if (relation is null || !_sim.TryResolvePeaceOffer(relation, accept, out int cooldown)) return;
+        string opponent = PeaceCounterpart(relation);
+        _battleLog.Text = accept ? $"Peace agreed with {opponent}." :
+            $"Peace offer from {opponent} declined. Cooldown · {TravelTime(cooldown)}.";
+        RefreshAllViews();
     }
 
     private DiplomaticRelation? PeacefulRival()
@@ -96,6 +149,7 @@ public partial class MainShell
         _deploymentPanel.Visible = offer is not null;
         _declareWarButton.Visible = PeacefulRival() is not null && _battleRules is not null;
         if (_declareWarButton.Visible) _declareWarButton.Text = $"Declare war on {_enemyNation!.DisplayName}";
+        _peaceOfferButton.Visible = FindPeaceOffer() is not null;
         RefreshBattleButtons();
     }
 
@@ -125,7 +179,7 @@ public partial class MainShell
     private void RefreshTurnProgress(TurnSummary? summary)
     {
         RefreshAllViews(summary);
-        if (_sim.PendingWartimeEncounter is not null)
+        if (_sim.PendingWartimeEncounter is not null || FindPeaceOffer() is not null)
             _tabs.CurrentTab = _tabs.GetChildren().OfType<Control>().First(c => c.Name == "Fleet & Battles").GetIndex();
     }
 }

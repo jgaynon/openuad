@@ -14,7 +14,8 @@ public enum CampaignDifficulty
 public sealed record OpenUadRuleset(
     bool FixCampaignDurationTurn12 = true,
     bool FixTechPrereqNumericMax = true,
-    bool FixPeaceCooldownMinOne = true);
+    bool FixPeaceCooldownMinOne = true,
+    bool PeaceAfterFleetDefeat = false);
 
 public sealed class TechState
 {

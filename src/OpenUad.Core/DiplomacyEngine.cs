@@ -8,6 +8,7 @@ public enum PeaceTriggerReason
     None = 0,
     DecisiveVictory = 1,
     ProlongedWar = 2,
+    FleetDefeated = 3,
 }
 
 /// <summary>

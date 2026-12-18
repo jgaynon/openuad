@@ -25,9 +25,10 @@ public partial class MainShell
         new("Western Pacific", "japan", "Japan", "home_jp", "hong-kong", "yokosuka", "philippine-sea"),
     };
 
-    private static CampaignSimulation CreateSyntheticCampaign(ParamStore parameters, DemoScenario scenario)
+    private static CampaignSimulation CreateSyntheticCampaign(ParamStore parameters, DemoScenario scenario, bool standalone = false)
     {
-        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, parameters, new OpenUadRuleset());
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, parameters,
+            new OpenUadRuleset(PeaceAfterFleetDefeat: standalone));
         var britain = new NationState("britain", "Britain", isHuman: true, 250_000, 12_000_000) { TechBudgetPercent = 12f };
         britain.Technologies.Add(new TechState("hull_dreadnought", "hulls", 1900, 1, cost: 1.0f));
         britain.Technologies.Add(new TechState("boiler_oil", "engines", 1901, 1, cost: 1.2f));
@@ -90,7 +91,7 @@ public partial class MainShell
 
     private void StartDemoScenario(DemoScenario scenario)
     {
-        var campaign = CreateSyntheticCampaign(_sim.Params, scenario);
+        var campaign = CreateSyntheticCampaign(_sim.Params, scenario, standalone: true);
         campaign.BattleRules = _battleRules;
         campaign.BattleRangeMeters = 4800f;
         campaign.Nations[0].Fleet.Add(DemoCruiser("Cormorant", 0));
