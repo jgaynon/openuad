@@ -112,7 +112,8 @@ public partial class MainShell
                 HasReadyShip(_sim.Nations.FirstOrDefault(n => n.IsHuman));
         _fightButton.Disabled = !canFight;
         _tacticalButton.Disabled = !canFight || _battle is null;
-        _fightButton.Visible = _tacticalButton.Visible = hasEncounter || _sim.FleetTheatre is null;
+        _fightButton.Visible = hasEncounter || _sim.FleetTheatre is null;
+        _tacticalButton.Visible = !_demoCampaign && _fightButton.Visible;
     }
 
     private void FinishWartimeEncounter(WartimeEncounter offer, FleetBattleResult result)

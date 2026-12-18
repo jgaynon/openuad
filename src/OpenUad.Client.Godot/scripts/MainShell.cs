@@ -122,6 +122,7 @@ public partial class MainShell : Control
     private void ParseCliArgs()
     {
         string[] args = OS.GetCmdlineUserArgs();
+        _demoCampaign = args.Contains("--demo-campaign", StringComparer.Ordinal);
         for (int i = 0; i < args.Length - 1; i++)
         {
             if (args[i] == "--screenshot")
@@ -166,7 +167,7 @@ public partial class MainShell : Control
         string installRoot = UadInstallLocator.DefaultSteamPath;
         string resPath = Path.Combine(installRoot, "Ultimate Admiral Dreadnoughts_Data", "resources.assets");
 
-        if (File.Exists(resPath))
+        if (!_demoCampaign && File.Exists(resPath))
         {
             var gameData = VanillaAssetsDataLoader.LoadFromInstall(installRoot);
             _sim = CampaignFactory.CreateFromData(gameData, 1900, "britain", CampaignDifficulty.Normal, new OpenUadRuleset());
@@ -193,7 +194,7 @@ public partial class MainShell : Control
             ["research_progress_base"] = "5.0",
             ["crew_weight_max"] = "0.1",
         });
-        _dataSourceLabel = "Synthetic Demo Dataset";
+        _dataSourceLabel = _demoCampaign ? "Standalone demo campaign" : "Synthetic Demo Dataset";
 
         _sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, ps, new OpenUadRuleset());
         var uk = new NationState("britain", "Britain", isHuman: true, 250_000, 12_000_000) { TechBudgetPercent = 12f };
@@ -324,6 +325,11 @@ public partial class MainShell : Control
     /// </summary>
     private void PrepareFleets()
     {
+        if (_demoCampaign)
+        {
+            PrepareDemoCampaign();
+            return;
+        }
         if (_gameData is null || _outfitter is null || _hulls.Count == 0) return;
         _battleRules = new BattleRules(_gameData.Params, PenetrationTable.FromGameData(_gameData));
         _sim.BattleRules = _battleRules;

@@ -12,7 +12,7 @@ namespace OpenUad.Client.Godot;
 
 public partial class MainShell
 {
-    private const string CampaignDirectory = "user://campaigns";
+    private string CampaignDirectory => _demoCampaign ? "user://demo-campaigns" : "user://campaigns";
     private Button _saveCampaignButton = null!;
     private Button _loadCampaignButton = null!;
     private Label _campaignFileStatus = null!;
@@ -85,7 +85,7 @@ public partial class MainShell
         try
         {
             loaded = OpenUadCampaignSave.Read(ProjectSettings.GlobalizePath(path), _sim.Params, _battleRules);
-            outfits = RestoreFleetOutfits(loaded);
+            outfits = _demoCampaign ? new() : RestoreFleetOutfits(loaded);
             ConfigureDefaultFleetTheatre(loaded);
         }
         catch (Exception ex) when (IsCampaignFileError(ex))

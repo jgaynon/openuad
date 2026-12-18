@@ -26,6 +26,20 @@ On Windows with the WinGet Mono package, launch through the repo script instead 
 .\scripts\run_godot.ps1 --path src\OpenUad.Client.Godot -- --screenshot shots\client.png --demo-hull
 ```
 
+### Standalone campaign demo
+
+Try the campaign map, fleet orders and auto-resolved encounters with fictional starter ships and
+synthetic combat data. The demo runs without a Steam installation.
+
+```powershell
+powershell -File scripts/run_godot.ps1 --path src/OpenUad.Client.Godot -- --demo-campaign
+```
+
+In **Fleet & Battles**, declare war on Germany. In **Campaign Map**, order the British fleet to
+patrol the North Sea and advance one turn. Select a ship in the deployment panel and choose
+**Auto-resolve battle**. You can save after the turn ends. Demo saves open in the same mode and
+default to `user://demo-campaigns`. The tactical view and hull assembly require local game assets.
+
 ### Ship constructor
 
 The client opens the local Steam `resources.assets` and builds each hull from the game's own prefabs: bow, stern and as many midsections as the displacement calls for, with the game's materials and textures. It then places a default outfit of guns, barbettes, towers, funnels, torpedo launchers and casemates on the prefab's mount points. Nothing is copied into the repository; everything is decoded in memory.
