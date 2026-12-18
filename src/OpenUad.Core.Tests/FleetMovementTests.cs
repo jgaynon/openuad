@@ -11,12 +11,13 @@ internal static class FleetMovementTests
         yield return ("Fleet orders can be canceled, and rivals return when war ends or their fleet is unready", OrderRules);
         yield return ("A patrol order lapses when the fleet is unready at departure", UnreadyDeparture);
         yield return ("Fleet saves preserve stations and queued orders and still read version one campaigns", SaveMovement);
-        yield return ("Version seven saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
+        yield return ("Version eight saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
         yield return ("Sea routing minimizes travel months and avoids ports as waypoints", FastestRoute);
         yield return ("Hostile fleets fight after reaching the same sea area", RegionalContacts);
         yield return ("Rival fleets pursue nearby hostile patrols using pre-movement positions", RivalPursuit);
         yield return ("An underway rival keeps its course across reload and returning peace", RivalCrossing);
         yield return ("A blockade scores only while a ready fleet holds the enemy port approach", BlockadeControl);
+        yield return ("Construction reserves cash once, builds in order and waits for the fleet to return", ShipyardOrders);
         yield return ("Control of a contested port approach is resolved after the battle", BlockadeAfterBattle);
         yield return ("A saved crossing keeps its destination and remaining months", TravelAndReload);
         yield return ("Version two North Sea saves gain the regional map and keep fleet orders", MigrateNorthSea);
@@ -158,7 +159,7 @@ internal static class FleetMovementTests
         {
             OpenUadCampaignSave.Write(path, campaign);
             var save = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            Check(save["version"]!.GetValue<int>() == 7 &&
+            Check(save["version"]!.GetValue<int>() == 8 &&
                 save.TryGetPropertyValue("fleetMovement", out var movement) && movement is null);
             var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
             Check(loaded.FleetTheatre is null && !loaded.CanSetFleetOrder("player", FleetOrder.Patrol));
@@ -290,6 +291,54 @@ internal static class FleetMovementTests
                 LocationId: NorthSeaCampaignMap.WesternApproaches, Route: null });
             Check(resumed.BeginInteractiveTurn() is { Turn: 7, Battles.Count: 0 });
             Check(Station(resumed, "rival").Route is { DestinationId: NorthSeaCampaignMap.EasternPort });
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
+        }
+    }
+
+    private static void ShipyardOrders()
+    {
+        var campaign = Campaign(atWar: false);
+        var player = campaign.Nations[0];
+        var hull = FleetBattleTests.Ship("First", 0, 8f, 1f, 4f);
+        hull = hull with { Spec = hull.Spec with { Tonnage = 8_000f } };
+        var second = hull with { Name = "Second", Spec = hull.Spec with { Name = "Second" } };
+        double cash = player.Cash;
+        Check(!campaign.TryOrderShip(player, hull, double.NaN) && !campaign.TryOrderShip(player, hull, cash + 1d));
+        Check(campaign.TryOrderShip(player, hull, 100d) && campaign.TryOrderShip(player, second, 200d));
+        Check(!campaign.TryOrderShip(player, hull, 100d) && player.Cash == cash - 300d && player.Fleet.Count == 1);
+        Check(campaign.TrySetFleetOrder(player.Id, FleetOrder.Patrol));
+        campaign.NextTurn();
+        Check(player.Shipyard.Select(order => order.MonthsRemaining).SequenceEqual(new[] { 1, 2 }));
+        Check(!campaign.CanPlaceShipOrder(player, 1d));
+        var folder = Directory.CreateTempSubdirectory("openuad-shipyard-");
+        string path = Path.Combine(folder.FullName, "queue.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var resumed = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            player = resumed.Nations[0];
+            Check(player.Cash == campaign.Nations[0].Cash && player.Shipyard[0].PaidCost == 100d);
+            resumed.NextTurn();
+            Check(player.Fleet.Count == 1 && player.Shipyard.Select(order => order.MonthsRemaining).SequenceEqual(new[] { 0, 2 }));
+            Check(resumed.TrySetFleetOrder(player.Id, FleetOrder.ReturnToPort));
+            resumed.NextTurn();
+            Check(player.Fleet.Any(ship => ship.Name == "First") && player.Shipyard.Single().MonthsRemaining == 1);
+            resumed.NextTurn();
+            Check(player.Fleet.Any(ship => ship.Name == "Second") && player.Shipyard.Count == 0);
+
+            var legacy = JsonNode.Parse(File.ReadAllText(path))!;
+            var corrupt = legacy.DeepClone();
+            corrupt["nations"]![0]!["shipyard"]![1]!["monthsRemaining"] = 1;
+            File.WriteAllText(path, corrupt.ToJsonString());
+            Check(RejectsSave(path, campaign));
+            legacy["version"] = 7;
+            foreach (var nation in legacy["nations"]!.AsArray()) nation!.AsObject().Remove("shipyard");
+            File.WriteAllText(path, legacy.ToJsonString());
+            Check(OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules).Nations[0].Shipyard.Count == 0);
         }
         finally
         {

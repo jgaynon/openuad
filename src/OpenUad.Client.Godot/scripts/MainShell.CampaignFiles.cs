@@ -108,7 +108,7 @@ public partial class MainShell
     private Dictionary<BattleShipSpec, OutfittedShip> RestoreFleetOutfits(CampaignSimulation campaign)
     {
         var outfits = new Dictionary<BattleShipSpec, OutfittedShip>(ReferenceEqualityComparer.Instance);
-        foreach (var ship in campaign.Nations.SelectMany(n => n.Fleet).Where(s => !s.IsSunk))
+        foreach (var ship in campaign.Nations.SelectMany(n => n.Fleet.Concat(n.Shipyard.Select(order => order.Ship))).Where(s => !s.IsSunk))
         {
             if (ship.Blueprint is not { } design || _outfitter is null ||
                 !_shipCatalog.Parts.TryGetValue(design.HullPartName, out var hull) || hull.Type != "hull" ||

@@ -10,7 +10,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 7;
+    private const int Version = 8;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -136,12 +136,33 @@ public static class OpenUadCampaignSave
             if (nation is null || string.IsNullOrWhiteSpace(nation.Id) || !nationIds.Add(nation.Id) ||
                 nation.DisplayName is null || nation.PriorityTechTypes is null || nation.TechModifiers is null ||
                 nation.Technologies is null || nation.Technologies.Any(tech => tech?.Id is null || tech.TechType is null) ||
-                nation.Fleet is null || nation.Fleet.Any(ship => !ValidShip(ship)))
+                nation.Fleet is null || nation.Fleet.Any(ship => !ValidShip(ship)) ||
+                (snapshot.Version >= 8 && nation.Shipyard is null) || !ValidShipyard(nation))
                 throw new InvalidDataException("A campaign nation or its fleet is invalid.");
         }
         if (snapshot.Provinces.Any(p => p?.Id is null || p.ControllerId is null) ||
             snapshot.Relations.Any(r => r?.NationA is null || r.NationB is null))
             throw new InvalidDataException("A campaign province or relation is invalid.");
+    }
+
+    private static bool ValidShipyard(NationSnapshot nation)
+    {
+        if (nation.Shipyard is null) return true;
+        var names = nation.Fleet.Select(ship => ship.Name).ToHashSet(StringComparer.Ordinal);
+        bool hasUnfinishedOrder = false;
+        foreach (var order in nation.Shipyard)
+        {
+            if (order is null || !ValidShip(order.Ship) || !double.IsFinite(order.PaidCost) || order.PaidCost <= 0d ||
+                order.Ship.Name != order.Ship.Spec.Name || string.IsNullOrWhiteSpace(order.Ship.Name) ||
+                order.Ship.IsSunk || order.Ship.IsStartingShip || order.Ship.Condition != 1f || !names.Add(order.Ship.Name))
+                return false;
+            int duration = CampaignSimulation.ConstructionMonths(order.Ship.Spec.Tonnage);
+            if (duration == 0 || order.MonthsRemaining < 0 || order.MonthsRemaining > duration ||
+                (hasUnfinishedOrder && order.MonthsRemaining != duration))
+                return false;
+            hasUnfinishedOrder |= order.MonthsRemaining > 0;
+        }
+        return true;
     }
 
     private static bool ValidShip(FleetShip? ship) =>
@@ -183,14 +204,16 @@ public static class OpenUadCampaignSave
         float TransportCapacity, float Unrest,
         double ShipMaintenanceExpense, double ShipBuildingExpense, double ShipRepairExpense,
         double ShipCommissioningExpense, double ShipRefitExpense, double AmmunitionExpense, double FuelExpense,
-        string[] PriorityTechTypes, Dictionary<string, float> TechModifiers, TechState[] Technologies, FleetShip[] Fleet)
+        string[] PriorityTechTypes, Dictionary<string, float> TechModifiers, TechState[] Technologies, FleetShip[] Fleet,
+        ShipyardOrder[]? Shipyard = null)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
             nation.TrainingBudgetPercent, nation.ShipyardBudgetPercent, nation.TransportCapacity, nation.Unrest,
             nation.ShipMaintenanceExpense, nation.ShipBuildingExpense, nation.ShipRepairExpense,
             nation.ShipCommissioningExpense, nation.ShipRefitExpense, nation.AmmunitionExpense, nation.FuelExpense,
-            nation.PriorityTechTypes.ToArray(), nation.TechModifiers, nation.Technologies.ToArray(), nation.Fleet.ToArray());
+            nation.PriorityTechTypes.ToArray(), nation.TechModifiers, nation.Technologies.ToArray(), nation.Fleet.ToArray(),
+            nation.Shipyard.ToArray());
 
         internal NationState Restore()
         {
@@ -207,6 +230,7 @@ public static class OpenUadCampaignSave
             foreach (var (type, modifier) in TechModifiers) nation.TechModifiers.Add(type, modifier);
             nation.Technologies.AddRange(Technologies);
             nation.Fleet.AddRange(Fleet);
+            if (Shipyard is not null) nation.ShipyardQueue.AddRange(Shipyard);
             return nation;
         }
     }

@@ -11,6 +11,8 @@ namespace OpenUad.Client.Godot;
 public partial class MainShell
 {
     private bool _demoCampaign;
+    private const double DemoCruiserCost = 400_000d;
+    private Button? _demoShipOrderButton;
     private MenuButton? _newDemoButton;
     private ConfirmationDialog _confirmDemo = null!;
     private DemoScenario? _requestedDemo;
@@ -111,7 +113,29 @@ public partial class MainShell
         RefreshAllViews();
     }
 
-    private static FleetShip DemoCruiser(string name, int side)
+    private void BuildDemoShipOrder(VBoxContainer parent)
+    {
+        var button = new Button { Text = $"Order demo cruiser · ${DemoCruiserCost:N0}" };
+        _demoShipOrderButton = button;
+        parent.AddChild(button);
+        button.Pressed += () =>
+        {
+            if (_sim.Nations.FirstOrDefault(nation => nation.IsHuman) is not { } player) return;
+            string name = NextShipName(player, "Reserve cruiser");
+            if (_sim.TryOrderShip(player, DemoCruiser(name, 0, starting: false), DemoCruiserCost))
+                RefreshAllViews();
+        };
+    }
+
+    private void RefreshDemoShipOrder()
+    {
+        if (_demoShipOrderButton is not { } button) return;
+        var player = _sim.Nations.FirstOrDefault(nation => nation.IsHuman);
+        button.Disabled = player is null || !_sim.CanPlaceShipOrder(player, DemoCruiserCost);
+        button.TooltipText = "The shipyard builds one ship at a time. Order at port when your budget can cover construction.";
+    }
+
+    private static FleetShip DemoCruiser(string name, int side, bool starting = true)
     {
         var type = new ShipTypeSpec("ca", "Armoured cruiser", 4f, 3f, 0.00002f, 1e-16f, 0f, 0f, 0f);
         var gun = new GunSpec("demo-8-inch", 8f, 1f, 1f, 1f)
@@ -128,7 +152,7 @@ public partial class MainShell
         return new FleetShip(name, type.Name,
             new BattleShipSpec(name, side, type, 8400f, 123f, 17f, 21f, armour, -39f, 39f, mounts))
         {
-            IsStartingShip = true,
+            IsStartingShip = starting,
         };
     }
 }

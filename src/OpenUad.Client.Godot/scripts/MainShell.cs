@@ -294,6 +294,7 @@ public partial class MainShell : Control
         split.AddChild(left);
         BuildFleetOrders(left);
         BuildEncounterControls(left);
+        if (_demoCampaign) BuildDemoShipOrder(left);
 
         _tacticalButton = new Button { Text = "Fight tactical battle", Disabled = true };
         _tacticalButton.Pressed += OnTacticalBattlePressed;
@@ -460,7 +461,7 @@ public partial class MainShell : Control
         RefreshFleetView();
     }
 
-    private void AddConstructorDesignToFleet()
+    private void OrderConstructorDesign()
     {
         if (!_sim.IsAtTurnBoundary) return;
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
@@ -475,19 +476,28 @@ public partial class MainShell : Control
             return;
         }
 
-        // Campaign battle results currently identify each ship by its name within a fleet.
-        string name = design.Name;
-        for (int suffix = 2; player.Fleet.Any(s => s.Name == name); suffix++)
-            name = $"{design.Name} {suffix}";
-
+        string name = NextShipName(player, design.Name);
         design = design with { Name = name };
         var torpedoTech = TorpedoTech.ForYear(data, OutfittedDesign.YearOf(ship.Hull));
         var spec = OutfittedDesign.ToBattleSpec(ship, design, _shipCatalog, torpedoTech, side: 0, name: name)
             with { TotalCrew = evaluation.TotalCrew };
-        player.Fleet.Add(new FleetShip(name, ship.Hull.Params.ShipType, spec) { Blueprint = design });
+        if (!_sim.TryOrderShip(player, new FleetShip(name, ship.Hull.Params.ShipType, spec) { Blueprint = design }, evaluation.TotalCost))
+        {
+            _fleetAdditionStatus.Text = "This ship cannot be ordered with the current budget or fleet position.";
+            return;
+        }
         _fleetOutfits.Add(spec, ship);
-        RefreshFleetView();
-        _fleetAdditionStatus.Text = $"Added {name} to your campaign fleet.";
+        RefreshAllViews();
+        _fleetAdditionStatus.Text = $"Ordered {name}. Construction takes {TravelTime(CampaignSimulation.ConstructionMonths(spec.Tonnage))}.";
+    }
+
+    private static string NextShipName(NationState nation, string stem)
+    {
+        string name = stem;
+        for (int suffix = 2; nation.Fleet.Any(ship => ship.Name == name) ||
+            nation.Shipyard.Any(order => order.Ship.Name == name); suffix++)
+            name = $"{stem} {suffix}";
+        return name;
     }
 
     private void RefreshFleetView()
@@ -496,11 +506,12 @@ public partial class MainShell : Control
         RefreshEncounterControls();
         RefreshFleetOrders();
         RefreshCampaignMap();
+        RefreshDemoShipOrder();
         _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
         _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         if (_newDemoButton is not null) _newDemoButton.Disabled = !_sim.IsAtTurnBoundary;
         _loadCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
-        var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet).Select(s => s.Spec)
+        var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet.Concat(n.Shipyard.Select(order => order.Ship))).Select(s => s.Spec)
             .ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var spec in _fleetOutfits.Keys.Where(spec => !activeSpecs.Contains(spec)).ToArray())
             _fleetOutfits.Remove(spec);
@@ -513,6 +524,18 @@ public partial class MainShell : Control
             if (nation.Fleet.Count == 0) lines.Add("  (no ships)");
             foreach (var ship in nation.Fleet)
                 lines.Add($"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}");
+            if (nation.IsHuman && nation.Shipyard.Count > 0)
+            {
+                lines.Add("Shipyard");
+                bool building = false;
+                foreach (var order in nation.Shipyard)
+                {
+                    string state = order.MonthsRemaining == 0 ? "ready · waiting for fleet at port" :
+                        $"{(building ? "queued" : "building")} · {TravelTime(order.MonthsRemaining)}";
+                    building |= order.MonthsRemaining > 0;
+                    lines.Add($"  {order.Ship.Name} · {state}");
+                }
+            }
         }
         _fleetText.Text = string.Join("\n", lines);
     }
@@ -565,8 +588,8 @@ public partial class MainShell : Control
         _beltSlider.ValueChanged += _ => RefreshDesignerStats();
         controls.AddChild(_beltSlider);
 
-        _addToFleetButton = new Button { Text = "Add to campaign fleet", Disabled = true };
-        _addToFleetButton.Pressed += AddConstructorDesignToFleet;
+        _addToFleetButton = new Button { Text = "Order ship", Disabled = true };
+        _addToFleetButton.Pressed += OrderConstructorDesign;
         controls.AddChild(_addToFleetButton);
         _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
         controls.AddChild(_fleetAdditionStatus);
@@ -748,7 +771,7 @@ public partial class MainShell : Control
     private void RefreshDesignerStats()
     {
         _addToFleetButton.Disabled = true;
-        _fleetAdditionStatus.Text = _ship is null ? "Select a game hull to add a ship." : "";
+        _fleetAdditionStatus.Text = _ship is null ? "Select a game hull to order a ship." : "";
         ShipBlueprint bp;
         if (_ship is { } ship)
         {
@@ -776,10 +799,13 @@ public partial class MainShell : Control
             var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
             bool canAdd = _gameData is not null && player is not null;
             bool atSea = player is not null && _sim.FleetTheatre?.StationFor(player.Id) is { Position: not FleetPosition.HomePort };
-            _addToFleetButton.Disabled = !_sim.IsAtTurnBoundary || !canAdd || atSea || !res.IsValid;
+            _addToFleetButton.Disabled = !canAdd || !res.IsValid || !_sim.CanPlaceShipOrder(player!, res.TotalCost);
+            _addToFleetButton.Text = res.IsValid ? $"Order ship · ${res.TotalCost:N0}" : "Order ship";
             if (!canAdd) _fleetAdditionStatus.Text = "A player campaign is required.";
-            else if (atSea) _fleetAdditionStatus.Text = "Return to port to commission ships.";
+            else if (atSea) _fleetAdditionStatus.Text = "Return to port to order ships.";
             else if (!res.IsValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
+            else if (res.TotalCost > player!.Cash) _fleetAdditionStatus.Text = "Insufficient cash for construction.";
+            else _fleetAdditionStatus.Text = $"Construction takes {TravelTime(CampaignSimulation.ConstructionMonths(bp.TargetDisplacementTons))} once the yard is available.";
         }
         var lines = new List<string>
         {

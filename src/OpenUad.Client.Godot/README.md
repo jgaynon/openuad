@@ -55,10 +55,12 @@ not the game's auto-designer.
 The statistics use the game's weight and cost model; see
 [docs/RESEARCH-EVIDENCE.md](../../docs/RESEARCH-EVIDENCE.md) for where the full evidence lives.
 
-Select **Add to campaign fleet** to commission the current valid design at full condition.
-The fleet retains the selected displacement, speed, armour and loadout when you edit the
-constructor again. Commissioned ships appear in **Fleet & Battles** and participate in
-campaign fleet battles.
+Select **Order ship** while the fleet is in port to pay the displayed cost and queue the current
+design. The yard builds one ship at a time, taking one month per 4,000 tonnes of displacement,
+rounded up and capped at 120 months. The order keeps the original displacement, speed, armour
+and loadout when you edit the constructor again. A finished ship joins at full condition once
+the fleet is in port. **Fleet & Battles** shows queued ships and construction progress.
+In the standalone demo, use **Order demo cruiser** to exercise the same process.
 
 ### Campaign saves
 

@@ -95,6 +95,8 @@ public sealed class NationState
     public List<TechState> Technologies { get; } = new();
     /// <summary>The nation's warships, in battle order.</summary>
     public List<OpenUad.Core.Battle.FleetShip> Fleet { get; } = new();
+    internal List<ShipyardOrder> ShipyardQueue { get; } = new();
+    public IReadOnlyList<ShipyardOrder> Shipyard => ShipyardQueue;
 
     public NationState(string id, string displayName, bool isHuman, double initialCash, double stateBudget)
     {
