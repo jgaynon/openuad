@@ -109,10 +109,15 @@ public partial class CampaignChart : Control
         Vector2[] clip = { _chart.Position, new(_chart.End.X, _chart.Position.Y), _chart.End, new(_chart.Position.X, _chart.End.Y) };
         foreach (var polygon in Coastline.Value)
         {
-            if (!polygon.Any(p => _geography.HasPoint(p)) && !Bounds(polygon).Intersects(_geography)) continue;
-            var projected = polygon.Select(Project).ToArray();
-            foreach (var clipped in Geometry2D.IntersectPolygons(projected, clip))
-                if (clipped.Length >= 3) _visibleLand.Add(clipped);
+            var bounds = Bounds(polygon);
+            for (int copy = -1; copy <= 1; copy++)
+            {
+                var shift = new Vector2(copy * 360, 0);
+                if (!new Rect2(bounds.Position + shift, bounds.Size).Intersects(_geography)) continue;
+                var projected = polygon.Select(p => Project(p + shift)).ToArray();
+                foreach (var clipped in Geometry2D.IntersectPolygons(projected, clip))
+                    if (clipped.Length >= 3) _visibleLand.Add(clipped);
+            }
         }
     }
 
@@ -124,7 +129,7 @@ public partial class CampaignChart : Control
         if ((region.Size.X >= extent.X || region.Size.Y >= extent.Y) &&
             selected is not null && map.FindPlace(selected) is { } focus)
             center = new Vector2((float)focus.Longitude, (float)focus.Latitude);
-        return new Rect2(Mathf.Clamp(center.X - extent.X * 0.5f, -180, 180 - extent.X),
+        return new Rect2(center.X - extent.X * 0.5f,
             Mathf.Clamp(center.Y - extent.Y * 0.5f, -90, 90 - extent.Y), extent.X, extent.Y);
     }
 
@@ -137,18 +142,29 @@ public partial class CampaignChart : Control
         return bounds;
     }
 
-    private Vector2 Project(CampaignPlace place) => Project(new Vector2((float)place.Longitude, (float)place.Latitude));
+    private Vector2 Project(CampaignPlace place) => Project(new Vector2(
+        LongitudeNear((float)place.Longitude, _geography.GetCenter().X), (float)place.Latitude));
+
+    private static float LongitudeNear(float longitude, float reference) =>
+        reference + Mathf.Wrap(longitude - reference, -180f, 180f);
+
     private Vector2 Project(Vector2 point) => _chart.Position + _chart.Size * new Vector2(
         (point.X - _geography.Position.X) / _geography.Size.X, (_geography.End.Y - point.Y) / _geography.Size.Y);
 
     private Vector2[] ProjectPassage(CampaignMap map, SeaPassage passage)
     {
-        var from = Project(map.FindPlace(passage.FromId)!);
-        var to = Project(map.FindPlace(passage.ToId)!);
-        return passage.Bend is { } bend
-            ? new[] { from, Project(new Vector2((float)bend.Longitude, (float)bend.Latitude)), to }
-            : new[] { from, to };
+        var from = map.FindPlace(passage.FromId)!;
+        var to = map.FindPlace(passage.ToId)!;
+        float start = LongitudeNear((float)from.Longitude, _geography.GetCenter().X);
+        var projectedStart = Project(new Vector2(start, (float)from.Latitude));
+        if (passage.Bend is not { } bend)
+            return new[] { projectedStart, Project(new Vector2(LongitudeNear((float)to.Longitude, start), (float)to.Latitude)) };
+        float middle = LongitudeNear((float)bend.Longitude, start);
+        return new[] { projectedStart, Project(new Vector2(middle, (float)bend.Latitude)),
+            Project(new Vector2(LongitudeNear((float)to.Longitude, middle), (float)to.Latitude)) };
     }
+
+    private float WorldWidth => _chart.Size.X * 360 / _geography.Size.X;
 
     private void DrawPassage(CampaignMap map, SeaPassage passage, Color color, float width)
     {
@@ -156,20 +172,28 @@ public partial class CampaignChart : Control
         var corners = new[] { _chart.Position, new Vector2(_chart.End.X, _chart.Position.Y),
             _chart.End, new Vector2(_chart.Position.X, _chart.End.Y) };
         for (int i = 1; i < line.Length; i++)
-        {
-            var start = line[i - 1];
-            var end = line[i];
-            var points = new List<Vector2>(2);
-            if (_chart.HasPoint(start)) points.Add(start);
-            if (_chart.HasPoint(end)) points.Add(end);
-            for (int edge = 0; edge < corners.Length && points.Count < 2; edge++)
+            for (int copy = -1; copy <= 1; copy++)
             {
-                var hit = Geometry2D.SegmentIntersectsSegment(start, end, corners[edge], corners[(edge + 1) % corners.Length]);
-                if (hit.VariantType != Variant.Type.Nil && !points.Contains(hit.AsVector2()))
-                    points.Add(hit.AsVector2());
+                var shift = new Vector2(copy * WorldWidth, 0);
+                DrawClippedSegment(line[i - 1] + shift, line[i] + shift, corners, color, width);
             }
-            if (points.Count == 2) DrawLine(points[0], points[1], color, width, true);
+    }
+
+    private void DrawClippedSegment(Vector2 start, Vector2 end, Vector2[] corners, Color color, float width)
+    {
+        if (MathF.Max(start.X, end.X) < _chart.Position.X || MathF.Min(start.X, end.X) > _chart.End.X ||
+            MathF.Max(start.Y, end.Y) < _chart.Position.Y || MathF.Min(start.Y, end.Y) > _chart.End.Y)
+            return;
+        var points = new List<Vector2>(2);
+        if (_chart.HasPoint(start)) points.Add(start);
+        if (_chart.HasPoint(end)) points.Add(end);
+        for (int edge = 0; edge < corners.Length && points.Count < 2; edge++)
+        {
+            var hit = Geometry2D.SegmentIntersectsSegment(start, end, corners[edge], corners[(edge + 1) % corners.Length]);
+            if (hit.VariantType != Variant.Type.Nil && !points.Contains(hit.AsVector2()))
+                points.Add(hit.AsVector2());
         }
+        if (points.Count == 2) DrawLine(points[0], points[1], color, width, true);
     }
 
     private void DrawGrid()
@@ -223,6 +247,8 @@ public partial class CampaignChart : Control
                     if (travelled < first) home = line[0].Lerp(line[1], travelled / first);
                     else home = second > 0 ? line[1].Lerp(line[2], (travelled - first) / second) : line[2];
                 }
+                float left = _chart.GetCenter().X - WorldWidth * 0.5f;
+                home.X = Mathf.Wrap(home.X, left, left + WorldWidth);
             }
             int index = offsets.GetValueOrDefault(station.LocationId!);
             offsets[station.LocationId!] = index + 1;

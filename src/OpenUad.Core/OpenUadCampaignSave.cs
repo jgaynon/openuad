@@ -10,7 +10,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 6;
+    private const int Version = 7;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

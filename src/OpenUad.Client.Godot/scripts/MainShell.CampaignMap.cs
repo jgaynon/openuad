@@ -173,7 +173,8 @@ public partial class MainShell
         }
         var preview = mayPlan ? theatre.Map.FindRoute(station.LocationId!, placeSelected!.Id, SelectedWaypoint) : null;
         string travel = preview is not null ? $"Travel time · {TravelTime(preview.Months)}" :
-            placeSelected?.Id == station.LocationId ? "Current position" : "";
+            placeSelected?.Id != station.LocationId ? "" :
+            station.Route?.NextLocationId is null ? "Current position" : "Departure point for current passage";
         if (mayPlan && preview is null) travel = "No route to this destination";
         if (placeSelected?.Id == station.Route?.DestinationId && station.Route?.WaypointId == SelectedWaypoint) travel = "";
         if (isPort)

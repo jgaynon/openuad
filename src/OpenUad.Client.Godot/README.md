@@ -63,7 +63,7 @@ Use **Save campaign** and **Load campaign** after completing the current turn an
 date, finances, research, diplomacy, commissioned designs, surviving ships,
 readiness, fleet positions and routes in progress. Return to the fleet after a tactical
 battle to apply the result before saving. Version 1 campaigns start with both fleets
-in their home ports when opened in Godot. Stock version 2–4 maps gain the intercontinental
+in their home ports when opened in Godot. Stock version 2–6 maps gain the world ocean
 routes and retain fleet positions and orders. Custom maps keep their routes and ports.
 
 Load with the same local campaign and combat data used to save. The client also
@@ -73,8 +73,9 @@ current campaign open.
 ### Fleet and battles
 
 In **Campaign Map**, select a location on the chart or in the destination list. Routes run
-from the North Sea through the Channel, Bay of Biscay and Gibraltar to the Indian Ocean,
-via the Mediterranean and Suez or around the Cape of Good Hope. Orders take the fastest route by
+from the North Sea to the Indian Ocean via Suez or around the Cape of Good Hope, across the
+Pacific to western North America, and across the North Atlantic to Halifax and the Caribbean.
+The route around Cape Horn connects the Pacific and the Atlantic. Orders take the fastest route by
 default. To take a different route, choose a sea waypoint in the route selector, such as
 **Via Cape of Good Hope**, before queuing the order. The fleet continues to its destination after
 passing the waypoint.

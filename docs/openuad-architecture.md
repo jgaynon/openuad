@@ -57,8 +57,8 @@ flowchart TD
   uses the same engagement for tactical viewing and auto-resolve. The campaign applies
   fleet losses, condition changes and wartime victory points before the next turn.
   The tactical view also supports a standalone two-hull skirmish.
-- **Campaign map.** The playable theatre connects the North Sea to the Indian Ocean via
-  Suez and around the Cape of Good Hope. Fleets can dock at ports their nation owns.
+- **Campaign map.** The playable theatre connects sea areas and ports across the North and South
+  Atlantic, Mediterranean, Indian Ocean and Pacific. Fleets can dock at ports their nation owns.
   Fleet positions, sea passages and travel times use geographic IDs independent of the chart.
   The world overview supports route planning, and the regional view focuses on the selected
   location. The stock scenario has fixed ownership and passage access. Date-specific access

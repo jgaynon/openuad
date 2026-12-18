@@ -11,7 +11,7 @@ internal static class FleetMovementTests
         yield return ("Fleet orders can be canceled, and rivals return when war ends or their fleet is unready", OrderRules);
         yield return ("A patrol order lapses when the fleet is unready at departure", UnreadyDeparture);
         yield return ("Fleet saves preserve stations and queued orders and still read version one campaigns", SaveMovement);
-        yield return ("Version six saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
+        yield return ("Version seven saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
         yield return ("Sea routing minimizes travel months and avoids ports as waypoints", FastestRoute);
         yield return ("Hostile fleets fight after reaching the same sea area", RegionalContacts);
         yield return ("A saved crossing keeps its destination and remaining months", TravelAndReload);
@@ -20,6 +20,7 @@ internal static class FleetMovementTests
         yield return ("Port ownership controls docking and the voyage to Gibraltar survives a reload", MediterraneanDocking);
         yield return ("A stock version four campaign can sail to Bombay and resume its voyage", IntercontinentalVoyage);
         yield return ("An optional waypoint survives save and reload and is cleared upon passing the Cape", WaypointVoyage);
+        yield return ("Pacific and Atlantic routes connect the stock map and preserve a date-line crossing across saves", OceanCrossing);
     }
 
     private static CampaignSimulation Campaign(bool atWar = true, bool configureTheatre = true)
@@ -153,7 +154,7 @@ internal static class FleetMovementTests
         {
             OpenUadCampaignSave.Write(path, campaign);
             var save = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            Check(save["version"]!.GetValue<int>() == 6 &&
+            Check(save["version"]!.GetValue<int>() == 7 &&
                 save.TryGetPropertyValue("fleetMovement", out var movement) && movement is null);
             var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
             Check(loaded.FleetTheatre is null && !loaded.CanSetFleetOrder("player", FleetOrder.Patrol));
@@ -484,16 +485,30 @@ internal static class FleetMovementTests
             Check(RejectsSave(path, campaign));
             legacy["version"] = 5;
             savedRoute.Remove("waypointId");
+            TrimToIntercontinentalMap(legacy);
             File.WriteAllText(path, legacy.ToJsonString());
             var directLegacy = OpenUadCampaignSave.Read(path, campaign.Params, null);
             Check(directLegacy.FleetTheatre!.RemainingRoute(Station(directLegacy, "britain"))?.Months == direct.Months);
+            Check(directLegacy.FleetTheatre.Map.FindPlace("halifax") is not null);
 
             int capeMonth = (int)map.FindRoute("west-port", "cape")!.Months;
             while (campaign.CurrentTurn < capeMonth - 1) campaign.NextTurn();
             Check(Station(campaign, "britain").Route is { WaypointId: "cape", NextLocationId: "cape", RemainingLegMonths: 1 });
             OpenUadCampaignSave.Write(path, campaign);
+            var versionSix = JsonNode.Parse(File.ReadAllText(path))!;
+            versionSix["version"] = 6;
+            var oldMap = TrimToIntercontinentalMap(versionSix);
+            File.WriteAllText(path, versionSix.ToJsonString());
             var loaded = OpenUadCampaignSave.Read(path, campaign.Params, null);
             Check(Station(loaded, "britain") == Station(campaign, "britain"));
+            Check(loaded.FleetTheatre!.Map.FindPlace("vancouver")?.OwnerId == "britain");
+
+            oldMap["places"]![0]!["longitude"] = 1.5;
+            File.WriteAllText(path, versionSix.ToJsonString());
+            var custom = OpenUadCampaignSave.Read(path, campaign.Params, null);
+            Check(custom.FleetTheatre!.Map.FindPlace("vancouver") is null);
+            Check(Station(custom, "britain") == Station(campaign, "britain"));
+
             Check(!loaded.TrySetDockOrder("britain", "bombay"));
             loaded.NextTurn();
             Check(Station(loaded, "britain") is { LocationId: "cape", Route: { WaypointId: null, DestinationId: "bombay" } });
@@ -501,6 +516,67 @@ internal static class FleetMovementTests
             loaded = OpenUadCampaignSave.Read(path, campaign.Params, null);
             while (loaded.CurrentTurn < viaCape.Months) loaded.NextTurn();
             Check(Station(loaded, "britain") is { LocationId: "bombay", Route: null });
+        }
+        finally
+        {
+            File.Delete(path);
+            folder.Delete();
+        }
+    }
+
+    private static JsonNode TrimToIntercontinentalMap(JsonNode snapshot)
+    {
+        var map = snapshot["fleetMovement"]!["map"]!;
+        foreach (var (key, count) in new[] { ("places", 26), ("passages", 27) })
+            map[key] = new JsonArray(map[key]!.AsArray().Take(count).Select(row => row!.DeepClone()).ToArray());
+        return map;
+    }
+
+    private static void OceanCrossing()
+    {
+        var map = NorthSeaCampaignMap.Create();
+        var previous = new CampaignMap(map.Places.Take(26), map.Passages.Take(27));
+        foreach (var origin in previous.Places)
+        foreach (var destination in previous.Places)
+        {
+            var oldRoute = previous.FindRoute(origin.Id, destination.Id)!;
+            var expandedRoute = map.FindRoute(origin.Id, destination.Id)!;
+            Check(oldRoute.Months == expandedRoute.Months && oldRoute.Legs.SequenceEqual(expandedRoute.Legs));
+        }
+
+        foreach (var place in map.Places.Where(place => place.Id != "west-port"))
+        {
+            var route = map.FindRoute("west-port", place.Id);
+            Check(route is not null && route.Legs.SkipLast(1).All(leg => map.FindPlace(leg.ToId)?.Kind == CampaignPlaceKind.SeaArea));
+        }
+        Check(map.FindRoute("west-port", "halifax")!.Legs.Any(leg => leg.ToId == "grand-banks"));
+        Check(map.FindRoute("east-of-japan", "vancouver")!.Legs.Any(leg =>
+            leg is { FromId: "western-pacific", ToId: "central-pacific" }));
+
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        campaign.Nations.Add(new NationState("britain", "Britain", true, 1000, 1000));
+        campaign.Nations.Add(new NationState("germany", "Germany", false, 1000, 1000));
+        campaign.ConfigureFleetTheatre(map, new[]
+        {
+            new FleetStation("britain", "Western port", FleetPosition.PatrolArea)
+                { HomePortId = "west-port", PatrolAreaId = "north-sea", LocationId = "western-pacific" },
+            new FleetStation("germany", "Eastern port")
+                { HomePortId = "east-port", PatrolAreaId = "north-sea", LocationId = "east-port" },
+        });
+        Check(!campaign.TrySetDockOrder("britain", "yokosuka"));
+        Check(campaign.TrySetDockOrder("britain", "vancouver"));
+        int duration = (int)map.FindRoute("western-pacific", "vancouver")!.Months;
+        campaign.NextTurn();
+        Check(Station(campaign, "britain").Route is { NextLocationId: "central-pacific", RemainingLegMonths: 3 });
+        var folder = Directory.CreateTempSubdirectory("openuad-pacific-");
+        string path = Path.Combine(folder.FullName, "crossing.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var loaded = OpenUadCampaignSave.Read(path, campaign.Params, null);
+            Check(Station(loaded, "britain") == Station(campaign, "britain"));
+            while (loaded.CurrentTurn < duration) loaded.NextTurn();
+            Check(Station(loaded, "britain") is { LocationId: "vancouver", Route: null });
         }
         finally
         {

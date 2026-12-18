@@ -114,23 +114,28 @@ public static class NorthSeaCampaignMap
     public const string Toulon = "toulon";
 
     private static readonly Lazy<MapCatalogue> Atlantic = new(() => ReadCatalogue("OpenUad.AtlanticMediterranean"));
+    private static readonly Lazy<MapCatalogue> Intercontinental = new(() =>
+        Append(Atlantic.Value, ReadCatalogue("OpenUad.Intercontinental")));
     private static readonly Lazy<CampaignMap> Catalogue = new(() =>
     {
-        var extension = ReadCatalogue("OpenUad.Intercontinental");
-        return new CampaignMap(Atlantic.Value.Places.Concat(extension.Places), Atlantic.Value.Passages.Concat(extension.Passages));
+        var world = Append(Intercontinental.Value, ReadCatalogue("OpenUad.WorldOceans"));
+        return new CampaignMap(world.Places, world.Passages);
     });
 
     public static CampaignMap Create() => Catalogue.Value;
 
     internal static CampaignMap Upgrade(CampaignMap map, int version)
     {
-        if (version is not (3 or 4)) return map;
-        var old = Atlantic.Value;
+        if (version is < 3 or > 6) return map;
+        var old = version <= 4 ? Atlantic.Value : Intercontinental.Value;
         var places = version == 3 ? old.Places.Take(5) : old.Places;
         var passages = version == 3 ? old.Passages.Take(5) : old.Passages;
         return places.Count() == map.Places.Count && passages.Count() == map.Passages.Count &&
             map.Places.All(places.Contains) && map.Passages.All(passages.Contains) ? Create() : map;
     }
+
+    private static MapCatalogue Append(MapCatalogue first, MapCatalogue second) =>
+        new(first.Places.Concat(second.Places).ToArray(), first.Passages.Concat(second.Passages).ToArray());
 
     private static MapCatalogue ReadCatalogue(string resource)
     {
