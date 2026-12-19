@@ -6,7 +6,9 @@ namespace OpenUad.Client.Godot;
 /// <summary>Sky, sun, haze and an animated sea shared by the ship preview and the battle.</summary>
 public static class SeaScene
 {
-    private static readonly Color Haze = new(0.62f, 0.7f, 0.78f);
+    // A grey-blue sky: the sea mirrors it, and a saturated one turns the water bright blue.
+    private static readonly Color SkyTop = new(0.34f, 0.42f, 0.52f);
+    private static readonly Color Haze = new(0.6f, 0.65f, 0.7f);
 
     // Sea-surface slopes from a sum of deep-water waves, each fading out before it would shimmer at a distance.
     private const string OceanShader = """
@@ -133,7 +135,7 @@ public static class SeaScene
             var grey = new Color(0.55f, 0.58f, 0.62f);
             var dark = new Color(0.02f, 0.03f, 0.06f);
             Color Shade(Color day) => day.Lerp(grey * day.Luminance / grey.Luminance, overcast * 0.8f).Lerp(dark, night * 0.92f);
-            Sky.SkyTopColor = Shade(new Color(0.32f, 0.47f, 0.66f));
+            Sky.SkyTopColor = Shade(SkyTop);
             var horizon = Shade(Haze);
             Sky.SkyHorizonColor = horizon;
             Sky.GroundHorizonColor = horizon;
@@ -165,7 +167,7 @@ public static class SeaScene
     {
         var sky = new ProceduralSkyMaterial
         {
-            SkyTopColor = new Color(0.32f, 0.47f, 0.66f),
+            SkyTopColor = SkyTop,
             SkyHorizonColor = Haze,
             GroundHorizonColor = Haze,
             GroundBottomColor = new Color(0.04f, 0.09f, 0.13f),
@@ -180,7 +182,7 @@ public static class SeaScene
                 AmbientLightEnergy = 1.0f,
                 ReflectedLightSource = global::Godot.Environment.ReflectionSource.Sky,
                 TonemapMode = global::Godot.Environment.ToneMapper.Filmic,
-                TonemapExposure = 1.35f,
+                TonemapExposure = 1.2f,
                 // Distant ships and the end of the water fade into the haze at the horizon.
                 FogEnabled = true,
                 FogLightColor = Haze,
