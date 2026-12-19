@@ -799,6 +799,7 @@ internal static class BattleTests
             new ShipStatDefinition("size", "sum", ShipStatTable.ParseEffects("hit_size(0;+60), vis_mod(0;+50)")),
             new ShipStatDefinition("smoke", "sum", ShipStatTable.ParseEffects("vis_mod(0;+10), bad(1), (2;3)")),
             new ShipStatDefinition("beam", "sum", ShipStatTable.ParseEffects("vis_mod(-10;+10)")),
+            new ShipStatDefinition("draught", "sum", ShipStatTable.ParseEffects("vis_mod(-20;+20)")),
         });
         Assert(table.Has("vis") && !table.Has("crew"), "Has reports the table's stats");
         var parts = new IReadOnlyDictionary<string, float>[]
@@ -819,6 +820,17 @@ internal static class BattleTests
         Close(table.Visibility(parts, 30000f, 20000f, 40000f), 8000.0 * 1.25 * 1.03 * 0.975, 1e-2, "visibility scales vis by vis_mod and tonnage");
         Close(table.Visibility(parts, 30000f, 30000f, 30000f), 8000.0 * 1.25 * 1.03, 1e-2, "a hull with one tonnage is not scaled by it");
         Assert(ShipStatTable.ParseEffects("vis_mod(0;+10), bad(1), (2;3)").Count == 1, "malformed effect entries are skipped");
+        // With the hull's sliders, beam and draught map their position in the hull's range onto the effect:
+        // beam at the middle of -10..30 is neutral, draught three quarters of the way across -20..20 gives +10%.
+        var shape = new HullShape(Beam: 10f, BeamMin: -10f, BeamMax: 30f, Draught: 10f, DraughtMin: -20f, DraughtMax: 20f);
+        Close(table.Effect("vis_mod", stat => table.Total(stat, parts), shape), 1.25 * 1.03 * 1.1, 1e-5,
+            "beam and draught follow the sliders across the hull's range");
+        Close(table.Effect("vis_mod", _ => 0f, shape with { Beam = 30f, Draught = -40f }), 1.1 * 0.6, 1e-5,
+            "the slider mapping is not clamped to the range");
+        Close(table.Effect("vis_mod", _ => 0f, shape with { BeamMax = -10f, DraughtMin = 20f }), 1.0, 1e-5,
+            "a hull with no slider range is neutral");
+        Close(table.Visibility(parts, 30000f, 30000f, 30000f, shape), 8000.0 * 1.25 * 1.03 * 1.1, 1e-2,
+            "visibility includes the hull shape");
     }
 
     private static void TestDetection()

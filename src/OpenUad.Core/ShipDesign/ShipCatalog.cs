@@ -29,6 +29,11 @@ public sealed record PartSpec(
     public int SectionsMin { get; init; } = 1;
     public int SectionsMax { get; init; } = 1;
     public float HullWeightRatio { get; init; }
+    /// <summary>The range of the hull's beam and draught sliders, in percent; equal bounds mean no range.</summary>
+    public float BeamMin { get; init; }
+    public float BeamMax { get; init; }
+    public float DraughtMin { get; init; }
+    public float DraughtMax { get; init; }
     public float? BeamDisplacementExponent { get; init; }
     public float? DraughtDisplacementExponent { get; init; }
     public float SpeedLimiter { get; init; }
@@ -257,6 +262,10 @@ public sealed class ShipCatalog
                     SectionsMin = (int)ParseFloat(r.GetValueOrDefault("sectionsMin", ""), 1f),
                     SectionsMax = (int)ParseFloat(r.GetValueOrDefault("sectionsMax", ""), 1f),
                     HullWeightRatio = ParseFloat(r.GetValueOrDefault("hullWeightRatio", ""), 0f),
+                    BeamMin = ParseFloat(r.GetValueOrDefault("beamMin", ""), 0f),
+                    BeamMax = ParseFloat(r.GetValueOrDefault("beamMax", ""), 0f),
+                    DraughtMin = ParseFloat(r.GetValueOrDefault("draughtMin", ""), 0f),
+                    DraughtMax = ParseFloat(r.GetValueOrDefault("draughtMax", ""), 0f),
                     BeamDisplacementExponent = ReadExponent("beamCoef"),
                     DraughtDisplacementExponent = ReadExponent("draughtCoef"),
                     SpeedLimiter = ParseFloat(r.GetValueOrDefault("speedLimiter", ""), 32.5f),

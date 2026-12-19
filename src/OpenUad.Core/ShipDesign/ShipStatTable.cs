@@ -12,13 +12,21 @@ public sealed record ShipStatEffect(string Effect, float AtZero, float AtHundred
 /// <summary>A ship stat: how the parts' values combine, and which effects it drives.</summary>
 public sealed record ShipStatDefinition(string Name, string Operation, IReadOnlyList<ShipStatEffect> Effects);
 
+/// <summary>The hull's beam and draught sliders (percent) and the ranges its hull allows.</summary>
+public readonly record struct HullShape(float Beam, float BeamMin, float BeamMax, float Draught, float DraughtMin, float DraughtMax)
+{
+    /// <summary>A design with both sliders at zero, as OpenUAD's own designs are.</summary>
+    public static HullShape Neutral(PartSpec hull) =>
+        new(0f, hull.BeamMin, hull.BeamMax, 0f, hull.DraughtMin, hull.DraughtMax);
+}
+
 /// <summary>
 /// The game's stat table. Parts carry stat values; a ship's total for a stat combines its parts' values with the
 /// stat's operation, and effects turn those totals into multipliers.
 /// </summary>
 public sealed partial class ShipStatTable
 {
-    /// <summary>Stats whose effects follow the hull's beam and draught rather than a total; not yet modelled, so neutral.</summary>
+    /// <summary>Stats whose effects follow the hull's beam and draught sliders rather than a total.</summary>
     private static readonly HashSet<string> HullShapeStats = new(StringComparer.Ordinal) { "beam", "draught" };
     private readonly Dictionary<string, ShipStatDefinition> _stats = new(StringComparer.Ordinal);
 
@@ -61,18 +69,28 @@ public sealed partial class ShipStatTable
     /// <summary>
     /// The multiplier for an effect: each stat that drives it maps its total from 0..100 onto the effect's two
     /// percentages (the total clamped to 0..200 first), and the resulting factors multiply. 1 when nothing drives it.
+    /// Beam and draught instead map the slider's place in the hull's range, unclamped; without a
+    /// <paramref name="shape"/>, or for a hull with no range, they are neutral.
     /// </summary>
-    public float Effect(string effect, Func<string, float> total)
+    public float Effect(string effect, Func<string, float> total, HullShape? shape = null)
     {
         float product = 1f;
         foreach (var stat in _stats.Values)
         {
-            if (HullShapeStats.Contains(stat.Name)) continue;
+            bool hullShape = HullShapeStats.Contains(stat.Name);
+            float? position = null;
+            if (hullShape)
+            {
+                if (shape is not { } s) continue;
+                var (value, min, max) = stat.Name == "beam" ? (s.Beam, s.BeamMin, s.BeamMax) : (s.Draught, s.DraughtMin, s.DraughtMax);
+                if (!(max > min) || !float.IsFinite(value)) continue;
+                position = (value - min) / (max - min);
+            }
             foreach (var e in stat.Effects)
             {
                 if (e.Effect != effect) continue;
-                float value = Math.Clamp(total(stat.Name), 0f, 200f);
-                float percent = Math.Clamp(e.AtZero + (e.AtHundred - e.AtZero) * value / 100f, -99.99f, 3000f);
+                float fraction = position ?? Math.Clamp(total(stat.Name), 0f, 200f) / 100f;
+                float percent = Math.Clamp(e.AtZero + (e.AtHundred - e.AtZero) * fraction, -99.99f, 3000f);
                 product *= 1f + percent / 100f;
             }
         }
@@ -83,10 +101,11 @@ public sealed partial class ShipStatTable
     /// How far away a ship can be seen, in metres: its parts' summed <c>vis</c>, scaled by the <c>vis_mod</c> effect and
     /// by its tonnage across the hull's range (0.9 at the lightest to 1.05 at the heaviest).
     /// </summary>
-    public float Visibility(IReadOnlyList<IReadOnlyDictionary<string, float>> parts, float tonnage, float tonnageMin, float tonnageMax)
+    public float Visibility(IReadOnlyList<IReadOnlyDictionary<string, float>> parts, float tonnage, float tonnageMin, float tonnageMax,
+        HullShape? shape = null)
     {
         float size = tonnageMax > tonnageMin ? 0.9f + (tonnage - tonnageMin) / (tonnageMax - tonnageMin) * 0.15f : 1f;
-        return Total("vis", parts) * Effect("vis_mod", stat => Total(stat, parts)) * size;
+        return Total("vis", parts) * Effect("vis_mod", stat => Total(stat, parts), shape) * size;
     }
 
     /// <summary>How far beyond a target's own visibility a ship sees, in metres: summed <c>spot</c> plus the best <c>tspot</c>.</summary>
