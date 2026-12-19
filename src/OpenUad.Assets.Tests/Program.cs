@@ -519,6 +519,14 @@ internal static class Program
         var data = VanillaAssetsDataLoader.LoadFromInstall(UadInstallLocator.DefaultSteamPath);
         Assert(data.Tables.Count >= 25, $"Expected >= 25 vanilla tables, got {data.Tables.Count}");
         Assert(data.Params.Count >= 500, $"Expected >= 500 vanilla params, got {data.Params.Count}");
+        // The campaign map tables ship in the same resources file; a campaign needs both.
+        foreach (string map in new[] { "provinces", "ports" })
+        {
+            var table = data.GetTable(map);
+            Assert(table is not null && table.Rows.Count >= 300, $"Expected the {map} table, got {table?.Rows.Count ?? 0} rows");
+            Assert(table!.Rows.Keys.All(key => key.Length > 0 && !key.StartsWith('#') && !key.StartsWith('@')), $"{map} has a header or comment row");
+            Assert(!table.Rows.ContainsKey("default"), $"{map} kept its defaults row as a table row");
+        }
     }
 
     private static void TestModularHullAssembler()

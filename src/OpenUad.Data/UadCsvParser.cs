@@ -85,6 +85,12 @@ public static class UadCsvParser
         "governmentMod",
     };
 
+    /// <summary>
+    /// Campaign map tables that ship beside the queued tables in the game's resources and are keyed by name, the
+    /// same way the community override loader reads them.
+    /// </summary>
+    public static readonly IReadOnlyList<string> CampaignMapTables = new[] { "provinces", "ports" };
+
     public static readonly IReadOnlyDictionary<string, TafTableSpec> TafTables =
         new Dictionary<string, TafTableSpec>(StringComparer.Ordinal)
         {

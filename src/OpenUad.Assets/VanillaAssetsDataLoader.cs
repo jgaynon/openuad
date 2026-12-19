@@ -34,6 +34,14 @@ public static class VanillaAssetsDataLoader
                 tables[tableName] = parsed;
                 diagnostics.AddRange(parsed.Diagnostics);
             }
+            foreach (string tableName in UadCsvParser.CampaignMapTables)
+            {
+                byte[]? bytes = reader.TryReadTextAssetBytes(tableName);
+                if (bytes is null) continue;
+                var parsed = UadCsvParser.ParseTaf(tableName, bytes, tableName + ".csv");
+                tables[tableName] = parsed;
+                diagnostics.AddRange(parsed.Diagnostics);
+            }
         }
 
         var applied = new List<string>();
