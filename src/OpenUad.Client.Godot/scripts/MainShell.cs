@@ -59,6 +59,12 @@ public partial class MainShell : Control
     private HSlider _displacementSlider = null!;
     private HSlider _speedSlider = null!;
     private HSlider _beltSlider = null!;
+    private HSlider _rangeSlider = null!;
+    private HSlider _bulkheadsSlider = null!;
+    private HSlider _quartersSlider = null!;
+    private Label _designHeader = null!;
+    private static readonly string[] LevelNames = { "Very Low", "Low", "Medium", "High", "Very High" };
+    private static readonly string[] QuarterNames = { "Cramped", "Standard", "Spacious" };
     private Node3D _shipRoot = null!;
     private Camera3D _previewCamera = null!;
     private float _cameraAngle = 0.6f;
@@ -615,6 +621,22 @@ public partial class MainShell : Control
         _beltSlider.ValueChanged += _ => RefreshDesignerStats();
         controls.AddChild(_beltSlider);
 
+        // The game's characteristics: operating range, bulkheads and crew quarters, each a named step.
+        HSlider Step(string title, string[] names, int start)
+        {
+            var label = new Label();
+            var slider = new HSlider { MinValue = 0, MaxValue = names.Length - 1, Step = 1, Value = start, TickCount = names.Length, TicksOnBorders = true };
+            void Show() => label.Text = $"{title}: {names[(int)slider.Value]}";
+            slider.ValueChanged += _ => { Show(); RefreshDesignerStats(); };
+            Show();
+            controls.AddChild(label);
+            controls.AddChild(slider);
+            return slider;
+        }
+        _rangeSlider = Step("Range", LevelNames, 2);
+        _bulkheadsSlider = Step("Bulkheads", LevelNames, 2);
+        _quartersSlider = Step("Quarters", QuarterNames, 1);
+
         _addToFleetButton = new Button { Text = "Order ship", Disabled = true };
         _addToFleetButton.Pressed += OrderConstructorDesign;
         controls.AddChild(_addToFleetButton);
@@ -633,7 +655,22 @@ public partial class MainShell : Control
         };
         var vp = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
         vpContainer.AddChild(vp);
-        split.AddChild(vpContainer);
+        // Weight and cost over the view, as the game's designer shows them.
+        _designHeader = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AnchorLeft = 0f, AnchorRight = 1f, OffsetTop = 8f,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _designHeader.AddThemeFontSizeOverride("font_size", 24);
+        _designHeader.AddThemeColorOverride("font_color", Colors.White);
+        _designHeader.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.85f));
+        _designHeader.AddThemeConstantOverride("outline_size", 6);
+        var viewStack = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
+        vpContainer.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        viewStack.AddChild(vpContainer);
+        viewStack.AddChild(_designHeader);
+        split.AddChild(viewStack);
 
         SeaScene.AddTo(vp, 20000f, 900f);
         _previewCamera = new Camera3D { Position = new Vector3(22, 9, 14), Far = 8000f };
@@ -675,7 +712,7 @@ public partial class MainShell : Control
     {
         if (_ship is null) return;
         var design = OutfittedDesign.Fit(_ship, (float)_displacementSlider.Value, OutfittedDesign.DefaultSpeed(_ship.Hull, _shipCatalog),
-            TechFor(_ship.Hull), _shipCatalog, _sim.Params);
+            TechFor(_ship.Hull), _shipCatalog, _sim.Params, WithCharacteristics);
         _speedSlider.SetValueNoSignal(design.DesignSpeedKnots);
         _beltSlider.SetValueNoSignal(design.Armor.BeltInches);
     }
@@ -792,8 +829,16 @@ public partial class MainShell : Control
     }
 
     private ShipBlueprint ConstructorBlueprint(OutfittedShip ship) =>
-        OutfittedDesign.ToBlueprint(ship, (float)_displacementSlider.Value, (float)_speedSlider.Value,
-            OutfittedDesign.ArmorFor((float)_beltSlider.Value), TechFor(ship.Hull));
+        WithCharacteristics(OutfittedDesign.ToBlueprint(ship, (float)_displacementSlider.Value, (float)_speedSlider.Value,
+            OutfittedDesign.ArmorFor((float)_beltSlider.Value), TechFor(ship.Hull)));
+
+    /// <summary>The constructor's range, bulkheads and quarters choices applied to a design.</summary>
+    private ShipBlueprint WithCharacteristics(ShipBlueprint design) => design with
+    {
+        OperatingRange = (int)_rangeSlider.Value,
+        Survivability = (int)_bulkheadsSlider.Value,
+        Quarters = (int)_quartersSlider.Value,
+    };
 
     private void RefreshDesignerStats()
     {
@@ -806,17 +851,18 @@ public partial class MainShell : Control
         }
         else if (_shipCatalog.Parts.ContainsKey("bb_demo_hull"))
         {
-            bp = new ShipBlueprint("Demo ship", "bb_demo_hull", (float)_displacementSlider.Value,
+            bp = WithCharacteristics(new ShipBlueprint("Demo ship", "bb_demo_hull", (float)_displacementSlider.Value,
                 (float)_speedSlider.Value, OutfittedDesign.ArmorFor((float)_beltSlider.Value), new[] { "main_engine_1" }, new[]
             {
                 new PlacedPart("bb_demo_hull/1", "turret_12in"),
                 new PlacedPart("bb_demo_hull/2", "turret_12in"),
                 new PlacedPart("bb_demo_hull/3", "funnel_main"),
-            });
+            }));
         }
         else
         {
             _designerStats.Text = "Select a hull to see its weights and cost.";
+            _designHeader.Text = "";
             return;
         }
 
@@ -855,5 +901,8 @@ public partial class MainShell : Control
             }
         }
         _designerStats.Text = string.Join("\n", lines);
+        float used = bp.TargetDisplacementTons > 0f ? res.TotalWeightTons / bp.TargetDisplacementTons : 0f;
+        _designHeader.Text = $"Weight: {res.TotalWeightTons:N0} / {bp.TargetDisplacementTons:N0} t ({used:P0})\nCost: ${res.TotalCost:N0}";
+        _designHeader.AddThemeColorOverride("font_color", res.RemainingTonnage < 0f ? new Color(1f, 0.35f, 0.3f) : Colors.White);
     }
 }

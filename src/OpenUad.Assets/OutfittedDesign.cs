@@ -71,10 +71,16 @@ public static class OutfittedDesign
             : 20f;
 
     /// <summary>The thickest armour, then the highest speed at or below <paramref name="speedKnots"/>, that keeps the design within its displacement.</summary>
-    public static ShipBlueprint Fit(OutfittedShip ship, float tonnage, float speedKnots, DesignTech tech, ShipCatalog catalog, ParamStore parameters)
+    /// <param name="characteristics">Applies choices the fit keeps fixed, such as range, bulkheads and quarters.</param>
+    public static ShipBlueprint Fit(OutfittedShip ship, float tonnage, float speedKnots, DesignTech tech, ShipCatalog catalog, ParamStore parameters,
+        Func<ShipBlueprint, ShipBlueprint>? characteristics = null)
     {
         float limit = ship.Hull.Params.ShipType switch { "bb" => 14f, "bc" => 10f, "ca" => 6f, "cl" => 3f, _ => 0f };
-        ShipBlueprint Design(float belt, float speed) => ToBlueprint(ship, tonnage, speed, ArmorFor(belt), tech);
+        ShipBlueprint Design(float belt, float speed)
+        {
+            var design = ToBlueprint(ship, tonnage, speed, ArmorFor(belt), tech);
+            return characteristics is null ? design : characteristics(design);
+        }
         bool Fits(ShipBlueprint b) => ShipDesignEvaluator.Evaluate(b, catalog, parameters).RemainingTonnage >= 0f;
 
         // Give up speed only while less than half the usual armour fits.
