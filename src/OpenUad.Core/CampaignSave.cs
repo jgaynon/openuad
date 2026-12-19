@@ -84,6 +84,12 @@ public sealed record SavedVesselState(SavedVesselStatus Status, string? TaskForc
     public float ConstructionFlawPercent { get; init; }
     public float? ConstructionTechnologyFactor { get; init; }
     public int? CommissioningCrewRequired { get; init; }
+    /// <summary>The campaign role the ship was given (0 in being, 1 sea control, 2 limited, 3 invade, 4 protect, 5 defend).</summary>
+    public int? Role { get; init; }
+    /// <summary>Estimated price of the ship's design, from which its upkeep and monthly build cost follow.</summary>
+    public float? DesignCost { get; init; }
+    /// <summary>Upkeep left after the maintenance reductions of the design's technologies.</summary>
+    public float? MaintenanceTechFactor { get; init; }
 }
 
 public sealed record CampaignWorldPoint(float X, float Y, float Z);
@@ -295,6 +301,7 @@ public static class CampaignSave
                             Fuel = At(row, 78) as float?,
                             FuelReplenished = At(row, 79) as float?,
                             AmmunitionReplenished = At(row, 37) as float?,
+                            Role = Integer(At(row, 41)),
                             ConstructionFlawPercent = ReadPercentEffects(At(row, 27)).GetValueOrDefault("build"),
                         }
                         : null

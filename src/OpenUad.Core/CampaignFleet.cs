@@ -106,6 +106,9 @@ public static class CampaignFleet
                 {
                     ConstructionTechnologyFactor = ConstructionTechnologyMultiplier(ship, data),
                     CommissioningCrewRequired = EstimateCommissioningCrew(saved, state, catalog, data.Params),
+                    MaintenanceTechFactor = MaintenanceTechnologyMultiplier(ship, data),
+                    DesignCost = EvaluateDesign(saved, ship, catalog, data)?.TotalCost is > 0f and var cost && float.IsFinite(cost)
+                        ? cost : null,
                 } }
             : ship;
     }
@@ -123,11 +126,22 @@ public static class CampaignFleet
     }
 
     /// <summary>Construction reduction for the technologies retained on this design, including its flaws.</summary>
-    public static float? ConstructionTechnologyMultiplier(FleetShip ship, LoadedGameData data)
+    public static float? ConstructionTechnologyMultiplier(FleetShip ship, LoadedGameData data) =>
+        ship.ImportedState is { } state && DesignTechnologySum(ship, data, "build") is float reduction
+            ? MathF.Max(0f, 1f - (reduction + state.ConstructionFlawPercent) / 100f) : null;
+
+    /// <summary>Upkeep left after the maintenance reductions of the design's technologies.</summary>
+    public static float? MaintenanceTechnologyMultiplier(FleetShip ship, LoadedGameData data) =>
+        DesignTechnologySum(ship, data, "maintenance_tech") is float reduction ? MathF.Max(0f, 1f - reduction / 100f) : null;
+
+    /// <summary>
+    /// The total of one effect over the technologies saved with the design, counting a component's technology only
+    /// when the design fits that component.
+    /// </summary>
+    private static float? DesignTechnologySum(FleetShip ship, LoadedGameData data, string effect)
     {
-        if (ship.ImportedDesignInputs is not { } design || ship.ImportedState is not { } state ||
-            data.GetTable("technologies") is not { } technologies) return null;
-        float reduction = state.ConstructionFlawPercent;
+        if (ship.ImportedDesignInputs is not { } design || data.GetTable("technologies") is not { } technologies) return null;
+        float total = 0f;
         foreach (string id in design.Technologies.Distinct(StringComparer.Ordinal))
         {
             string? effects = technologies.GetCell(id, "effect");
@@ -135,9 +149,9 @@ public static class CampaignFleet
             string? component = technologies.GetCell(id, "component")?.Trim();
             if (!string.IsNullOrEmpty(component) && !design.Components.Values.Contains(component, StringComparer.Ordinal))
                 continue;
-            reduction += PartParams.ParseStats(effects ?? "").GetValueOrDefault("build");
+            total += PartParams.ParseStats(effects ?? "").GetValueOrDefault(effect);
         }
-        return MathF.Max(0f, 1f - reduction / 100f);
+        return total;
     }
 
     private static float? ConstructionDisplacement(SavedShip ship, ShipCatalog catalog)
@@ -157,7 +171,11 @@ public static class CampaignFleet
     /// Diagnostic weight using the current design model. Gun marks, the detailed armour layout and the
     /// citadel are approximated. Campaign advancement does not use this estimate.
     /// </summary>
-    public static float? EstimateDesignWeight(SavedShip saved, FleetShip fleetShip, ShipCatalog catalog, LoadedGameData data)
+    public static float? EstimateDesignWeight(SavedShip saved, FleetShip fleetShip, ShipCatalog catalog, LoadedGameData data) =>
+        EvaluateDesign(saved, fleetShip, catalog, data)?.TotalWeightTons is > 0f and var weight && float.IsFinite(weight) ? weight : null;
+
+    /// <summary>The saved design run through the designer's weight and price sheet, when its inputs were all saved.</summary>
+    private static ShipEvaluationResult? EvaluateDesign(SavedShip saved, FleetShip fleetShip, ShipCatalog catalog, LoadedGameData data)
     {
         if (saved.DesignInputs is not
             { SpeedMetersPerSecond: > 0f and var speed, OperatingRange: int range, Survivability: int survivability,
@@ -178,8 +196,7 @@ public static class CampaignFleet
             Survivability = survivability,
             Quarters = quarters,
         };
-        var weight = ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params).TotalWeightTons;
-        return float.IsFinite(weight) && weight > 0 ? weight : null;
+        return ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params);
     }
 
     /// <summary>All readable ships of a nation as fleet ships, skipping ones the catalog cannot describe.</summary>

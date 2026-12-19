@@ -109,6 +109,8 @@ public static class EconomyEngine
                 : 0;
         }
 
+        var ships = nation.ImportedEconomy is null ? null : ImportedShipExpenses(nation, parameters);
+
         return new EconomyBreakdown(
             MonthlyBudget: effectiveBudget,
             TechExpense: techExp,
@@ -116,10 +118,10 @@ public static class EconomyEngine
             TrainingExpense: trainExp,
             ShipyardExpense: yardExp,
             TransportExpense: trExp,
-            ShipMaintenanceExpense: nation.ShipMaintenanceExpense,
-            ShipBuildingExpense: nation.ShipBuildingExpense,
+            ShipMaintenanceExpense: ships?.Maintenance ?? nation.ShipMaintenanceExpense,
+            ShipBuildingExpense: ships?.Building ?? nation.ShipBuildingExpense,
             ShipRepairExpense: nation.ShipRepairExpense,
-            ShipCommissioningExpense: nation.ShipCommissioningExpense,
+            ShipCommissioningExpense: ships?.Commissioning ?? nation.ShipCommissioningExpense,
             ShipRefitExpense: nation.ShipRefitExpense,
             AmmunitionExpense: nation.AmmunitionExpense,
             FuelExpense: nation.FuelExpense);
@@ -142,6 +144,69 @@ public static class EconomyEngine
         double poolLimit = parameters.GetFloat("crew_pool_max_ratio", 5f) * fleetCrew;
         double poolShare = poolLimit > 0 ? Math.Clamp(crewPool / poolLimit, 0, 1) : crewPool > 0 ? 1 : 0;
         return (crewPool * Lerp(1, 0.05, poolShare) + fleetCrew) * parameters.GetFloat("crew_budget_cost_modifier", 10f);
+    }
+
+    /// <summary>
+    /// Monthly upkeep, construction and commissioning of an imported nation's ships, from each design's price. Upkeep
+    /// follows the ship's role and readiness, with a running cost at sea; building pays the price spread over the
+    /// unhindered build time, and both are raised while the yards are over capacity. Ships without a price are left out.
+    /// </summary>
+    private static (double Maintenance, double Building, double Commissioning)? ImportedShipExpenses(
+        NationState nation, ParamStore parameters)
+    {
+        float penalty = nation.ImportedSurfaceShipyardLoad is float load && nation.ImportedConstructionCapacity is >= 0f and var capacity
+            ? CampaignSimulation.ConstructionPenalty(load, capacity) : 1f;
+        float upkeepRate = parameters.GetFloat("ship_maintenance", 0.05f);
+        double maintenance = 0, building = 0, commissioning = 0;
+        foreach (var ship in nation.Fleet)
+        {
+            if (ship.IsSunk || ship.ImportedState is not { DesignCost: > 0f and var cost } state) continue;
+            bool paused = state.Status == SavedVesselStatus.Building && state.BuildPaused == true;
+            switch (state.Status)
+            {
+                case SavedVesselStatus.InPort or SavedVesselStatus.AtSea or SavedVesselStatus.Refitting or
+                    SavedVesselStatus.Mothballed or SavedVesselStatus.LowCrew:
+                case SavedVesselStatus.Building when paused:
+                    double upkeep = upkeepRate * cost * (state.MaintenanceTechFactor ?? 1f) * penalty;
+                    if (state.Status is SavedVesselStatus.Mothballed or SavedVesselStatus.LowCrew)
+                        upkeep *= parameters.GetFloat("mothball_maintenance_cost_multiplier", 0.3f);
+                    else if (state.Status is not (SavedVesselStatus.Building or SavedVesselStatus.Refitting))
+                        upkeep *= RoleMaintenance(state.Role, parameters);
+                    if (paused) upkeep *= parameters.GetFloat("suspend_cost_multiplier", 0.3f);
+                    if (state.Status == SavedVesselStatus.AtSea)
+                        upkeep += cost * parameters.GetFloat("ship_movement_cost_turn", 0.0025f);
+                    maintenance += upkeep;
+                    break;
+                // As in the shipyard, only a build known to be running is paid for.
+                case SavedVesselStatus.Building when state.BuildPaused == false &&
+                    BaseConstructionMonths(state, parameters) is int months:
+                    building += cost / months * penalty;
+                    break;
+                case SavedVesselStatus.Commissioning when BaseConstructionMonths(state, parameters) is int months:
+                    commissioning += parameters.GetFloat("commissioning_cost_mult", 0.7f) * cost / months;
+                    break;
+            }
+        }
+        return (maintenance, building, commissioning);
+    }
+
+    private static float RoleMaintenance(int? role, ParamStore parameters) => role switch
+    {
+        1 => parameters.GetFloat("sea_control_maintenance_multiplier", 1.2f),
+        2 => parameters.GetFloat("limited_maintenance_multiplier", 0.5f),
+        3 => parameters.GetFloat("invade_role_maintenance_multiplier", 1.2f),
+        4 => parameters.GetFloat("protect_role_maintenance_multiplier", 1.2f),
+        5 => parameters.GetFloat("defend_maintenance_multiplier", 0.65f),
+        _ => 1f,
+    };
+
+    /// <summary>The build time of an imported ship before any capacity penalty, as the shipyard rounds it.</summary>
+    internal static int? BaseConstructionMonths(SavedVesselState state, ParamStore parameters)
+    {
+        if (state is not { ConstructionDisplacement: > 0f and var displacement, ConstructionTechnologyFactor: float technology })
+            return null;
+        float duration = (5f + MathF.Sqrt(displacement) * parameters.GetFloat("ship_construction_time_modifier", 1f) / 7f) * technology;
+        return float.IsFinite(duration) ? CampaignSimulation.RoundedMonths(duration) : null;
     }
 
     private static bool IsTrainedFleet(SavedVesselStatus status) => status is not (SavedVesselStatus.Building or

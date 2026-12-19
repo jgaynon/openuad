@@ -139,8 +139,8 @@ public sealed partial class CampaignSimulation
         };
     }
 
-    private static float ConstructionPenalty(float load, float capacity) =>
+    internal static float ConstructionPenalty(float load, float capacity) =>
         load <= capacity ? 1f : 1f + 2f * Math.Clamp(load / (2f * capacity), 0f, 1f);
 
-    private static int RoundedMonths(float months) => (int)Math.Clamp(MathF.Round(months), 1f, 120f);
+    internal static int RoundedMonths(float months) => (int)Math.Clamp(MathF.Round(months), 1f, 120f);
 }

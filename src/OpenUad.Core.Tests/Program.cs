@@ -20,6 +20,7 @@ internal static class Program
         Run("ResearchEngine computes 5-factor speed and fixes level >= 10 lexicographical prereq bug", TestResearchEngine);
         Run("EconomyEngine keeps single-source-of-truth expenses and applies AI difficulty multipliers", TestEconomyEngine);
         Run("Imported crew training charges the active fleet complement and the crew pool", TestImportedCrewTraining);
+        Run("Imported ships pay maintenance by role and status, and building and commissioning by month", TestImportedShipExpenses);
         Run("DiplomacyEngine reads literal-space peace_enemy_vp_ratio and clamps 0-turn cooldown when enabled", TestDiplomacyEngine);
         Run("CampaignSimulation runs 24 deterministic turns with fixed turn-12 duration and peace triggers", Test24TurnSimulation);
         Run("CampaignFactory bootstraps full synthetic campaign from CSV tables and runs 12 turns", TestCampaignFactorySynthetic);
@@ -175,6 +176,73 @@ internal static class Program
 
         nation.ImportedEconomy = nation.ImportedEconomy with { TrainingBudgetFraction = 0f };
         Assert(EconomyEngine.ComputeMonthlyBreakdown(nation, ps).TrainingExpense == 0, "no training budget, no charge");
+    }
+
+    private static void TestImportedShipExpenses()
+    {
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["ship_maintenance"] = "0.01",
+            ["ship_movement_cost_turn"] = "0.005",
+            ["sea_control_maintenance_multiplier"] = "1.2",
+            ["limited_maintenance_multiplier"] = "0.5",
+            ["mothball_maintenance_cost_multiplier"] = "0.2",
+            ["suspend_cost_multiplier"] = "0.15",
+            ["commissioning_cost_mult"] = "0.7",
+            ["ship_construction_time_modifier"] = "1",
+        });
+        var nation = new NationState("a", "A", isHuman: false, 0, 1e11)
+        {
+            ImportedEconomy = new SavedEconomyInputs(0, 0, 0f, 0f, 0f, 1f, 0f, 0f, false),
+            // The one active build of 4,900 t is twice capacity: work and upkeep cost the full penalty of 3 times.
+            ImportedConstructionCapacity = 2450f,
+        };
+        OpenUad.Core.Battle.FleetShip Costed(string name, SavedVesselStatus status, int role, float? cost = 1e6f, bool paused = false) =>
+            FleetBattleTests.Ship(name, 0, 12f, 1f, 10f) with
+            {
+                ImportedState = new SavedVesselState(status, null, null, null, null, 50f, 0f)
+                {
+                    Role = role,
+                    DesignCost = cost,
+                    MaintenanceTechFactor = 0.9f,
+                    BuildPaused = paused,
+                    // 5 + sqrt(4900) / 7 = 15 months to build.
+                    ConstructionDisplacement = 4900f,
+                    ConstructionTechnologyFactor = 1f,
+                },
+            };
+        nation.Fleet.Add(Costed("sea control at sea", SavedVesselStatus.AtSea, 1));
+        nation.Fleet.Add(Costed("limited in port", SavedVesselStatus.InPort, 2));
+        nation.Fleet.Add(Costed("mothballed", SavedVesselStatus.Mothballed, 1));
+        nation.Fleet.Add(Costed("building", SavedVesselStatus.Building, 1));
+        nation.Fleet.Add(Costed("paused", SavedVesselStatus.Building, 1, paused: true));
+        nation.Fleet.Add(Costed("commissioning", SavedVesselStatus.Commissioning, 1));
+        nation.Fleet.Add(Costed("uncosted", SavedVesselStatus.AtSea, 1, cost: null));
+        nation.Fleet.Add(Costed("sunk", SavedVesselStatus.AtSea, 1) with { IsSunk = true });
+
+        var bd = EconomyEngine.ComputeMonthlyBreakdown(nation, ps);
+        double upkeep = 0.9 * 0.01 * 1e6 * 3;
+        double maintenance = upkeep * 1.2 + 1e6 * 0.005 + upkeep * 0.5 + upkeep * 0.2 + upkeep * 0.15;
+        Assert(Math.Abs(bd.ShipMaintenanceExpense - maintenance) < 0.01, $"maintenance {bd.ShipMaintenanceExpense:F3} vs {maintenance:F3}");
+        Assert(Math.Abs(bd.ShipBuildingExpense - 1e6 / 15 * 3) < 0.01, $"building {bd.ShipBuildingExpense:F3}");
+        Assert(Math.Abs(bd.ShipCommissioningExpense - 0.7 * 1e6 / 15) < 0.01, $"commissioning {bd.ShipCommissioningExpense:F3}");
+
+        // A yard with no capacity at all still works, at the full penalty.
+        nation.ImportedConstructionCapacity = 0f;
+        Assert(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(nation, ps).ShipBuildingExpense - 1e6 / 15 * 3) < 0.01, "zero capacity");
+
+        // A build that may or may not be paused is not charged, and leaves the yard's load, so its penalty, unknown.
+        nation.Fleet.Add(Costed("pause unknown", SavedVesselStatus.Building, 1) with
+        {
+            ImportedState = Costed("x", SavedVesselStatus.Building, 1).ImportedState! with { BuildPaused = null },
+        });
+        Assert(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(nation, ps).ShipBuildingExpense - 1e6 / 15) < 0.01, "unknown pause");
+        nation.Fleet.RemoveAt(nation.Fleet.Count - 1);
+
+        // Nations that were not imported keep the expenses the campaign sets for them.
+        var own = new NationState("b", "B", isHuman: false, 0, 1e11) { ShipMaintenanceExpense = 123 };
+        own.Fleet.AddRange(nation.Fleet);
+        Assert(EconomyEngine.ComputeMonthlyBreakdown(own, ps).ShipMaintenanceExpense == 123, "own campaigns unchanged");
     }
 
     private static void TestDiplomacyEngine()
