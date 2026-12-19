@@ -19,7 +19,8 @@ public sealed partial class BattleView : HSplitContainer
     private const int MaxEffects = 300, MaxShells = 512, MaxTicksPerFrame = 64;
     private const float SinkSeconds = 60f, ShipDistance = 420f, MaxSkipSeconds = 4 * 3600f;
     private bool _skipEffects;
-    private static readonly float[] Speeds = { 1f, 4f, 16f };
+    // The original offers the same steps of time compression.
+    private static readonly float[] Speeds = { 1f, 2f, 3f, 5f, 10f, 30f };
 
     private readonly LoadedGameData _data;
     private readonly ParamStore _params;

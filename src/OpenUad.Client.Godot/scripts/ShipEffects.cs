@@ -146,12 +146,12 @@ public static class ShipEffects
             // Kelvin arms leave at about 19.5 degrees.
             float arm = half_beam * 0.6 + behind * 0.354;
             float d = (across - arm) / (2.0 + behind * 0.03);
-            float arms = exp(-d * d) * pow(1.0 - age, 1.5) * 0.6;
+            float arms = exp(-d * d) * pow(1.0 - age, 2.0) * 0.4;
             float f = max(centre, arms) * strength;
             float a = clamp(f * (foam(sea) * 1.8 - 0.45), 0.0, 1.0);
             if (a <= 0.003) discard;
             ALBEDO = vec3(0.86, 0.91, 0.93);
-            ALPHA = a * 0.75;
+            ALPHA = a * 0.55;
             ROUGHNESS = 0.9;
         }
         """;
