@@ -45,6 +45,24 @@ public sealed record DesignTech
     public float Reduce(string effect) => Math.Max(0f, 1f - 0.01f * Effects.GetValueOrDefault(effect));
     /// <summary>The largest single value of an effect (the game's <c>TechMax</c>).</summary>
     public IReadOnlyDictionary<string, float> Maxima { get; init; } = new Dictionary<string, float>();
+    /// <summary>
+    /// The mark of guns of a calibre: the highest <c>gun(calibre;mark)</c> among the technologies, or 1 when none names
+    /// that calibre.
+    /// </summary>
+    public int GunGrade(float caliberInch)
+    {
+        float best = -1f;
+        foreach (var (key, value) in Maxima)
+        {
+            if (!key.StartsWith("gun;", StringComparison.Ordinal) ||
+                !float.TryParse(key.AsSpan(4), NumberStyles.Float, CultureInfo.InvariantCulture, out float caliber) || caliber != caliberInch) continue;
+            best = Math.Max(best, value);
+        }
+        return best < 0f ? 1 : Math.Clamp((int)best, 1, 5);
+    }
+
+    /// <summary>The weight multiplier for parts of a type, from <c>weight(type;percent)</c>.</summary>
+    public float PartWeight(string partType) => 1f - 0.01f * Effects.GetValueOrDefault("weight;" + partType);
     /// <summary>The price multiplier for parts of a type, from <c>cost(type;percent)</c>.</summary>
     public float PartCost(string partType) => 1f - 0.01f * Effects.GetValueOrDefault("cost;" + partType);
 
@@ -416,13 +434,14 @@ public static class ShipWeightModel
                     break;
                 case "torpedo":
                     if (catalog.TorpedoTubes.TryGetValue(part.Name, out var tube))
-                        Add("torpedo", part, ShipMaterial.Torpedo, tube.BaseWeight * TorpedoTubeRow.At(tube.Weight, placed.Grade),
+                        Add("torpedo", part, ShipMaterial.Torpedo, tube.BaseWeight * TorpedoTubeRow.At(tube.Weight, placed.Grade) * tech.PartWeight(part.Type),
                             tube.BaseCost * TorpedoTubeRow.At(tube.Cost, placed.Grade) * tech.PartCost(part.Type));
                     break;
                 default:
-                    if (part.Type == "tower_main") mainTower = part.Weight;
-                    else if (part.Type == "tower_sec") otherTower = part.Weight;
-                    float raw = 1.25f * Math.Max(0f, part.Weight);
+                    float partWeight = part.Weight * tech.PartWeight(part.Type);
+                    if (part.Type == "tower_main") mainTower = partWeight;
+                    else if (part.Type == "tower_sec") otherTower = partWeight;
+                    float raw = 1.25f * Math.Max(0f, partWeight);
                     if (part.Type == "barbette" && placed.CarriesGun)
                         raw += armor.BarbetteInches * 25.4f * p.GetFloat("w_super_barbette", 0.01f) * Math.Max(0f, part.Weight);
                     rows.Add(new WeightRow("part", part.Name, ShipMaterial.Raw, raw, Math.Max(0f, part.Cost) * tech.PartCost(part.Type) * 1.9f));
@@ -447,7 +466,7 @@ public static class ShipWeightModel
         if (!catalog.Guns.TryGetValue(key, out var gun)) return;
         int barrels = placed.BarrelsOverride ?? part.Barrels;
         bool casemate = part.MountPoints.Contains("casemate");
-        float turret = TurretWeight(gun, barrels, casemate, placed.WeightModifier, p);
+        float turret = TurretWeight(gun, barrels, casemate, placed.WeightModifier, p) * tech.PartWeight(part.Type);
         float gunCost = GunCost(gun.CaliberInch, casemate, tech, p);
         add("turret", part, ShipMaterial.Turret, turret, gunCost);
         add("turret_barrels", part, ShipMaterial.Barrel, barrels * gun.Mark(placed.Grade).BarrelWeight * placed.WeightModifier, gunCost);

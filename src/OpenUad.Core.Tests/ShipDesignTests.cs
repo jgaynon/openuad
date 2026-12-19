@@ -184,8 +184,8 @@ internal static class ShipDesignTests
     {
         const string csv = "@name,type,year,effect,component\n"
             + "default,,,,\n"
-            + "r1,gun_mech,1890,\"cost(gun;-30), cost(hull;-20), shell_cost(-50), he_cost(-20), armor_c(-10), fuel_c(-100), anti_torp_weight(-40), tech_gun_length_limit(5)\"\n"
-            + "r2,gun_mech,1900,\"tech_gun_length_limit(10), cost(funnel;10)\"\n"
+            + "r1,gun_mech,1890,\"cost(gun;-30), cost(hull;-20), shell_cost(-50), he_cost(-20), armor_c(-10), fuel_c(-100), anti_torp_weight(-40), tech_gun_length_limit(5), weight(gun;-20), weight(funnel;50), gun(12;3)\"\n"
+            + "r2,gun_mech,1900,\"tech_gun_length_limit(10), cost(funnel;10), gun(12;2), gun(12.0;4)\"\n"
             + "c1,gun_mech,1950,\"cost(gun;-1000)\",comp_a\n"
             + "c2,armor_quality,1890,\"armor_c(-20)\",comp_b\n";
         var table = UadCsvParser.ParseVanilla("technologies", System.Text.Encoding.UTF8.GetBytes(csv), "technologies.csv");
@@ -247,6 +247,11 @@ internal static class ShipDesignTests
             "turret armour price");
         Near(5_200_000f * 0.9f * 1.9f, rich.Single(r => r.Part == "funnel").Cost, "part price");
         Near(2f, PerTon(rich, "op_range") / PerTon(plain, "op_range"), "fuel price");
+        Near(1.2f, Row(rich, "turret").Weight / Row(plain, "turret").Weight, "gun weight technology");
+        Near(1100f * 0.5f, rich.Single(r => r.Part == "funnel").Weight, "part weight technology");
+        Near(1f, Row(rich, "turret_barrels").Weight / Row(plain, "turret_barrels").Weight, "barrels keep their weight");
+        Near(1.2f, Row(rich, "armor_turret").Weight / Row(plain, "armor_turret").Weight, "turret armour follows the turret once");
+        True(tech.GunGrade(12f) == 4 && tech.GunGrade(11f) == 1, "the highest gun mark of a calibre, however it is written");
         True(plain.All(r => r.Name != "antitorpedo"), "no anti-torpedo weight without its technology");
         Near(0.05882353f * 60000f * 0.4f, Row(rich, "antitorpedo").Weight, "anti-torpedo weight");
         Near(Lerp(8f, 16f, 0.6f), Row(rich, "antitorpedo").Cost / (Row(rich, "antitorpedo").Weight * ShipWeightModel.MaterialPrice(ShipMaterial.AntiTorp, Shipped) * Hull.CostMod),

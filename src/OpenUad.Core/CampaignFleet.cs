@@ -185,12 +185,17 @@ public static class CampaignFleet
             saved.Parts.Any(part => !catalog.Parts.ContainsKey(part.Name)))
             return null;
 
+        var tech = inputs.Technologies.Count > 0
+            ? DesignTech.FromTechnologies(data, inputs.Technologies, inputs.Components.Values)
+            : DesignTech.ForYear(data, saved.YearBuilt);
         var fittings = saved.Parts.Where(part => part.Name != saved.HullDesign)
-            .Select((part, index) => new PlacedPart(index.ToString(CultureInfo.InvariantCulture), part.Name)).ToArray();
+            .Select((part, index) => new PlacedPart(index.ToString(CultureInfo.InvariantCulture), part.Name)
+                { Grade = catalog.Parts[part.Name].Type == "gun" ? tech.GunGrade(catalog.Parts[part.Name].CaliberInches) : 1 })
+            .ToArray();
         var blueprint = new ShipBlueprint(saved.Name, saved.HullDesign, displacement, speed / 0.514444f,
             fleetShip.Spec.Armor, inputs.Components.Values.ToArray(), fittings)
         {
-            Tech = inputs.Technologies.Count > 0 ? DesignTech.FromTechnologies(data, inputs.Technologies, inputs.Components.Values) : DesignTech.ForYear(data, saved.YearBuilt),
+            Tech = tech,
             CitadelLength = saved.Length * 0.6f,
             OperatingRange = range,
             Survivability = survivability,
