@@ -28,14 +28,21 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 04bc5f0 | Technology lengthens smoke screens |
 | 87de7a6 | Damage section map with structure and float figures for the commanded ship |
 | c15aa0b | Gun list by calibre with ammunition left and guns ready |
+| 4b93af1 | Side-on dockyard view in the ship designer |
+| 61d70ba | Belt and deck technologies, inner armour layers and saved bow and stern thicknesses |
+| 00e1e2a | Imported designs get per-hull citadel, bow and stern shares from their funnel and main turret positions |
+| ac7fe29 | Widened bores move gun weights toward the next calibre; barbette technologies lighten only large guns |
+| c56bf48 | Mines, minesweeping gear and depth charges add tons and price; component choice weights no longer count as tons; campaign ships pay no crew training cost |
+| a7b8cfa | Imported torpedo tubes use the technology's torpedo mark |
+| c1be767 | Technology shortens the smoke cooldown |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
-Design parity against 400 imported China designs (ours / original, by material weight): part rows 1.00, survivability 1.00, anti-torpedo 1.00, fuel 0.99, hull 0.98, torpedo 0.98, armour 0.93, engine 0.92, turret 0.90, ammunition 0.87, barrels 0.85. Whole-ship price 0.97.
+Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour, turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.916. Whole-ship price 0.998 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 138 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 143 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -60,16 +67,18 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Battle speeds follow the original's steps.
 - Ammunition AP/HE split keeps single precision like the original (a review suggested decimals; not adopted).
 - Per-gun saved armour is used by the designer's weight and price and by battle. Barbette protection follows calibre, not the main/secondary role.
+- Imported designs have no hull mesh in Core, so the citadel uses hull bounds of minus to plus half the saved length.
+- Default designs for a year carry no optional mines, minesweeping gear or depth charges.
+- Commissioning port choice already follows the original's rule (uniform draw among fitting ports); remaining differences are its random draw.
 - Design technology: a saved ship's technology list is used when present, minus components it does not carry. Otherwise a year-based list is used: every non-component technology of that year plus the newest component of each kind.
 
 ## Blockers
 
-- Smoke cooldown technology: the original calls an unresolved helper after reading the cooldown, so OpenUAD leaves the cooldown unscaled.
 - Smoke runs one screen per side; the original works per division, which OpenUAD does not model yet.
-- Design price: the remaining gun gap (turret 0.90, barrels 0.85, ammunition 0.87) is the saved bore change (diameter offset), which needs the original's calibre interpolation. Armour price is 0.84 of the original; the cause is not yet traced (the 121 ships without belt rows are unarmoured torpedo boats, as in the original).
+- Engine weight is 0.916 of the original with a per-ship spread (0.57 to 1.22). Several unknowns overlap (speed-limit branch, per-ship flaws, an engine-weight stat), so it is not implemented.
 
 ## Recommended next three tasks
 
 1. Divisions in battle (formations, and smoke per division), the largest remaining battle gap in the research repo's parity backlog (`ROADMAP.md`).
-2. Model the saved bore change (calibre interpolation) to close the last gun weight and price gap, then trace the armour price gap.
-3. Constructor dockyard backdrop and side-on camera; then trace the armour price gap (0.84 of the original).
+2. Campaign fleet movement: route recalculation, arrival, fuel and mines.
+3. Trace the engine weight spread with a probe of the original's intermediate values.
