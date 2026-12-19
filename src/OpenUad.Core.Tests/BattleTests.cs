@@ -29,7 +29,7 @@ internal static class BattleTests
     private static void Close(double actual, double expected, double relTol = 1e-4, string msg = "")
     {
         double tol = relTol * Math.Max(1.0, Math.Abs(expected));
-        if (Math.Abs(actual - expected) > tol)
+        if (!(Math.Abs(actual - expected) <= tol))
             throw new Exception($"{msg}: expected {expected}, got {actual}");
     }
 
@@ -219,6 +219,12 @@ internal static class BattleTests
         yield return ("BattleSimulation only targets ships it has spotted", TestDetection);
         yield return ("A hidden ship that fires may reveal itself for a while", TestFiringReveals);
         yield return ("Smoke screens last, cool down and follow the ships that lay them", TestSmokeScreenLifetime);
+        yield return ("Ships form divisions of three or four of one type", TestDivisionsForm);
+        yield return ("Following distance scales with size, lengths and spread", TestFollowingDistance);
+        yield return ("Followers keep station astern and the leader keeps to the slowest ship", TestColumnFollowing);
+        yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
+        yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
+        yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
         yield return ("A target is behind smoke when the line of fire passes near a smoke ship", TestTargetBehindSmoke);
         yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
         yield return ("The hit chance breakdown lists the factors that make up the hit chance", TestHitChanceBreakdown);
@@ -774,7 +780,9 @@ internal static class BattleTests
         Assert(MathF.Abs(Angles.Delta(a.Heading - 90f)) < 1f, $"Manual helm should hold 90 degrees, got {a.Heading}");
         Assert(MathF.Abs(a.SpeedKnots - 5f) < 0.5f, $"Manual helm should hold 5 knots, got {a.SpeedKnots}");
         // Automatic steering still runs for the other ships.
-        Assert(MathF.Abs(b.OrderedSpeedKnots - b.Spec.MaxSpeedKnots) < 1e-3f, "Unmanned ships still take automatic orders.");
+        // B leads C in one division, so it keeps a little below the division's speed.
+        float divisionSpeed = c.IsSunk ? b.Spec.MaxSpeedKnots : BattleSimulation.LeaderSpeedShare * sim.DivisionSpeedKnots(b.Division);
+        Assert(MathF.Abs(b.OrderedSpeedKnots - divisionSpeed) < 1e-3f, $"Unmanned ships still take automatic orders ({b.OrderedSpeedKnots} vs {divisionSpeed}).");
         a.OrderedTarget = b;
         sim.NextTick();
         Assert(a.Target == b, "A new target order takes effect on the next tick.");
@@ -985,6 +993,165 @@ internal static class BattleTests
     private static BattleShipSpec SmokeShip(string name, int side, bool smoke) =>
         Battleship(name, side, ShipType() with { CanLaySmoke = smoke }, 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>())
             with { VisibilityMeters = 6000f, SpottingMeters = 1000f };
+
+    private static void TestDivisionsForm()
+    {
+        var sizes = new HashSet<int>();
+        for (ulong seed = 1; seed <= 20; seed++)
+        {
+            var sim = new BattleSimulation(Rules(), seed) { AutoOrders = false };
+            var types = new[] { "dd", "bb", "dd", "dd", "dd", "bb", "dd", "dd", "dd" };
+            for (int i = 0; i < types.Length; i++) sim.AddShip(SmokeShip($"A{i}", 0, false) with { Type = ShipType(types[i]) }, i * 500f, 0f, 0f, 0f);
+            sim.AddShip(SmokeShip("B0", 1, false) with { Type = ShipType("dd") }, 0f, 9000f, 0f, 0f);
+            sim.AddShip(SmokeShip("B1", 1, false) with { Type = ShipType("dd") }, 500f, 9000f, 0f, 0f);
+            Assert(sim.Ships.All(s => s.Division.Ships.Contains(s)), "every ship sails in its own division");
+            foreach (var d in sim.Divisions)
+            {
+                sizes.Add(d.Size);
+                Assert(d.Size is 3 or 4, "a division takes three or four ships");
+                Assert(d.Ships.Count is > 0 and var c && c <= d.Size, "a division never takes more than its size");
+                Assert(d.Ships.All(s => s.Spec.Side == d.Side && s.Spec.Type.Name == d.Type), "a division holds ships of one side and type");
+                Assert(d.Ships.Zip(d.Ships.Skip(1)).All(p => p.First.Id < p.Second.Id), "ships keep the order they were added in");
+                var later = sim.Divisions.Where(o => o.Id > d.Id && o.Side == d.Side && o.Type == d.Type);
+                Assert(!later.Any() || d.Ships.Count == d.Size, "a new division of a type starts only when the last is full");
+            }
+            Assert(sim.Divisions.Count(d => d.Side == 1) == 1, "the other side's ships form their own division");
+            Assert(sim.Divisions.Sum(d => d.Ships.Count) == sim.Ships.Count, "every ship is in exactly one division");
+            var again = new BattleSimulation(Rules(), seed) { AutoOrders = false };
+            for (int i = 0; i < types.Length; i++) again.AddShip(SmokeShip($"A{i}", 0, false) with { Type = ShipType(types[i]) }, i * 500f, 0f, 0f, 0f);
+            Assert(again.Divisions.Select(d => d.Size).SequenceEqual(sim.Divisions.Where(d => d.Side == 0).Select(d => d.Size)), "the same seed forms the same divisions");
+        }
+        Assert(sizes.SetEquals(new[] { 3, 4 }), "both sizes occur");
+    }
+
+    private static void TestFollowingDistance()
+    {
+        var sim = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
+        var a = sim.AddShip(SmokeShip("A", 0, false) with { Tonnage = 20000f }, 0f, 0f, 0f, 0f);
+        var b = sim.AddShip(SmokeShip("B", 0, false) with { Tonnage = 70000f, Length = 300f }, 0f, -500f, 0f, 0f);
+        // Size ratio (20000 + 5000) / 25000 = 1, so the factor is 0.6 + 1.9 * 0.1 = 0.79; (200 + 200) * 0.55 + 100 = 320.
+        Close(BattleDivision.FollowingDistance(a, a, sim.Rules), 0.79 * 320.0, 1e-3, "normal spread");
+        Close(BattleDivision.FollowingDistance(a, a, sim.Rules, DivisionSpread.Close), 0.79 * 320.0 * 0.8, 1e-3, "close spread fallback");
+        Close(BattleDivision.FollowingDistance(a, a, sim.Rules, DivisionSpread.Far), 0.79 * 320.0 * 2.0, 1e-3, "far spread fallback");
+        // The follower's own size sets the factor: (70000 + 5000) / 25000 = 3, so 0.6 + 1.9 * 0.3 = 1.17.
+        Close(BattleDivision.FollowingDistance(b, a, sim.Rules), 1.17 * ((300.0 + 200.0) * 0.55 + 100.0), 1e-3, "the follower's tonnage and both lengths count");
+        var gap = RulesWith(("division_following_gap", "50"), ("spread_close", "0.5"));
+        Close(BattleDivision.FollowingDistance(a, a, gap, DivisionSpread.Close), 0.79 * 270.0 * 0.5, 1e-3, "the parameters replace the fallbacks");
+        var huge = sim.AddShip(SmokeShip("C", 0, false) with { Tonnage = 400000f }, 0f, -900f, 0f, 0f);
+        Close(BattleDivision.FollowingDistance(huge, a, sim.Rules), 2.5 * 320.0, 1e-3, "the size factor stops at its upper end");
+    }
+
+    private static void TestColumnFollowing()
+    {
+        var sim = new BattleSimulation(Rules(), 3ul);
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        var leader = sim.AddShip(SmokeShip("L", 0, false) with { Guns = armed, MaxSpeedKnots = 25f }, 0f, 0f, 0f, 18f);
+        var second = sim.AddShip(SmokeShip("M", 0, false) with { Guns = armed, MaxSpeedKnots = 20f }, 400f, -600f, 30f, 10f);
+        var third = sim.AddShip(SmokeShip("N", 0, false) with { Guns = armed, MaxSpeedKnots = 28f }, -300f, -1500f, 0f, 10f);
+        var other = sim.AddShip(SmokeShip("O", 0, false) with { Type = ShipType("dd"), Guns = armed, MaxSpeedKnots = 30f }, 3000f, 0f, 90f, 10f);
+        var foe = sim.AddShip(SmokeShip("F", 1, false) with { Guns = armed }, 0f, 80000f, 180f, 0f);
+        foreach (var s in sim.Ships) s.HoldFire = true;
+        Assert(leader.Division == second.Division && second.Division == third.Division && other.Division != leader.Division, "fixture: one division of three and one of another type");
+        Assert(leader.Division.Leader == leader && leader.Division.Ahead(second) == leader && leader.Division.Ahead(third) == second, "each follows the ship before it");
+        while (sim.Time < 900f) sim.NextTick();
+        Assert(sim.Winner is null, "fixture: the battle is still on");
+        Close(leader.OrderedSpeedKnots, 0.9 * 20.0, 1e-3, "the leader sails a little below the slowest ship");
+        foreach (var (ship, ahead) in new[] { (second, leader), (third, second) })
+        {
+            float gap = BattleDivision.FollowingDistance(ship, ahead, sim.Rules);
+            var (fx, fz) = Angles.Forward(ahead.Heading);
+            float off = MathF.Sqrt(MathF.Pow(ahead.X - fx * gap - ship.X, 2) + MathF.Pow(ahead.Z - fz * gap - ship.Z, 2));
+            Assert(off < 0.25f * gap, $"{ship.Spec.Name} keeps station astern ({off:0} m off a {gap:0} m gap)");
+            Assert(MathF.Abs(Angles.Delta(ship.Heading - ahead.Heading)) < 10f, $"{ship.Spec.Name} sails the course of the ship ahead");
+        }
+        Assert(other.Division.Leader == other && other.Division.Ahead(other) is null, "a division of one is its own leader");
+        Close(other.OrderedSpeedKnots, 30.0, 1e-3, "a ship alone in its division sails at its own top speed");
+
+        // When the leader sinks the next ship leads.
+        leader.SinkReason = "structure";
+        Assert(second.Division.Leader == second && second.Division.Ahead(third) == second && second.Division.Ahead(second) is null, "the next ship afloat takes the lead");
+        // A ship on manual helm is left alone.
+        third.ManualHelm = true;
+        third.OrderedHeading = 270f;
+        sim.NextTick();
+        Close(third.OrderedHeading, 270.0, msg: "manual helm overrides following");
+    }
+
+    private static void TestDivisionSmoke()
+    {
+        var sim = new BattleSimulation(RulesWith(("smoke_duration", "10")), 1ul) { AutoOrders = false };
+        var ships = Enumerable.Range(0, 8).Select(i => sim.AddShip(SmokeShip($"D{i}", 0, true) with { SmokeDurationMod = i == 0 ? 2f : 1f }, i * 300f, 0f, 0f, 0f)).ToArray();
+        var first = ships[0].Division;
+        var next = sim.Divisions.First(d => d != first && d.Side == 0);
+        Assert(sim.LaySmoke(first), "a division lays smoke on order");
+        Assert(!sim.CanLaySmoke(first) && sim.CanLaySmoke(next) && sim.CanLaySmoke(0), "another division of the side can still lay smoke");
+        Assert(ships.All(s => sim.IsLayingSmoke(s) == (s.Division == first)), "only the ordered division's ships make smoke");
+        Close(sim.SmokeEndsAt(first), 20.0, msg: "the leader's technology sets the duration");
+        Assert(float.IsNaN(sim.SmokeEndsAt(next)), "the other division has no screen");
+        Assert(sim.LaySmoke(0), "the side order lays smoke in every division that can");
+        Close(sim.SmokeEndsAt(next), 10.0, msg: "the second division's leader has no technology bonus");
+        Close(sim.SmokeEndsAt(0), 20.0, msg: "the side's smoke lasts until its last screen clears");
+        Assert(!sim.CanLaySmoke(0) && !sim.LaySmoke(0), "no division of the side can lay smoke again while it lasts");
+        var foreign = new BattleSimulation(Rules(), 1ul).AddShip(SmokeShip("X", 0, true), 0f, 0f, 0f, 0f).Division;
+        Assert(!sim.CanLaySmoke(foreign) && !sim.LaySmoke(foreign), "a division from another battle is ignored");
+        var otherBattle = new BattleSimulation(RulesWith(("smoke_duration", "10")), 1ul);
+        var foreignShip = otherBattle.AddShip(SmokeShip("Y", 0, true), 0f, 0f, 0f, 0f);
+        Assert(otherBattle.LaySmoke(0), "fixture: the other battle lays smoke");
+        Assert(!sim.IsLayingSmoke(foreignShip) && float.IsNaN(sim.SmokeEndsAt(foreignShip.Division)), "another battle's screen is not reported");
+    }
+
+    private static void TestDivisionAiSmoke()
+    {
+        var sim = new BattleSimulation(RulesWith(("smoke_duration", "1000")), 9ul);
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        // A battleship in sight of the enemy, and far away a destroyer division that sees nothing.
+        var engaged = sim.AddShip(SmokeShip("B", 1, false) with { Guns = armed }, 0f, 0f, 0f, 0f);
+        var distant = sim.AddShip(SmokeShip("D", 1, true) with { Type = ShipType("dd") with { CanLaySmoke = true }, Guns = armed, VisibilityMeters = 500f, SpottingMeters = 8000f }, 200000f, 0f, 0f, 0f);
+        var foe = sim.AddShip(SmokeShip("F", 0, false) with { Guns = armed }, 0f, 3000f, 180f, 0f);
+        sim.PlayerSide = 0;
+        foreach (var x in sim.Ships) { x.HoldFire = true; x.ManualHelm = true; }
+        while (sim.Time < 1200f) sim.NextTick();
+        Assert(engaged.Spotted && foe.Spotted, "fixture: the engaged ships see each other");
+        Assert(!sim.IsLayingSmoke(distant), "a division with no enemy in its own sight lays no smoke");
+        Assert(sim.CanLaySmoke(distant.Division), "fixture: it still could");
+        // Brought where it sees the enemy but stays hidden itself, the destroyer division lays smoke because its side is seen.
+        distant.X = 0f; distant.Z = -2000f;
+        while (sim.Time < 2400f && !sim.IsLayingSmoke(distant)) sim.NextTick();
+        Assert(!distant.Spotted && engaged.Spotted, "fixture: the destroyer is hidden and the battleship is seen");
+        Assert(sim.IsLayingSmoke(distant), "a division that sees the enemy while its side is seen lays smoke");
+    }
+
+    private static void TestFollowerClosesSideways()
+    {
+        var sim = new BattleSimulation(Rules(), 4ul);
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        var leader = sim.AddShip(SmokeShip("L", 0, false) with { Guns = armed }, 0f, 0f, 0f, 0f);
+        float gap = BattleDivision.FollowingDistance(leader, leader, sim.Rules);
+        // Abeam of its station and well beyond a turning circle (7 lengths of 200 m).
+        var follower = sim.AddShip(SmokeShip("M", 0, false) with { Guns = armed }, 3000f, -gap, 0f, 0f);
+        sim.AddShip(SmokeShip("F", 1, false) with { Guns = armed }, 0f, 90000f, 180f, 0f);
+        foreach (var x in sim.Ships) x.HoldFire = true;
+        leader.ManualHelm = true;
+        leader.OrderedSpeedKnots = 0f;
+        float near = BattleSimulation.StoppedStationLengths * 200f + 1f;
+        float Off() => MathF.Sqrt(follower.X * follower.X + (follower.Z + gap) * (follower.Z + gap));
+        while (sim.Time < 900f) sim.NextTick();
+        Assert(Off() < near, $"the follower closes on its station behind a stopped leader ({Off():0} m off)");
+        while (sim.Time < 2400f) { sim.NextTick(); Assert(Off() < near, $"the follower stays near its station ({Off():0} m off at {sim.Time:0} s)"); }
+        Assert(follower.SpeedKnots < 0.5f, "and stops there rather than circling");
+
+        // Starting well ahead of its station, it turns back to it.
+        var ahead = new BattleSimulation(Rules(), 4ul);
+        var stoppedLeader = ahead.AddShip(SmokeShip("L", 0, false) with { Guns = armed }, 0f, 0f, 0f, 0f);
+        var forward = ahead.AddShip(SmokeShip("M", 0, false) with { Guns = armed }, 30f, 3000f, 0f, 0f);
+        ahead.AddShip(SmokeShip("F", 1, false) with { Guns = armed }, 0f, 90000f, 180f, 0f);
+        foreach (var x in ahead.Ships) x.HoldFire = true;
+        stoppedLeader.ManualHelm = true;
+        stoppedLeader.OrderedSpeedKnots = 0f;
+        while (ahead.Time < 1800f) ahead.NextTick();
+        float back = MathF.Sqrt(forward.X * forward.X + (forward.Z + gap) * (forward.Z + gap));
+        Assert(back < near, $"a follower ahead of a stopped leader returns to its station ({back:0} m off)");
+    }
 
     private static void TestSmokeScreenLifetime()
     {
@@ -1723,6 +1890,9 @@ internal static class BattleTests
         ship.ManualHelm = true;
         ulong helm = sim.Checksum();
         Assert(helm != before, "the checksum must cover ManualHelm");
+        var elsewhere = TwoShipSim(seed: 7ul, separation: 2000f).Ships[1];
+        ship.OrderedTarget = elsewhere;
+        Assert(sim.Checksum() == helm, "an order naming a ship from another battle hashes as no order");
         ship.OrderedTarget = sim.Ships[1];
         ulong ordered = sim.Checksum();
         Assert(ordered != helm, "the checksum must cover OrderedTarget");

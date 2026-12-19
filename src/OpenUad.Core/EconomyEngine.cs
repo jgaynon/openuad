@@ -70,7 +70,11 @@ public static class EconomyEngine
         ParamStore parameters,
         float aiIncomeMultiplier = 1f)
     {
-        double baseMonthly = nation.StateBudget / 12.0 * (nation.ImportedNavalShareEstimate ?? 1.0);
+        // Only the naval share of the state budget reaches the navy. Imported nations carry their own estimate;
+        // others take the base percentage, before government, event and wartime effects.
+        double navalShare = nation.ImportedNavalShareEstimate
+            ?? Math.Clamp(parameters.GetFloat("naval_budget_percent", 5f), 0.1, 100) / 100;
+        double baseMonthly = nation.StateBudget / 12.0 * navalShare;
         if (nation.ImportedNavalShareEstimate.HasValue && nation.ImportedEconomy is { } forecast)
         {
             double growthModifier = forecast.TransportCapacityRatio < 1 ? 1 - forecast.TransportGdpLoss * 0.1 : 1;
@@ -100,8 +104,8 @@ public static class EconomyEngine
                 Lerp(1, 0.75, annualIncome / 1e12) *
                 Lerp(0.75, 1.875, nation.StateBudget / 5e12) *
                 (1 + imported.TransportInvestment) * 0.5;
-            if (imported.TransportCapacityRatio < 1 && nation.ImportedNavalShareEstimate is double navalShare)
-                trExp += annualIncome / 12 * navalShare * imported.TransportIncomeLoss * 0.5;
+            if (imported.TransportCapacityRatio < 1 && nation.ImportedNavalShareEstimate is double importedShare)
+                trExp += annualIncome / 12 * importedShare * imported.TransportIncomeLoss * 0.5;
             yardExp = imported.ShipyardExpansionTotalMonths > 0
                 ? parameters.GetFloat("shipyard_dev_cost", 25f) *
                     Lerp(1, 20, imported.ShipyardCapacity / 350_000.0) *

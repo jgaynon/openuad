@@ -202,6 +202,8 @@ public sealed class BattleShip
 
     public BattleShipSpec Spec { get; }
     public int Id { get; internal init; }
+    /// <summary>The division the ship sails in.</summary>
+    public BattleDivision Division { get; internal set; } = null!;
     public float X { get; internal set; }
     public float Z { get; internal set; }
     /// <summary>Degrees clockwise from +Z.</summary>

@@ -36,6 +36,7 @@ public sealed class BattleSimulation
     {
         _rules = rules;
         _random = new BattleRandom(seed);
+        _divisionRandom = new BattleRandom(seed ^ 0x9E3779B97F4A7C15ul);
         _environmentAccuracy = conditions?.Accuracy ?? 1f;
         _detection = conditions?.Detection ?? 1f;
     }
@@ -50,80 +51,110 @@ public sealed class BattleSimulation
         (whom.Spec.VisibilityMeters + spotter.Spec.SpottingMeters) * _detection
         * (TargetBehindSmoke(spotter, whom) ? _rules.Param("behind_smoke_detection", 0.5f) : 1f);
 
-    // Each side lays one smoke screen at a time: every smoke-capable ship of the side makes smoke where it sails
-    // until the screen's time is up, then the side waits out a cooldown before it can lay another.
-    private sealed class SmokeScreen
+    // Ships are formed into divisions as they are added: each side's ships of one type fill a division of three or
+    // four, then start the next. Division sizes come from their own random stream so forming them leaves the battle's
+    // rolls unchanged.
+    private readonly List<BattleDivision> _divisions = new();
+    private readonly BattleRandom _divisionRandom;
+
+    /// <summary>Every division, in the order it was formed.</summary>
+    public IReadOnlyList<BattleDivision> Divisions => _divisions;
+
+    private BattleDivision DivisionFor(BattleShipSpec spec)
     {
-        public float EndsAt = float.NaN, CooldownEndsAt = float.NaN, CooldownMod = 1f;
-        public readonly List<BattleShip> Layers = new();
-        public bool Active => !float.IsNaN(EndsAt);
-        public bool CoolingDown => !float.IsNaN(CooldownEndsAt);
+        string type = spec.Type.Name ?? "";
+        var open = _divisions.LastOrDefault(d => d.Side == spec.Side && d.Type == type);
+        if (open is not null && !open.IsFull) return open;
+        int size = 3 + _divisionRandom.Index(2);
+        var division = new BattleDivision(_divisions.Count, spec.Side, type, size);
+        _divisions.Add(division);
+        return division;
     }
 
-    private readonly SortedDictionary<int, SmokeScreen> _smoke = new();
+    // Each division lays one smoke screen at a time: every smoke-capable ship of the division makes smoke where it
+    // sails until the screen's time is up, then the division waits out a cooldown before it can lay another.
 
+    /// <summary>Whether <paramref name="division"/> has a ship afloat whose type can lay smoke and no smoke screen or cooldown running.</summary>
+    public bool CanLaySmoke(BattleDivision division) =>
+        Winner is null && !division.SmokeActive && !division.SmokeCoolingDown && _divisions.Contains(division)
+        && division.Ships.Any(s => !s.IsSunk && s.Spec.Type.CanLaySmoke);
 
-    /// <summary>Whether <paramref name="side"/> has a ship afloat whose type can lay smoke and no smoke screen or cooldown running.</summary>
-    public bool CanLaySmoke(int side)
+    /// <summary>Orders <paramref name="division"/> to lay a smoke screen. Returns false when it cannot.</summary>
+    public bool LaySmoke(BattleDivision division)
     {
-        // Queries must not create state, or asking would change the checksum.
-        if (Winner is not null || _smoke.TryGetValue(side, out var screen) && (screen.Active || screen.CoolingDown)) return false;
-        return _ships.Any(s => s.Spec.Side == side && !s.IsSunk && s.Spec.Type.CanLaySmoke);
-    }
-
-    /// <summary>Orders <paramref name="side"/> to lay a smoke screen. Returns false when it cannot.</summary>
-    public bool LaySmoke(int side)
-    {
-        if (!CanLaySmoke(side)) return false;
-        if (!_smoke.TryGetValue(side, out var screen)) _smoke[side] = screen = new SmokeScreen();
-        screen.Layers.Clear();
-        screen.Layers.AddRange(_ships.Where(s => s.Spec.Side == side && !s.IsSunk && s.Spec.Type.CanLaySmoke));
-        // The side's technology sets the duration; ships of one side share it, so the first layer's multiplier is used.
-        screen.EndsAt = Time + _rules.Param("smoke_duration", 300f) * screen.Layers[0].Spec.SmokeDurationMod;
-        screen.CooldownMod = screen.Layers[0].Spec.SmokeCooldownMod;
+        if (!CanLaySmoke(division)) return false;
+        var leader = division.Leader!;
+        division.SmokeLayers.Clear();
+        division.SmokeLayers.AddRange(division.Ships.Where(s => !s.IsSunk && s.Spec.Type.CanLaySmoke));
+        // The leader's technology sets the duration and, when the screen clears, the cooldown.
+        division.SmokeEndsAt = Time + _rules.Param("smoke_duration", 300f) * leader.Spec.SmokeDurationMod;
+        division.SmokeCooldownMod = leader.Spec.SmokeCooldownMod;
         return true;
     }
 
-    /// <summary>Whether <paramref name="ship"/> is making smoke for its side's screen now.</summary>
-    public bool IsLayingSmoke(BattleShip ship) =>
-        !ship.IsSunk && _smoke.TryGetValue(ship.Spec.Side, out var screen) && screen.Active && screen.Layers.Contains(ship);
+    /// <summary>Whether any division of <paramref name="side"/> can lay smoke now.</summary>
+    public bool CanLaySmoke(int side) => _divisions.Any(d => d.Side == side && CanLaySmoke(d));
 
-    /// <summary>When the side's current smoke screen clears, or NaN when it has none.</summary>
-    public float SmokeEndsAt(int side) => _smoke.TryGetValue(side, out var screen) ? screen.EndsAt : float.NaN;
+    /// <summary>Orders every division of <paramref name="side"/> that can to lay smoke. Returns false when none could.</summary>
+    public bool LaySmoke(int side)
+    {
+        bool any = false;
+        foreach (var division in _divisions.Where(d => d.Side == side).ToArray()) any |= LaySmoke(division);
+        return any;
+    }
+
+    /// <summary>Whether <paramref name="ship"/> is making smoke for its division's screen now.</summary>
+    public bool IsLayingSmoke(BattleShip ship) =>
+        !ship.IsSunk && ship.Division is { SmokeActive: true } d && _divisions.Contains(d) && d.SmokeLayers.Contains(ship);
+
+    /// <summary>When the side's last smoke screen to clear does so, or NaN when it has none.</summary>
+    public float SmokeEndsAt(int side)
+    {
+        float ends = float.NaN;
+        foreach (var d in _divisions)
+            if (d.Side == side && d.SmokeActive && !(d.SmokeEndsAt <= ends)) ends = d.SmokeEndsAt;
+        return ends;
+    }
+
+    /// <summary>When <paramref name="division"/>'s smoke screen clears, or NaN when it has none.</summary>
+    public float SmokeEndsAt(BattleDivision division) => _divisions.Contains(division) ? division.SmokeEndsAt : float.NaN;
 
     /// <summary>Where smoke lies now: the position of every ship afloat that is laying it.</summary>
     public IReadOnlyList<(float X, float Z)> SmokePoints =>
-        _smoke.Values.Where(v => v.Active).SelectMany(v => v.Layers).Where(s => !s.IsSunk).Select(s => (s.X, s.Z)).ToArray();
+        _divisions.Where(d => d.SmokeActive).SelectMany(d => d.SmokeLayers).Where(s => !s.IsSunk).Select(s => (s.X, s.Z)).ToArray();
 
     /// <summary>The side the player commands, which lays smoke only on order. Every other side lays it by itself.</summary>
     public int? PlayerSide { get; set; }
 
     private const int TicksPerSmokeRoll = (int)(10f / TickSeconds);
 
-    // A computer-commanded side that sees the enemy and is seen by it may lay smoke, with a small chance every few seconds.
+    // A computer-commanded division whose leader can lay smoke, that has an enemy in its own sight while some ship of
+    // its side is seen by the enemy, may lay smoke, with a small chance every few seconds.
     private void AiSmoke()
     {
         if (!AutoOrders || _tick % TicksPerSmokeRoll != 0) return;
-        foreach (int side in _ships.Select(s => s.Spec.Side).Distinct().OrderBy(s => s).ToArray())
+        foreach (var division in _divisions)
         {
-            if (side == PlayerSide || !CanLaySmoke(side)) continue;
-            bool seesEnemy = _ships.Any(s => s.Spec.Side != side && !s.IsSunk && s.Spotted);
+            if (division.Side == PlayerSide || division.Leader is not { Spec.Type.CanLaySmoke: true } || !CanLaySmoke(division)) continue;
+            int side = division.Side;
+            bool seesEnemy = _ships.Any(e => e.Spec.Side != side && !e.IsSunk &&
+                division.Ships.Any(m => !m.IsSunk && Distance(m, e) < DetectionRange(m, e)));
             bool isSeen = _ships.Any(s => s.Spec.Side == side && !s.IsSunk && s.Spotted);
-            if (seesEnemy && isSeen && _random.Chance(10f)) LaySmoke(side);
+            if (seesEnemy && isSeen && _random.Chance(10f)) LaySmoke(division);
         }
     }
 
     private void UpdateSmoke()
     {
-        foreach (var screen in _smoke.Values)
+        foreach (var d in _divisions)
         {
-            if (screen.Active && Time >= screen.EndsAt)
+            if (d.SmokeActive && Time >= d.SmokeEndsAt)
             {
-                screen.EndsAt = float.NaN;
-                screen.Layers.Clear();
-                screen.CooldownEndsAt = Time + _rules.Param("smoke_cooldown", 0f) * screen.CooldownMod;
+                d.SmokeEndsAt = float.NaN;
+                d.SmokeLayers.Clear();
+                d.SmokeCooldownEndsAt = Time + _rules.Param("smoke_cooldown", 0f) * d.SmokeCooldownMod;
             }
-            if (screen.CoolingDown && Time >= screen.CooldownEndsAt) screen.CooldownEndsAt = float.NaN;
+            if (d.SmokeCoolingDown && Time >= d.SmokeCooldownEndsAt) d.SmokeCooldownEndsAt = float.NaN;
         }
     }
 
@@ -134,7 +165,7 @@ public sealed class BattleSimulation
     /// </summary>
     public bool TargetBehindSmoke(BattleShip from, BattleShip target)
     {
-        if (_smoke.Count == 0) return false;
+        if (!_divisions.Any(d => d.SmokeActive)) return false;
         float range = _rules.Param("smoke_range", 700f);
         float lx = target.X - from.X, lz = target.Z - from.Z, lineSq = lx * lx + lz * lz;
         foreach (var (sx, sz) in SmokePoints)
@@ -158,7 +189,7 @@ public sealed class BattleSimulation
     // The shooter sits in smoke when any smoke lies strictly within the smoke range of it.
     private bool ShootingThroughSmoke(BattleShip ship)
     {
-        if (_smoke.Count == 0) return false;
+        if (!_divisions.Any(d => d.SmokeActive)) return false;
         float range = _rules.Param("smoke_range", 700f);
         foreach (var (sx, sz) in SmokePoints)
             if (MathF.Sqrt((sx - ship.X) * (sx - ship.X) + (sz - ship.Z) * (sz - ship.Z)) < range) return true;
@@ -196,6 +227,8 @@ public sealed class BattleSimulation
     {
         var ship = new BattleShip(_rules, spec, x, z, heading, Math.Clamp(speedKnots, 0f, spec.MaxSpeedKnots)) { Id = _ships.Count };
         _ships.Add(ship);
+        ship.Division = DivisionFor(spec);
+        ship.Division.Add(ship);
         // Sight is settled as the fleets deploy, so nothing out of view is shown before the first tick.
         Detect();
         return ship;
@@ -230,7 +263,18 @@ public sealed class BattleSimulation
             ChooseTarget(ship);
             if (recordedMotion is null)
             {
-                if (AutoOrders && !ship.ManualHelm) Steer(ship, ship.Target ?? NearestEnemy(ship));
+                if (AutoOrders && !ship.ManualHelm)
+                {
+                    if (ship.Division.Ahead(ship) is { } ahead) Follow(ship, ahead);
+                    else
+                    {
+                        Steer(ship, ship.Target ?? NearestEnemy(ship));
+                        // The leader keeps below the division's slowest ship, so the column holds together and a
+                        // straggler, even the slowest, can still close up.
+                        if (ship.Division.Ships.Any(s => s != ship && !s.IsSunk))
+                            ship.OrderedSpeedKnots = MathF.Min(ship.OrderedSpeedKnots, LeaderSpeedShare * DivisionSpeedKnots(ship.Division));
+                    }
+                }
                 Move(ship);
             }
         }
@@ -314,10 +358,59 @@ public sealed class BattleSimulation
         ship.Guns.Where(g => !g.IsDestroyed && MathF.Abs(Angles.Delta(relativeBearing - g.Spec.RestBearing)) <= g.Spec.ArcHalfAngle)
             .Sum(g => Math.Min(g.Ammo, g.Spec.Barrels) * MathF.Pow(g.Spec.Gun.CaliberInch, 3f));
 
-    private void Move(BattleShip ship)
+    /// <summary>The fastest the ship can sail now: its top speed less what flooding takes.</summary>
+    public float SpeedLimitKnots(BattleShip ship)
     {
         float flooded = ship.FloodingRatio * _rules.Param("flooding_slowdown", 80f) / 100f;
-        float limit = ship.Spec.MaxSpeedKnots * (1f - Math.Clamp(flooded, 0f, 1f));
+        return ship.Spec.MaxSpeedKnots * (1f - Math.Clamp(flooded, 0f, 1f));
+    }
+
+    /// <summary>How near, in its own lengths (a turning circle), a follower of a stopped ship counts as on station.</summary>
+    public const float StoppedStationLengths = 7f;
+
+    /// <summary>The share of the division's speed its leader sails at, leaving followers room to close up.</summary>
+    public const float LeaderSpeedShare = 0.9f;
+
+    /// <summary>The speed of the division's slowest ship afloat.</summary>
+    public float DivisionSpeedKnots(BattleDivision division)
+    {
+        float speed = float.PositiveInfinity;
+        foreach (var s in division.Ships)
+            if (!s.IsSunk) speed = MathF.Min(speed, SpeedLimitKnots(s));
+        return float.IsPositiveInfinity(speed) ? 0f : speed;
+    }
+
+    // A follower keeps station the following distance astern of the ship ahead, on that ship's course. It steers for
+    // a point a little ahead of its station, so it closes sideways without turning back, and trims its speed by how far
+    // its station lies ahead of or behind it.
+    private void Follow(BattleShip ship, BattleShip ahead)
+    {
+        float gap = BattleDivision.FollowingDistance(ship, ahead, _rules, ship.Division.Spread);
+        var (fx, fz) = Angles.Forward(ahead.Heading);
+        float dx = ahead.X - fx * gap - ship.X, dz = ahead.Z - fz * gap - ship.Z;
+        float along = dx * fx + dz * fz;
+        float lateral = MathF.Abs(dx * fz - dz * fx);
+        // The aim point runs ahead with the ship ahead, so the follower closes without turning back. Behind a ship that
+        // has all but stopped there is nothing to keep pace with: the follower makes for the station itself, and stops
+        // once within a turning circle of it rather than circling the spot.
+        bool stopped = ahead.SpeedKnots < 1f;
+        float dist = MathF.Sqrt(dx * dx + dz * dz);
+        if (stopped && dist <= StoppedStationLengths * ship.Spec.Length)
+        {
+            ship.OrderedHeading = ship.Heading;
+            ship.OrderedSpeedKnots = 0f;
+            return;
+        }
+        float lead = stopped ? 0f : MathF.Max(0f, -along) + 2f * ship.Spec.Length * Math.Clamp(ahead.SpeedKnots / 5f, 0f, 1f);
+        ship.OrderedHeading = Angles.Wrap360(Angles.Bearing(dx + fx * lead, dz + fz * lead));
+        // Off station but not ahead of it, the ship keeps steerage way so it can close sideways on a slow or stopped leader.
+        float minimum = dist > 0.25f * gap && (stopped || lateral > 0.25f * gap || along > -0.25f * gap) ? 5f : 0f;
+        ship.OrderedSpeedKnots = Math.Clamp(ahead.SpeedKnots + along / 50f, MathF.Min(minimum, ship.Spec.MaxSpeedKnots), ship.Spec.MaxSpeedKnots);
+    }
+
+    private void Move(BattleShip ship)
+    {
+        float limit = SpeedLimitKnots(ship);
         ship.SpeedKnots = Angles.Approach(ship.SpeedKnots, Math.Clamp(ship.OrderedSpeedKnots, 0f, limit), 0.08f * TickSeconds);
         // A turning circle of seven ship lengths at any speed, and a rudder that takes a few seconds to bite.
         float maxRate = ship.SpeedMps / (3.5f * ship.Spec.Length) * 180f / MathF.PI;
@@ -965,12 +1058,16 @@ public sealed class BattleSimulation
         Add(AutoOrders ? 1UL : 0UL);
         Add((ulong)((PlayerSide ?? -1) + 1));
         Add((ulong)((Winner ?? -2) + 2));
-        foreach (var (side, screen) in _smoke)
+        Add(_divisionRandom.State);
+        foreach (var d in _divisions)
         {
-            Add((ulong)(uint)side);
-            AddFloat(screen.EndsAt);
-            AddFloat(screen.CooldownEndsAt);
-            foreach (var layer in screen.Layers) Add((ulong)layer.Id);
+            Add((ulong)d.Id);
+            Add((ulong)d.Spread);
+            AddFloat(d.SmokeEndsAt);
+            AddFloat(d.SmokeCooldownEndsAt);
+            AddFloat(d.SmokeCooldownMod);
+            foreach (var ship in d.Ships) Add((ulong)ship.Id);
+            foreach (var layer in d.SmokeLayers) Add((ulong)layer.Id);
         }
         Add((ulong)_ships.Count);
         foreach (var s in _ships)
@@ -979,7 +1076,8 @@ public sealed class BattleSimulation
             Add((ulong)((s.Target?.Id ?? -1) + 1));
             Add(s.ManualHelm ? 1UL : 0UL);
             Add((s.HoldFire ? 1UL : 0UL) | (s.HoldTorpedoes ? 2UL : 0UL));
-            Add((ulong)((s.OrderedTarget?.Id ?? -1) + 1));
+            // An order naming a ship from another battle is ignored, so it hashes as no order.
+            Add((ulong)((s.OrderedTarget is { } ordered && _ships.Contains(ordered) ? ordered.Id : -1) + 1));
             Add(s.IsSunk ? 1UL : 0UL);
             Add(s.Spotted ? 1UL : 0UL);
             AddFloat(s.RevealedUntil);

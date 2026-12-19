@@ -17,6 +17,10 @@ public static class CampaignFactory
 {
     private static readonly int[] DecadeBuckets = { 1890, 1900, 1910, 1920, 1930, 1940 };
 
+    /// <summary>A new campaign's starting cash: the state budget times <c>cash_start_part</c> (fallback 0.05).</summary>
+    public static double StartingCash(double stateBudget, ParamStore parameters) =>
+        stateBudget * Math.Max(0f, parameters.GetFloat("cash_start_part", 0.05f));
+
     public static CampaignSimulation CreateFromData(
         LoadedGameData data,
         int startYear,
@@ -100,10 +104,9 @@ public static class CampaignFactory
             }
         }
 
-        float cashStart = data.Params.GetFloat("cash_start_part", 0.25f);
         foreach (var nation in sim.Nations)
         {
-            nation.Cash = nation.StateBudget * Math.Max(0.05f, cashStart);
+            nation.Cash = StartingCash(nation.StateBudget, data.Params);
         }
 
         // 3. Load technologies for each nation (pre-startYear techs start researched)

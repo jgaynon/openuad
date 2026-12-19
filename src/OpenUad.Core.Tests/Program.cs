@@ -113,13 +113,21 @@ internal static class Program
             ShipMaintenanceExpense = 1000,
         };
         var bd = EconomyEngine.ComputeMonthlyBreakdown(ai, ps, diff.AiIncome);
-        Assert(Math.Abs(bd.MonthlyBudget - 15_000.0) < 1e-3, $"Expected 15,000 AI monthly budget, got {bd.MonthlyBudget}");
+        // 120,000 a year is 10,000 a month; the navy gets the 5% fallback share, and Hard AI income is 1.5x.
+        Assert(Math.Abs(bd.MonthlyBudget - 750.0) < 1e-3, $"Expected 750 AI monthly budget, got {bd.MonthlyBudget}");
+        var shared = new ParamStore(new Dictionary<string, string> { ["naval_budget_percent"] = "20" });
+        double human = EconomyEngine.ComputeMonthlyBreakdown(new NationState("britain", "Britain", isHuman: true, 0, 120_000), shared).MonthlyBudget;
+        Assert(Math.Abs(human - 2_000.0) < 1e-3, $"naval_budget_percent sets the navy's share of the state budget, got {human}");
+        var imported = new NationState("japan", "Japan", isHuman: true, 0, 120_000) { ImportedNavalShareEstimate = 0.1 };
+        Assert(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(imported, shared).MonthlyBudget - 1_000.0) < 1e-3, "an imported share wins over the parameter");
         double manualSum = bd.TechExpense + bd.IntelExpense + bd.TrainingExpense + bd.ShipyardExpense +
                            bd.TransportExpense + bd.ShipMaintenanceExpense + bd.ShipBuildingExpense +
                            bd.ShipRepairExpense + bd.ShipCommissioningExpense + bd.ShipRefitExpense +
                            bd.AmmunitionExpense + bd.FuelExpense;
         Assert(Math.Abs(bd.TotalExpenses - manualSum) < 1e-6, "TotalExpenses must match sum of breakdown items exactly");
         Assert(Math.Abs(bd.NetMonthlyIncome - (bd.MonthlyBudget - bd.TotalExpenses)) < 1e-6, "NetMonthlyIncome mismatch");
+        Assert(Math.Abs(CampaignFactory.StartingCash(1e9, new ParamStore(new Dictionary<string, string>())) - 5e7) < 1, "starting cash falls back to 5% of the state budget");
+        Assert(Math.Abs(CampaignFactory.StartingCash(1e9, new ParamStore(new Dictionary<string, string> { ["cash_start_part"] = "0.02" })) - 2e7) < 1, "a share below the fallback is honoured");
     }
 
     private static void TestImportedCrewTraining()
