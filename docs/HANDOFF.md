@@ -19,6 +19,8 @@ Latest overnight session: 18–19 December 2026. Evidence and formulas live in t
 | 2eed707 | Weigh parts by technology and take gun marks from it |
 | 555b640 | Import each calibre's saved gun length and turret armour; main/secondary turret armour and barbette protection by calibre in designer and battle |
 | 3d88672 | Weigh and price ammunition by technology |
+| 5f4aa03 | Add range, bulkheads and quarters to the ship constructor, with a live weight and price header |
+| 27abaa4 | Give battle each gun's own saved turret armour; casemates no longer count for barbette protection |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -35,6 +37,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 - `campaign-battle-midfight.png`, `campaign-battle-result.png`: a six-against-six campaign battle played from the campaign and written back.
 - `openuad-campaign-map.png` against `vanilla-campaign-map.png`: the political map.
+- `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
 
 ## Decisions
@@ -44,17 +47,17 @@ Design parity against 400 imported China designs (ours / original, by material w
 - The firing-reveal chance is 0 when the parameter is missing, so no random draw happens.
 - Beam and draught sliders are neutral (mid-range) for campaign ships until designs save them.
 - Ammunition AP/HE split keeps single precision like the original (a review suggested decimals; not adopted).
-- Per-gun saved armour is used by the designer's weight and price, but battle still uses ship-wide turret armour.
+- Per-gun saved armour is used by the designer's weight and price and by battle. Barbette protection follows calibre, not the main/secondary role.
 - Design technology: a saved ship's technology list is used when present, minus components it does not carry. Otherwise a year-based list is used: every non-component technology of that year plus the newest component of each kind.
 
 ## Blockers
 
-- Smoke screens: the geometry of "target behind smoke" is not recovered, so smoke is not implemented.
+- Smoke screens: the mechanics are now recovered and documented in the research repo (launch, duration, cooldown, line-of-sight test, accuracy and detection effects), but OpenUAD does not implement them yet. Time ran out at 10:00.
 - Design price: the remaining gun gap (turret 0.90, barrels 0.85, ammunition 0.87) is the saved bore change (diameter offset), which needs the original's calibre interpolation. Armour price is 0.84 of the original; the cause is not yet traced (the 121 ships without belt rows are unarmoured torpedo boats, as in the original).
-- Battle does not yet use each gun's own saved turret armour, and cannot tell casemates apart for barbette protection.
+- Battle graphics parity: no vanilla battle screenshot reference was captured yet.
 
 ## Recommended next three tasks
 
-1. Carry each gun's saved turret armour and mount kind into battle specs, then model the bore change (calibre interpolation) to close the last gun weight gap.
-2. Recover the smoke-screen line-of-sight geometry and implement smoke.
+1. Implement smoke screens clean-room from the documented mechanics: per-side smoke state with duration and cooldown, smoke following smoke-capable ships, the behind-smoke line test, and the accuracy and detection modifiers. Start with failing tests.
+2. Model the saved bore change (calibre interpolation) to close the last gun weight and price gap, then trace the armour price gap.
 3. Constructor graphics parity: add a dockyard backdrop, a side-on default camera and beam and draught sliders (range, bulkheads and quarters are done).
