@@ -84,6 +84,24 @@ public static class ShipEffects
         ColorRamp = new GradientTexture1D { Gradient = Fade(new Color(0.18f, 0.18f, 0.19f, 0.75f), new Color(0.45f, 0.46f, 0.48f, 0.3f)) },
     });
 
+    /// <summary>A dense, low smoke screen that billows out where the ship has been and lingers.</summary>
+    public static GpuParticles3D SmokeScreen(float beam) => Emitter(220, 45f, flat: false, additive: false, new ParticleProcessMaterial
+    {
+        EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
+        EmissionBoxExtents = new Vector3(beam * 0.5f, 2f, beam),
+        Direction = Vector3.Up,
+        Spread = 70f,
+        InitialVelocityMin = 0.5f,
+        InitialVelocityMax = 2f,
+        Gravity = Wind * 0.3f,
+        DampingMin = 0.1f,
+        DampingMax = 0.2f,
+        ScaleMin = beam * 1.5f,
+        ScaleMax = beam * 2.5f,
+        ScaleCurve = Curve(0.5f, 4f),
+        ColorRamp = new GradientTexture1D { Gradient = Fade(new Color(0.62f, 0.63f, 0.64f, 0.9f), new Color(0.8f, 0.81f, 0.82f, 0f)) },
+    });
+
     private const float WakeLength = 900f;
 
     // Foam drawn on a flat strip behind the stern: a churned centre line and the two arms of a Kelvin wake. The foam is

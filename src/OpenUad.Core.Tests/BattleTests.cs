@@ -218,6 +218,11 @@ internal static class BattleTests
         yield return ("ShipStatTable combines part stats and maps them to effect multipliers", TestShipStatTable);
         yield return ("BattleSimulation only targets ships it has spotted", TestDetection);
         yield return ("A hidden ship that fires may reveal itself for a while", TestFiringReveals);
+        yield return ("Smoke screens last, cool down and follow the ships that lay them", TestSmokeScreenLifetime);
+        yield return ("A target is behind smoke when the line of fire passes near a smoke ship", TestTargetBehindSmoke);
+        yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
+        yield return ("Ship types with the smoke param can lay smoke", TestSmokeShipTypes);
+        yield return ("The computer lays smoke when both sides are in sight, but not for the player", TestAiSmoke);
         yield return ("BattleRules.TorpedoDamage", TestTorpedoDamage);
         yield return ("BattleRules.TorpedoArmorFactor", TestTorpedoArmorFactor);
         yield return ("BattleRules.TorpedoExplodeChance", TestTorpedoExplodeChance);
@@ -971,6 +976,144 @@ internal static class BattleTests
         Assert(!a.Spotted, "once the reveal lapses the next sight check hides the ship again");
     }
 
+    private static BattleShipSpec SmokeShip(string name, int side, bool smoke) =>
+        Battleship(name, side, ShipType() with { CanLaySmoke = smoke }, 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>())
+            with { VisibilityMeters = 6000f, SpottingMeters = 1000f };
+
+    private static void TestSmokeScreenLifetime()
+    {
+        var sim = new BattleSimulation(RulesWith(("smoke_duration", "10"), ("smoke_cooldown", "5")), 1ul) { AutoOrders = false };
+        // Armed ships holding fire keep the battle from ending.
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        var layer = sim.AddShip(SmokeShip("A", 0, true) with { SmokeDurationMod = 2f, Guns = armed }, 0f, 0f, 0f, 10f);
+        var plain = sim.AddShip(SmokeShip("B", 0, false), 500f, 0f, 0f, 0f);
+        sim.AddShip(SmokeShip("C", 1, true) with { Guns = armed }, 0f, 30000f, 0f, 0f);
+        layer.HoldFire = true; sim.Ships[2].HoldFire = true;
+        Assert(sim.CanLaySmoke(0), "a side with a smoke-capable ship can lay smoke");
+        var bare = new BattleSimulation(Rules(), 1ul);
+        bare.AddShip(SmokeShip("D", 0, false), 0f, 0f, 0f, 0f);
+        Assert(!bare.CanLaySmoke(0) && !bare.LaySmoke(0), "a side with no smoke-capable hull cannot lay smoke");
+
+        Assert(sim.SmokePoints.Count == 0, "no smoke before it is laid");
+        Assert(sim.LaySmoke(0), "smoke is laid on order");
+        Assert(!sim.CanLaySmoke(0) && !sim.LaySmoke(0), "smoke cannot be laid again while it lasts");
+        Assert(sim.CanLaySmoke(1), "each side has its own smoke");
+        Assert(sim.SmokePoints.Count == 1, "only smoke-capable ships make smoke");
+        Assert(sim.IsLayingSmoke(layer) && !sim.IsLayingSmoke(plain), "the smoke-capable ship is the one laying smoke");
+        Assert(!sim.CanLaySmoke(7) && !sim.LaySmoke(7) && float.IsNaN(sim.SmokeEndsAt(7)), "a side with no ships cannot lay smoke");
+        Close(sim.SmokeEndsAt(0), 20.0, msg: "duration is the parameter times the layer's technology multiplier");
+        float startZ = layer.Z;
+        for (int i = 0; i < 8; i++) sim.NextTick();
+        Assert(layer.Z > startZ + 1f, "fixture ship must move");
+        Close(sim.SmokePoints[0].Z, layer.Z, msg: "smoke moves with the ship that lays it");
+        while (sim.Time < 20f - BattleSimulation.TickSeconds - 1e-3f) { sim.NextTick(); Assert(sim.SmokePoints.Count == 1, "smoke lasts its duration"); }
+        sim.NextTick();
+        Assert(sim.SmokePoints.Count == 0, "smoke clears when its time is up");
+        Assert(!sim.CanLaySmoke(0), "the side cools down after smoke clears");
+        while (sim.Time < 25f + 1e-3f) sim.NextTick();
+        Assert(sim.CanLaySmoke(0), "smoke can be laid again after the cooldown");
+
+        var sunk = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
+        var s = sunk.AddShip(SmokeShip("E", 0, true), 0f, 0f, 0f, 0f);
+        sunk.AddShip(SmokeShip("F", 0, true), 100f, 0f, 0f, 0f);
+        sunk.LaySmoke(0);
+        s.SinkReason = "structure";
+        Assert(sunk.SmokePoints.Count == 1, "a sunk ship makes no smoke");
+
+        var over = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
+        over.AddShip(SmokeShip("G", 0, true), 0f, 0f, 0f, 0f);
+        over.AddShip(SmokeShip("H", 1, true), 0f, 5000f, 0f, 0f);
+        over.NextTick();
+        Assert(over.Winner is not null, "fixture: an unarmed battle ends at once");
+        Assert(!over.CanLaySmoke(0) && !over.LaySmoke(0), "no smoke once the battle is decided");
+    }
+
+    private static void TestTargetBehindSmoke()
+    {
+        var sim = new BattleSimulation(RulesWith(("smoke_range", "700")), 1ul) { AutoOrders = false };
+        var shooter = sim.AddShip(SmokeShip("A", 0, false), 0f, 0f, 0f, 0f);
+        var target = sim.AddShip(SmokeShip("B", 1, false), 0f, 10000f, 0f, 0f);
+        var smoker = sim.AddShip(SmokeShip("C", 1, true), 600f, 5000f, 0f, 0f);
+        Assert(!sim.TargetBehindSmoke(shooter, target), "no smoke, nothing is behind it");
+        sim.LaySmoke(1);
+        Assert(sim.TargetBehindSmoke(shooter, target), "smoke 600 m off the line of fire, nearer than the target, screens it");
+        smoker.X = 800f;
+        Assert(!sim.TargetBehindSmoke(shooter, target), "smoke 800 m off the line does not");
+        // Nearer than the target, the line is unbounded: smoke behind the shooter still screens.
+        smoker.X = 300f; smoker.Z = -2000f;
+        Assert(sim.TargetBehindSmoke(shooter, target), "the line test extends past the shooter");
+        // Farther than the target, only smoke around the target counts.
+        smoker.X = 0f; smoker.Z = 15000f;
+        Assert(!sim.TargetBehindSmoke(shooter, target), "smoke well beyond the target does not screen it");
+        smoker.Z = 10650f;
+        Assert(sim.TargetBehindSmoke(shooter, target), "smoke just beyond the target screens it");
+    }
+
+    private static void TestSmokeEffects()
+    {
+        var gun = BattleGun("fixture", Gun("fixture", 5f, hitChanceMult: 0.1f), 0f, 0f, 180f);
+        var rules = RulesWith(("smoke_range", "700"), ("smoke_accuracy_incoming", "-20"), ("smoke_accuracy_outgoing", "-10"),
+            ("behind_smoke_detection", "0.5"));
+        var sim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var a = sim.AddShip(SmokeShip("A", 0, true) with { Guns = new[] { gun } }, 0f, 0f, 0f, 0f);
+        var b = sim.AddShip(SmokeShip("B", 1, true) with { Guns = new[] { gun } }, 0f, 4000f, 0f, 0f);
+        float baseline = sim.HitChance(a, gun, b, 4000f);
+        float detect = sim.DetectionRange(a, b);
+        sim.LaySmoke(1);
+        Close(sim.HitChance(a, gun, b, 4000f), baseline * 0.8, msg: "firing at a ship behind smoke");
+        Close(sim.DetectionRange(a, b), detect * 0.5, msg: "a ship behind smoke is harder to see");
+        // From inside its own smoke, B both fires through it and sees its target past it.
+        Close(sim.HitChance(b, gun, a, 4000f), baseline * 0.8 * 0.9, msg: "firing out of your own smoke");
+        sim.LaySmoke(0);
+        Close(sim.HitChance(a, gun, b, 4000f), baseline * 0.8 * 0.9, msg: "both effects stack");
+    }
+
+    private static void TestAiSmoke()
+    {
+        BattleSimulation Run(int? playerSide, bool smoke, float apart, out float firstSmoke)
+        {
+            var sim = new BattleSimulation(RulesWith(("smoke_duration", "30")), 5ul) { PlayerSide = playerSide };
+            // Armed ships holding fire keep the battle going without anyone being hurt.
+            var gun = BattleGun("g", Gun("g", 2f), 0f, 0f, 180f);
+            sim.AddShip(SmokeShip("A", 0, smoke) with { Guns = new[] { gun } }, 0f, 0f, 0f, 0f).HoldFire = true;
+            sim.AddShip(SmokeShip("B", 1, smoke) with { Guns = new[] { gun } }, 0f, apart, 180f, 0f).HoldFire = true;
+            firstSmoke = float.NaN;
+            for (int i = 0; i < 4000 && float.IsNaN(firstSmoke); i++)
+            {
+                sim.NextTick();
+                if (!float.IsNaN(sim.SmokeEndsAt(0)) || !float.IsNaN(sim.SmokeEndsAt(1))) firstSmoke = sim.Time;
+            }
+            return sim;
+        }
+        var ai = Run(null, true, 5000f, out float at);
+        Assert(!float.IsNaN(at), "computer sides in sight of each other lay smoke");
+        Assert(at % 10f < 1e-3f, $"smoke is only considered every 10 s (first at {at})");
+        var player = Run(0, true, 5000f, out _);
+        Assert(float.IsNaN(player.SmokeEndsAt(0)) || player.SmokeEndsAt(0) < 0f, "the player's side never lays smoke by itself");
+        Run(null, true, 50000f, out float hidden);
+        Assert(float.IsNaN(hidden), "no smoke while the sides cannot see each other");
+        Run(null, false, 5000f, out float none);
+        Assert(float.IsNaN(none), "no smoke without smoke-capable hulls");
+        var manual = new BattleSimulation(Rules(), 5ul) { PlayerSide = 0 };
+        manual.AddShip(SmokeShip("A", 0, true), 0f, 0f, 0f, 0f);
+        manual.AddShip(SmokeShip("B", 1, false), 0f, 5000f, 180f, 0f);
+        Assert(manual.LaySmoke(0), "the player can still order smoke");
+    }
+
+    private static void TestSmokeShipTypes()
+    {
+        // Invented rows in the table's shape.
+        var table = UadCsvParser.ParseVanilla("shipTypes",
+            ("@name,nameFull,param\nbig,Big,\"avoid_barrels(1), smoke, gun_damage(-50)\"\nsmall,Small,\"smoke\"\nplain,Plain,\"smokeless, flee\"\n")
+            .Select(c => (byte)c).ToArray(), "shipTypes");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["shipTypes"] = table },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var types = ShipCatalog.FromGameData(data).ShipTypes;
+        Assert(types["big"].CanLaySmoke && types["small"].CanLaySmoke, "the smoke param marks a type that can lay smoke");
+        Assert(!types["plain"].CanLaySmoke, "other params do not");
+        Close(types["big"].GunDamageTaken, 0.5, msg: "other params still read");
+    }
+
     private static void TestTorpedoDamage()
     {
         var rules = Rules();
@@ -1535,7 +1678,33 @@ internal static class BattleTests
         ulong torpedoes = sim.Checksum();
         Assert(torpedoes != held, "the checksum must cover HoldTorpedoes");
         ship.RevealedUntil = 30f;
-        Assert(sim.Checksum() != torpedoes, "the checksum must cover RevealedUntil");
+        ulong revealed = sim.Checksum();
+        Assert(revealed != torpedoes, "the checksum must cover RevealedUntil");
+        sim.PlayerSide = 0;
+        ulong player = sim.Checksum();
+        Assert(player != revealed, "the checksum must cover PlayerSide");
+
+        // Smoke state: asking about it changes nothing; laying it and its cooldown do.
+        BattleSimulation Smoky()
+        {
+            var smoky = new BattleSimulation(RulesWith(("smoke_duration", "1"), ("smoke_cooldown", "100")), 7ul) { AutoOrders = false };
+            var gun = BattleGun("g", Gun("g", 2f), 0f, 0f, 180f);
+            smoky.AddShip(SmokeShip("A", 0, true) with { Guns = new[] { gun } }, 0f, 0f, 0f, 0f).HoldFire = true;
+            smoky.AddShip(SmokeShip("B", 1, true) with { Guns = new[] { gun } }, 0f, 50000f, 0f, 0f).HoldFire = true;
+            return smoky;
+        }
+        var asked = Smoky();
+        var quiet = Smoky();
+        _ = asked.CanLaySmoke(0); _ = asked.CanLaySmoke(5); _ = asked.SmokeEndsAt(1); _ = asked.SmokeEndsAt(9);
+        _ = asked.TargetBehindSmoke(asked.Ships[0], asked.Ships[1]);
+        Assert(asked.Checksum() == quiet.Checksum(), "querying smoke must not change the checksum");
+        Assert(asked.LaySmoke(0), "the smoke fixture lays smoke");
+        ulong laid = asked.Checksum();
+        Assert(laid != quiet.Checksum(), "the checksum must cover an active smoke screen");
+        quiet.LaySmoke(0);
+        for (int i = 0; i < 8; i++) { asked.NextTick(); quiet.NextTick(); }
+        Assert(float.IsNaN(asked.SmokeEndsAt(0)) && !asked.CanLaySmoke(0), "fixture is cooling down");
+        Assert(asked.Checksum() == quiet.Checksum(), "the same smoke history gives the same checksum");
     }
 
     // ---------------------------------------------------------------------------------------------

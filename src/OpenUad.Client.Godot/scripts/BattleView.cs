@@ -71,6 +71,7 @@ public sealed partial class BattleView : HSplitContainer
         public required float SternZ { get; init; }
         public required bool[] GunWrecked { get; init; }
         public required Node3D[] Smoke { get; init; }
+        public required GpuParticles3D ScreenSmoke { get; init; }
         public required MeshInstance3D Wake { get; init; }
         public required GpuParticles3D BowWave { get; init; }
         public required float BowZ { get; init; }
@@ -188,7 +189,7 @@ public sealed partial class BattleView : HSplitContainer
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
         left.AddChild(_log);
-        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
 
         var container = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         container.GuiInput += OnViewInput;
@@ -343,6 +344,7 @@ public sealed partial class BattleView : HSplitContainer
             float range = (float)_range.Value;
             AddShip(sim, _hulls[_first.Selected], 0, 0f, 0f);
             AddShip(sim, _hulls[_second.Selected], 1, range, 0f);
+            sim.PlayerSide = 0;
             _sim = sim;
             Log("The ships open the battle " + range.ToString("N0") + " m apart.");
         }
@@ -370,6 +372,7 @@ public sealed partial class BattleView : HSplitContainer
             ResetBattle();
             throw;
         }
+        sim.PlayerSide = 0;
         _sim = sim;
         _fleetBattle = encounter;
         _skirmishSetup.Hide();
@@ -482,6 +485,11 @@ public sealed partial class BattleView : HSplitContainer
             f.Node.AddChild(puff);
             return (Node3D)puff;
         }).ToArray();
+        // A smoke screen pours from the stern while the ship lays it.
+        var screenSmoke = ShipEffects.SmokeScreen(beam);
+        screenSmoke.Position = new Vector3(0f, 4f, outfit.HullModel.Min.Z + 5f);
+        node.AddChild(screenSmoke);
+        ShipEffects.SetEmitting(screenSmoke, false);
         // The wake lies on the sea rather than following the hull's trim and list, so it is placed in the world each frame.
         var wake = ShipEffects.Wake(beam, 0f);
         _world.AddChild(wake);
@@ -513,7 +521,7 @@ public sealed partial class BattleView : HSplitContainer
         var barrels = gunNodes.Select(g => g.FindChildren("*", nameof(MeshInstance3D), true, false).OfType<MeshInstance3D>()
             .Where(m => m.HasMeta(ShipRenderer.PieceMeta) && m.GetMeta(ShipRenderer.PieceMeta).AsString().Contains("barrel", StringComparison.OrdinalIgnoreCase))
             .Select(m => ((Node3D)m, m.Transform)).ToArray()).ToArray();
-        var visual = new ShipVisual { Barrels = barrels, Elevation = new float[gunNodes.Length], WantedElevation = new float[gunNodes.Length], FiredAt = Enumerable.Repeat(float.NegativeInfinity, gunNodes.Length).ToArray(), RecoilMeters = new float[gunNodes.Length], Recoiling = new bool[gunNodes.Length], GunRing = gunRing, TorpedoRing = torpedoRing, Ship = ship, Node = node, Guns = gunNodes, Fires = fires, Burning = new bool[fires.Length], Scorch = scorch, ScorchLevels = new float[10], GunWrecked = new bool[ship.Guns.Count], Smoke = smoke, Wake = wake, SternZ = outfit.HullModel.Min.Z + 2f, BowWave = bowWave, BowZ = outfit.HullModel.Max.Z - beam * 0.4f, Label = label };
+        var visual = new ShipVisual { Barrels = barrels, Elevation = new float[gunNodes.Length], WantedElevation = new float[gunNodes.Length], FiredAt = Enumerable.Repeat(float.NegativeInfinity, gunNodes.Length).ToArray(), RecoilMeters = new float[gunNodes.Length], Recoiling = new bool[gunNodes.Length], GunRing = gunRing, TorpedoRing = torpedoRing, Ship = ship, Node = node, Guns = gunNodes, Fires = fires, Burning = new bool[fires.Length], Scorch = scorch, ScorchLevels = new float[10], GunWrecked = new bool[ship.Guns.Count], Smoke = smoke, ScreenSmoke = screenSmoke, Wake = wake, SternZ = outfit.HullModel.Min.Z + 2f, BowWave = bowWave, BowZ = outfit.HullModel.Max.Z - beam * 0.4f, Label = label };
         visual.FromPosition = visual.ToPosition = Place(ship.X, 0f, ship.Z);
         visual.FromHeading = visual.ToHeading = ship.Heading;
         _ships.Add(visual);
@@ -817,6 +825,8 @@ public sealed partial class BattleView : HSplitContainer
                 v.Travelled += (v.Node.Position - v.Drawn.Value).Length();
             v.Drawn = v.Node.Position;
             foreach (var funnel in v.Smoke) ShipEffects.SetEmitting(funnel, afloat, 0.35f + 0.65f * speed);
+            bool laying = _sim is not null && _sim.IsLayingSmoke(v.Ship);
+            if (laying != v.ScreenSmoke.Emitting) ShipEffects.SetEmitting(v.ScreenSmoke, laying);
             ShipEffects.UpdateWake(v.Wake, v.Travelled, afloat ? speed : 0f);
             var level = new Basis(Vector3.Up, -Mathf.DegToRad(heading));
             v.Wake.Transform = new Transform3D(level, new Vector3(position.X, 0.4f, position.Z) + level * new Vector3(0f, 0f, v.SternZ));
@@ -980,6 +990,7 @@ public sealed partial class BattleView : HSplitContainer
 
     private CheckButton _helm = null!;
     private CheckBox _holdFire = null!, _holdTorpedoes = null!;
+    private Button _laySmoke = null!;
     private OptionButton _speedOrder = null!, _targetOrder = null!;
     private readonly List<BattleShip> _targetChoices = new();
 
@@ -1021,6 +1032,19 @@ public sealed partial class BattleView : HSplitContainer
         _holdTorpedoes = new CheckBox { Text = "Hold torpedoes", TooltipText = "Keep the torpedo tubes from launching (T)." };
         _holdTorpedoes.Toggled += on => Order(ship => ship.HoldTorpedoes = on);
         fire.AddChild(_holdTorpedoes);
+        _laySmoke = new Button { Text = "Lay smoke", TooltipText = "Every ship of yours that can make smoke lays a screen (G). It lasts a while, then must recover." };
+        _laySmoke.Pressed += LaySmoke;
+        fire.AddChild(_laySmoke);
+    }
+
+    /// <summary>Orders the player's ships to lay smoke, as the Lay smoke button does.</summary>
+    public void OrderSmoke() => LaySmoke();
+
+    private void LaySmoke()
+    {
+        if (_sim is null || _fleetBattle?.Result is not null || !_sim.LaySmoke(0)) return;
+        Log("Your ships lay a smoke screen.");
+        SyncOrders();
     }
 
     /// <summary>The ship orders go to: the followed ship if it is the player's, otherwise the player's first ship afloat.</summary>
@@ -1086,6 +1110,7 @@ public sealed partial class BattleView : HSplitContainer
             case Key.S: StepSpeed(-1); break;
             case Key.F: _holdFire.ButtonPressed = !_holdFire.ButtonPressed; break;
             case Key.T: _holdTorpedoes.ButtonPressed = !_holdTorpedoes.ButtonPressed; break;
+            case Key.G: LaySmoke(); break;
             default: return;
         }
         GetViewport().SetInputAsHandled();
@@ -1098,6 +1123,7 @@ public sealed partial class BattleView : HSplitContainer
         _helm.SetPressedNoSignal(ship?.ManualHelm ?? false);
         _holdFire.SetPressedNoSignal(ship?.HoldFire ?? false);
         _holdTorpedoes.SetPressedNoSignal(ship?.HoldTorpedoes ?? false);
+        _laySmoke.Disabled = _sim is null || _fleetBattle?.Result is not null || !_sim.CanLaySmoke(0);
         if (ship is not null) _speedOrder.Select(NearestSpeedOrder(ship));
         // Only ships in sight can be named as targets; an existing order stands until it is changed.
         var enemies = _ships.Where(v => !v.Ship.IsSunk && v.Ship.Spec.Side != 0 && !Unsighted(v)).Select(v => v.Ship).ToList();
@@ -1124,6 +1150,11 @@ public sealed partial class BattleView : HSplitContainer
         var opponent = _ships.First(v => v.Ship.Spec.Side == 1);
         string range = Unsighted(_ships.First(v => v.Ship == opponent.Ship)) ? "enemy not in sight" : $"distance {BattleSimulation.Distance(_ships[0].Ship, opponent.Ship):N0} m";
         var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, {range}" };
+        foreach (int side in new[] { 0, 1 })
+        {
+            float ends = _sim.SmokeEndsAt(side);
+            if (!float.IsNaN(ends)) lines.Add($"{(side == 0 ? "Your" : "Enemy")} smoke screen: {MathF.Max(0f, ends - _sim.Time):F0} s left");
+        }
         foreach (var v in _ships)
         {
             var s = v.Ship;

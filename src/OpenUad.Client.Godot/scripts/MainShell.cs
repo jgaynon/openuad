@@ -92,7 +92,8 @@ public partial class MainShell : Control
         if (!string.IsNullOrEmpty(_screenshotPath))
         {
             _tabs.CurrentTab = 2; // 3D Ship Constructor
-            _screenshotFramesLeft = 20;
+            // --screenshot-frames N waits longer, so effects such as smoke can build up first.
+            _screenshotFramesLeft = int.TryParse(CliValue("--screenshot-frames"), out int frames) && frames > 0 ? frames : 20;
         }
         StartBattleFromCli();
         PrepareFleets();

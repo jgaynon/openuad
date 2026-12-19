@@ -144,6 +144,8 @@ public partial class MainShell
             $"{offer.OpposingShips.Count} of {offer.Opponent.DisplayName}");
         RefreshEncounterControls();
         OnTacticalBattlePressed();
+        // --lay-smoke orders the player's smoke screen as the battle opens.
+        if (OS.GetCmdlineUserArgs().Contains("--lay-smoke")) _battle.OrderSmoke();
         _battle.AdvanceFleetBattle(seconds);
         if (!OS.GetCmdlineUserArgs().Contains("--campaign-battle-finish")) return;
         _battle.FinishFleetBattle();
