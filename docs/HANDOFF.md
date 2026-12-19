@@ -37,6 +37,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | c1be767 | Technology shortens the smoke cooldown |
 | 65c4346 | Battle divisions: ships of one type sail in columns of three or four behind a leader, each division lays its own smoke; new campaigns pay only the naval share of the state budget into naval cash |
 | 7cdd3dc | Imported ships at sea low on fuel pay more upkeep |
+| 2c05fac | New campaigns take the original's yearly income formula (base income by start decade plus province development); 1900 Britain starts with 1.21 billion against the original's 1.29 |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -57,6 +58,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-battle-sections.png`, `openuad-battle-guns.png`: the new damage map and gun list.
 - `campaign-battle-result-2.png`: a six-against-six campaign battle with smoke, resolved and written back to the fleet (19 December re-check).
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
+- `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
 
