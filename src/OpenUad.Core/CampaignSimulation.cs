@@ -80,6 +80,9 @@ public sealed partial class CampaignSimulation
 
     /// <summary>How far apart fleets start, in metres.</summary>
     public float BattleRangeMeters { get; set; } = 8000f;
+    public IReadOnlyList<SavedTaskForce> ImportedTaskForces { get; internal set; } = Array.Empty<SavedTaskForce>();
+    public IReadOnlyList<SavedPort> ImportedPorts { get; internal set; } = Array.Empty<SavedPort>();
+    public IReadOnlyList<SavedSeaArea> ImportedSeaAreas { get; internal set; } = Array.Empty<SavedSeaArea>();
 
     public CampaignSimulation(
         int startYear,
@@ -138,7 +141,7 @@ public sealed partial class CampaignSimulation
         var byId = Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
         CurrentTurn++;
         var diffMult = EconomyEngine.ReadDifficultyMultipliers(Difficulty, Params);
-        double maxMajorBudget = Nations.Count > 0 ? Nations.Max(n => n.StateBudget) : 0.0;
+        double maxMajorBudget = Nations.Where(n => n.IsMajorPower).Select(n => n.StateBudget).DefaultIfEmpty().Max();
 
         // 1. Province population growth tick
         float popGrowthMod = Params.GetFloat("population_growth_modifier", 0.1f);
@@ -153,6 +156,7 @@ public sealed partial class CampaignSimulation
         foreach (var nation in Nations)
         {
             var econ = EconomyEngine.ApplyMonthlyTick(nation, Params, diffMult.AiIncome);
+            AdvanceImportedShipyard(nation);
             var completed = ResearchEngine.AdvanceOneMonth(
                 nation, StartYear, CurrentTurn, maxMajorBudget, Params, Ruleset, diffMult.AiResearch);
             nationSnapshots.Add(new NationTurnSnapshot(
@@ -164,6 +168,7 @@ public sealed partial class CampaignSimulation
                 completed));
         }
 
+        AdvanceImportedTaskForcePaths();
         AdvanceFleetOrders(byId);
         _turn = new TurnProgress(interactive, byId, nationSnapshots);
         try
@@ -302,7 +307,7 @@ public sealed partial class CampaignSimulation
     }
 
     private static FleetShip[] ReadyShips(NationState nation) =>
-        nation.Fleet.Where(s => !s.IsSunk && s.Condition > 0f).ToArray();
+        nation.Fleet.Where(s => s.IsAvailable).ToArray();
 
     private FleetEngagement StartBattle(NationState first, NationState second, IReadOnlyList<FleetShip> a,
         IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds)
@@ -362,7 +367,7 @@ public sealed partial class CampaignSimulation
         return (ulong)_rng.NextInt64();
     }
 
-    private int NextPeaceCooldown(int max)
+    private int NextCampaignInt(int max)
     {
         _randomDraws.Add(max);
         return _rng.Next(0, max);
@@ -370,7 +375,7 @@ public sealed partial class CampaignSimulation
 
     public int DeclinePeaceOffer(DiplomaticRelation relation)
     {
-        int cd = DiplomacyEngine.RollDeclinedPeaceCooldown(NextPeaceCooldown, Params, Ruleset);
+        int cd = DiplomacyEngine.RollDeclinedPeaceCooldown(NextCampaignInt, Params, Ruleset);
         relation.PeaceOfferCooldownTurns = cd;
         return cd;
     }

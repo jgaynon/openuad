@@ -23,9 +23,13 @@ public sealed class TechState
     public string Id { get; }
     public string TechType { get; }
     public int Year { get; }
+    public int YearOffset { get; set; }
     public int Level { get; }
     public string? PrerequisiteType { get; }
     public int PrerequisiteLevel { get; }
+    public string? PrerequisiteCredit { get; init; }
+    public bool CampaignEnabled { get; init; } = true;
+    public bool IsInResearchRecord { get; set; } = true;
     public float Cost { get; }
     public float Progress { get; set; }
 
@@ -75,6 +79,39 @@ public sealed class NationState
     public string Id { get; }
     public string DisplayName { get; }
     public bool IsHuman { get; }
+    public bool IsMajorPower { get; set; } = true;
+    public int ResearchTypeCount { get; set; }
+    public bool UsesSavedResearchQueue { get; set; }
+    public SavedEconomyInputs? ImportedEconomy { get; set; }
+    public double? ImportedAnnualIncomeEstimate { get; set; }
+    public double? ImportedNavalShareEstimate { get; set; }
+    public double ImportedAnnualArmyBudget { get; set; }
+    public float? ImportedConstructionCapacity { get; set; }
+
+    /// <summary>The displacement of imported surface ships actively using construction capacity.</summary>
+    public float? ImportedSurfaceShipyardLoad
+    {
+        get
+        {
+            if (ImportedEconomy is null) return null;
+            float total = 0;
+            foreach (var ship in Fleet)
+            {
+                if (ship.ImportedState is not { } state) continue;
+                bool? paused = state.Status switch
+                {
+                    SavedVesselStatus.Building => state.BuildPaused,
+                    SavedVesselStatus.Repairing => state.RepairPaused,
+                    SavedVesselStatus.Refitting => state.RefitPaused,
+                    _ => true,
+                };
+                if (paused == true) continue;
+                if (paused is null || state.ConstructionDisplacement is not float displacement) return null;
+                total += displacement;
+            }
+            return total;
+        }
+    }
     public double Cash { get; set; }
     public double StateBudget { get; set; }
     public float TechBudgetPercent { get; set; } = 10f;

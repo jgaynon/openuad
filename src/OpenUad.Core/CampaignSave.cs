@@ -6,31 +6,128 @@ using OpenUad.Data;
 namespace OpenUad.Core;
 
 /// <summary>One nation as stored in a campaign save.</summary>
-/// <param name="BudgetBase">The stored base budget field (a negative sentinel means unset).</param>
+/// <param name="BudgetBase">The saved budget adjustment, applied to the naval share.</param>
 /// <param name="ResearchedTechs">Technologies at 100% progress, including the special <c>start</c> row.</param>
 public sealed record SavedNation(string Name, double Cash, double BudgetBase, double Reputation, float Respect, int Government, int MainParty,
-    IReadOnlyList<string> ResearchedTechs);
+    IReadOnlyList<string> ResearchedTechs)
+{
+    public IReadOnlyDictionary<string, float>? ResearchProgress { get; init; }
+    public float? ResearchBudgetPercent { get; init; }
+    public bool? IsMajorPower { get; init; }
+    public IReadOnlyList<string> ResearchPriorities { get; init; } = Array.Empty<string>();
+    public IReadOnlyDictionary<string, float> ResearchModifiers { get; init; } = new Dictionary<string, float>();
+    public SavedEconomyInputs? EconomyInputs { get; init; }
+}
+
+public sealed record SavedEconomyInputs(int Government, int MainParty, float Wealth, float WealthGrowth,
+    float Inflation, float TransportCapacityRatio, float TransportIncomeLoss, float GovernmentChangePenalty,
+    bool InRevolution, float NationalIncomeGrowth = 0f, float TransportInvestment = 0f,
+    float ShipyardCapacity = 0f, int ShipyardExpansionTotalMonths = 0, float ShipyardExpansionAmount = 0f,
+    float TransportGdpLoss = 0f, int WarStarted = -1, int WarEnded = -1,
+    float ConscriptionRetention = 0f, float ConscriptionBudgetPercent = 100f, bool IsDisabled = false,
+    float? TrainingBudgetFraction = null, int? CrewPool = null, int? BaseCrewPool = null,
+    float? AverageCrewPoolTraining = null, float ShipbuildingCapacityFactor = 1f);
 
 /// <summary>One province as stored in a campaign save.</summary>
 /// <param name="Owner">The nation that controls the province.</param>
-public sealed record SavedProvince(string Name, string Owner);
+public sealed record SavedProvince(string Name, string Owner)
+{
+    public float? PopulationGrowth { get; init; }
+    public float? PopulationLosses { get; init; }
+    public float IncomeGrowth { get; init; }
+    public string? Claimant { get; init; }
+}
 
 /// <summary>One diplomatic relation as stored in a campaign save.</summary>
 /// <param name="Score">The relation score (positive friendly, negative hostile), the same value as in <c>relationMatrix.csv</c>.</param>
-public sealed record SavedRelation(string NationA, string NationB, float Score, bool AtWar);
+public sealed record SavedRelation(string NationA, string NationB, float Score, bool AtWar)
+{
+    public bool IsAlliance { get; init; }
+    public float VictoryPointsA { get; init; }
+    public float VictoryPointsB { get; init; }
+}
 
 /// <summary>One mounted part of a saved ship, in ship-local metres and degrees.</summary>
 public sealed record SavedShipPart(string Name, float X, float Y, float Z, float Yaw);
+
+public sealed record SavedShipDesignInputs(
+    IReadOnlyDictionary<string, string> Components,
+    IReadOnlyList<string> Technologies,
+    float? BeamAdjustment,
+    float? DraughtAdjustment,
+    float? SpeedMetersPerSecond,
+    int? OperatingRange,
+    int? Survivability,
+    int? CrewQuarters);
+
+public enum SavedVesselStatus
+{
+    Inactive, InPort, Building, AtSea, Repairing, Sunk, Scrapped, Removed,
+    Mothballed, LowCrew, Refitting, Commissioning
+}
+
+public sealed record SavedVesselState(SavedVesselStatus Status, string? TaskForceId, string? Location,
+    string? Destination, string? Port, float? BuildProgress, float? RepairProgress)
+{
+    public string? VesselId { get; init; }
+    public bool? BuildPaused { get; init; }
+    public bool? RepairPaused { get; init; }
+    public float? RefitProgress { get; init; }
+    public bool? RefitPaused { get; init; }
+    public string? BuildPort { get; init; }
+    public float? CrewTraining { get; init; }
+    public float? CrewPercent { get; init; }
+    public float? Fuel { get; init; }
+    public float? FuelReplenished { get; init; }
+    public float? AmmunitionReplenished { get; init; }
+    public float? ConstructionDisplacement { get; init; }
+    public float ConstructionFlawPercent { get; init; }
+    public float? ConstructionTechnologyFactor { get; init; }
+    public int? CommissioningCrewRequired { get; init; }
+}
+
+public sealed record CampaignWorldPoint(float X, float Y, float Z);
+
+public sealed record SavedSeaArea(string Id, CampaignWorldPoint? VirtualCenter, IReadOnlyList<string> ProvinceIds);
+
+public sealed record SavedPort(string Id, string? ProvinceId, int VesselCount, int SubmarineCount,
+    float CapacityGrowth, int RepairPriority, bool IsFavorite, int CapacityDamage)
+{
+    public int? EffectiveCapacity { get; init; }
+    public string? SeaAreaId { get; init; }
+}
+
+public sealed record SavedTaskForce(string Id, string Nation, IReadOnlyList<string> VesselIds,
+    string? Origin, string? Destination, string? OriginPort, int PathIndex,
+    CampaignWorldPoint? Position, IReadOnlyList<CampaignWorldPoint> Path, IReadOnlyList<CampaignWorldPoint> FullPath)
+{
+    public int PendingBattleTurn { get; init; }
+    public bool PathInvalid { get; init; }
+}
 
 /// <summary>One warship as stored in a campaign save.</summary>
 /// <param name="Length">Hull length in metres (the stored hull size along Z).</param>
 /// <param name="Armor">Armour by zone name, in millimetres.</param>
 public sealed record SavedShip(string Name, string ShipClass, string Nation, string HullDesign, float Tonnage, int YearBuilt,
-    float Length, float Beam, IReadOnlyDictionary<string, float> Armor, IReadOnlyList<SavedShipPart> Parts);
+    float Length, float Beam, IReadOnlyDictionary<string, float> Armor, IReadOnlyList<SavedShipPart> Parts)
+{
+    public SavedVesselState? VesselState { get; init; }
+    public SavedShipDesignInputs? DesignInputs { get; init; }
+}
 
 /// <summary>The parts of a decoded campaign save that OpenUAD can read so far.</summary>
 public sealed record SavedCampaign(int StartYear, int Turn, IReadOnlyList<SavedNation> Nations, IReadOnlyList<SavedProvince> Provinces,
-    IReadOnlyList<SavedRelation> Relations, IReadOnlyList<SavedShip> Ships);
+    IReadOnlyList<SavedRelation> Relations, IReadOnlyList<SavedShip> Ships)
+{
+    public string? HumanPlayerId { get; init; }
+    public CampaignDifficulty? Difficulty { get; init; }
+    public bool? CreateOwnFleet { get; init; }
+    public bool? CampaignCompleted { get; init; }
+    public IReadOnlyList<SavedTaskForce> TaskForces { get; init; } = Array.Empty<SavedTaskForce>();
+    public IReadOnlyList<SavedPort> Ports { get; init; } = Array.Empty<SavedPort>();
+    public IReadOnlyList<SavedSeaArea> SeaAreas { get; init; } = Array.Empty<SavedSeaArea>();
+    public IReadOnlyDictionary<string, int> TechnologyYearOffsets { get; init; } = new Dictionary<string, int>();
+}
 
 /// <summary>
 /// Reads a decoded UAD campaign save (<see cref="UadSaveReader"/>) into campaign state, following the game's
@@ -51,18 +148,26 @@ public static class CampaignSave
         if (summary.RawArray.Count <= PlayersIndex || summary.RawArray[PlayersIndex] is not List<object?> players)
             throw new InvalidOperationException("The save has no players array.");
         var nations = new List<SavedNation>();
+        var humanPlayers = new List<string>();
         foreach (var entry in players)
         {
             if (entry is not List<object?> row) continue;
             string? name = At(row, NameIndex) as string;
             if (string.IsNullOrEmpty(name)) continue;
+            if (At(row, 2) is true && At(row, 3) is false) humanPlayers.Add(name);
             var researched = new List<string>();
+            Dictionary<string, float>? progress = null;
             if (At(row, TechnologiesIndex) is List<object?> techRows)
             {
+                progress = new(StringComparer.Ordinal);
                 foreach (var tech in techRows)
                 {
-                    if (tech is List<object?> record && record.Count > 1 && record[0] is string techName && Number(record, 1) >= 100.0)
-                        researched.Add(techName);
+                    if (tech is not List<object?> record || record.Count < 2 || record[0] is not string techName ||
+                        record[1] is not (int or long or ulong or float or double)) continue;
+                    float value = (float)Number(record, 1);
+                    if (!float.IsFinite(value) || value < 0f || value > 100f) continue;
+                    progress[techName] = value;
+                    if (value == 100f) researched.Add(techName);
                 }
             }
             nations.Add(new SavedNation(
@@ -73,7 +178,25 @@ public static class CampaignSave
                 (float)Number(row, RespectIndex),
                 (int)Number(row, GovernmentIndex),
                 (int)Number(row, MainPartyIndex),
-                researched));
+                researched)
+            {
+                ResearchProgress = progress,
+                ResearchBudgetPercent = At(row, 24) is float budget && float.IsFinite(budget) ? budget : null,
+                IsMajorPower = At(row, 4) as bool?,
+                ResearchPriorities = At(row, 39) is List<object?> priorities
+                    ? priorities.OfType<string>().ToArray() : Array.Empty<string>(),
+                ResearchModifiers = ReadPercentEffects(At(row, 38)),
+                EconomyInputs = row.Count > 49 ? new SavedEconomyInputs(
+                    (int)Number(row, GovernmentIndex), (int)Number(row, MainPartyIndex),
+                    (float)Number(row, 14), (float)Number(row, 15), (float)Number(row, 17),
+                    (float)Number(row, 31), (float)Number(row, 27), (float)Number(row, 29),
+                    At(row, 49) is true, (float)Number(row, 52), (float)Number(row, 30),
+                    (float)Number(row, 20), (int)Number(row, 22), (float)Number(row, 23),
+                    (float)Number(row, 28), At(row, 53) as int? ?? -1, At(row, 54) as int? ?? -1,
+                    (float)Number(row, 55), At(row, 59) as float? ?? 100f, At(row, 50) is true,
+                    At(row, 26) as float?, At(row, 32) as int?, At(row, 33) as int?, At(row, 51) as float?,
+                    At(row, 56) is float capacityFactor && capacityFactor != 0f ? capacityFactor : 1f) : null
+            });
         }
         var provinces = new List<SavedProvince>();
         if (summary.RawArray.Count > ProvincesIndex && summary.RawArray[ProvincesIndex] is List<object?> provinceRows)
@@ -83,7 +206,16 @@ public static class CampaignSave
                 if (entry is not List<object?> row) continue;
                 string? name = At(row, 1) as string;
                 string? owner = At(row, 2) as string;
-                if (!string.IsNullOrEmpty(name)) provinces.Add(new SavedProvince(name, owner ?? ""));
+                if (!string.IsNullOrEmpty(name))
+                {
+                    provinces.Add(new SavedProvince(name, owner ?? "")
+                    {
+                        IncomeGrowth = (float)Number(row, 5),
+                        Claimant = At(row, 3) as string,
+                        PopulationGrowth = At(row, 6) is float growth && float.IsFinite(growth) ? growth : null,
+                        PopulationLosses = At(row, 7) is float losses && float.IsFinite(losses) ? losses : null
+                    });
+                }
             }
         }
         var relations = new List<SavedRelation>();
@@ -94,7 +226,13 @@ public static class CampaignSave
                 if (entry is not List<object?> row) continue;
                 string? a = At(row, 1) as string, b = At(row, 2) as string;
                 if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) continue;
-                relations.Add(new SavedRelation(a, b, (float)Number(row, 3), At(row, 4) is true));
+                float score = (float)Number(row, 3);
+                relations.Add(new SavedRelation(a, b, score, score == -100f)
+                {
+                    IsAlliance = At(row, 4) is true,
+                    VictoryPointsA = (float)Number(row, 6),
+                    VictoryPointsB = (float)Number(row, 7)
+                });
             }
         }
         var ships = new List<SavedShip>();
@@ -134,11 +272,138 @@ public static class CampaignSave
                 }
                 ships.Add(new SavedShip(name, cls, nation ?? "", At(row, 10) as string ?? "",
                     (float)Number(row, 15), (int)Number(row, 88),
-                    (float)Number(row, 11), (float)Number(row, 12), armor, parts));
+                    (float)Number(row, 11), (float)Number(row, 12), armor, parts)
+                {
+                    DesignInputs = new SavedShipDesignInputs(
+                        ReadComponentSelections(At(row, 4)),
+                        At(row, 5) is List<object?> technologies ? technologies.OfType<string>().ToArray() : Array.Empty<string>(),
+                        At(row, 16) as float?, At(row, 17) as float?, At(row, 75) as float?,
+                        At(row, 76) as int?, At(row, 28) as int?, At(row, 30) as int?),
+                    VesselState = At(row, 66) is int status
+                        ? new SavedVesselState((SavedVesselStatus)status, At(row, 61) as string,
+                            At(row, 71) as string, At(row, 72) as string, At(row, 74) as string,
+                            At(row, 67) as float?, At(row, 69) as float?)
+                        {
+                            VesselId = At(row, 1) as string,
+                            BuildPaused = At(row, 68) as bool?,
+                            RepairPaused = At(row, 70) as bool?,
+                            RefitProgress = At(row, 6) as float?,
+                            RefitPaused = At(row, 7) as bool?,
+                            BuildPort = At(row, 81) as string,
+                            CrewTraining = At(row, 77) as float?,
+                            CrewPercent = At(row, 85) as float?,
+                            Fuel = At(row, 78) as float?,
+                            FuelReplenished = At(row, 79) as float?,
+                            AmmunitionReplenished = At(row, 37) as float?,
+                            ConstructionFlawPercent = ReadPercentEffects(At(row, 27)).GetValueOrDefault("build"),
+                        }
+                        : null
+                });
             }
         }
-        return new SavedCampaign(summary.StartYear ?? 0, summary.CurrentTurn ?? 0, nations, provinces, relations, ships);
+        var seaAreas = ReadSeaAreas(summary.RawArray);
+        return new SavedCampaign(summary.StartYear ?? 0, summary.CurrentTurn ?? 0, nations, provinces, relations, ships)
+        {
+            HumanPlayerId = humanPlayers.Count == 1 ? humanPlayers[0] : null,
+            Difficulty = summary.Difficulty is int difficulty && Enum.IsDefined((CampaignDifficulty)difficulty)
+                ? (CampaignDifficulty)difficulty : null,
+            CreateOwnFleet = summary.CreateOwnFleet,
+            CampaignCompleted = summary.CampaignCompleted,
+            TaskForces = ReadTaskForces(summary.RawArray),
+            Ports = ReadPorts(summary.RawArray, seaAreas),
+            SeaAreas = seaAreas,
+            TechnologyYearOffsets = ReadTechnologyYearOffsets(summary.RawArray)
+        };
     }
+
+    private static IReadOnlyDictionary<string, string> ReadComponentSelections(object? value)
+    {
+        var components = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (value is List<object?> rows)
+            foreach (var entry in rows)
+                if (entry is List<object?> row && At(row, 0) is string category && At(row, 1) is string component)
+                    components[category] = component;
+        return components;
+    }
+
+    private static IReadOnlyDictionary<string, float> ReadPercentEffects(object? value)
+    {
+        var modifiers = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (value is List<object?> rows)
+            foreach (var entry in rows)
+                if (entry is List<object?> row && At(row, 0) is string type &&
+                    At(row, 1) is float modifier && float.IsFinite(modifier))
+                    modifiers[type] = modifier;
+        return modifiers;
+    }
+
+    private static IReadOnlyList<SavedSeaArea> ReadSeaAreas(IReadOnlyList<object?> root)
+    {
+        var areas = new List<SavedSeaArea>();
+        if (At(root, 8) is not List<object?> rows) return areas;
+        foreach (var entry in rows)
+            if (entry is List<object?> row && At(row, 0) is string { Length: > 0 } id &&
+                At(row, 2) is List<object?> provinces)
+                areas.Add(new SavedSeaArea(id, ReadPoint(At(row, 1)), provinces.OfType<string>().ToArray()));
+        return areas;
+    }
+
+    private static IReadOnlyList<SavedPort> ReadPorts(IReadOnlyList<object?> root, IReadOnlyList<SavedSeaArea> areas)
+    {
+        var ports = new List<SavedPort>();
+        if (At(root, 12) is not List<object?> rows) return ports;
+        var byProvince = areas.SelectMany(area => area.ProvinceIds.Select(province => (province, area.Id)))
+            .ToLookup(member => member.province, member => member.Id, StringComparer.Ordinal);
+        foreach (var entry in rows)
+        {
+            if (entry is not List<object?> row || At(row, 1) is not string id || id.Length == 0) continue;
+            string? province = At(row, 4) as string;
+            var candidates = byProvince[province ?? ""].Distinct(StringComparer.Ordinal).Take(2).ToArray();
+            ports.Add(new SavedPort(id, province, (int)Number(row, 2), (int)Number(row, 3),
+                (float)Number(row, 5), (int)Number(row, 6), At(row, 7) is true, (int)Number(row, 8))
+            {
+                SeaAreaId = candidates.Length == 1 ? candidates[0] : null,
+            });
+        }
+        return ports;
+    }
+
+    private static IReadOnlyDictionary<string, int> ReadTechnologyYearOffsets(IReadOnlyList<object?> root)
+    {
+        var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (At(root, 7) is List<object?> rows)
+            foreach (var entry in rows)
+                if (entry is List<object?> row && At(row, 0) is string id && At(row, 1) is int offset)
+                    offsets[id] = offset;
+        return offsets;
+    }
+
+    private static IReadOnlyList<SavedTaskForce> ReadTaskForces(IReadOnlyList<object?> root)
+    {
+        var result = new List<SavedTaskForce>();
+        if (At(root, 22) is not List<object?> rows) return result;
+        foreach (var entry in rows)
+        {
+            if (entry is not List<object?> row || At(row, 2) is not string id ||
+                At(row, 15) is not string nation || At(row, 1) is not List<object?> members) continue;
+            result.Add(new SavedTaskForce(id, nation, members.OfType<string>().ToArray(),
+                At(row, 5) as string, At(row, 6) as string, At(row, 7) as string,
+                (int)Number(row, 18), ReadPoint(At(row, 26)), ReadPath(At(row, 12)), ReadPath(At(row, 13)))
+            {
+                PendingBattleTurn = (int)Number(row, 24),
+                PathInvalid = At(row, 25) is true,
+            });
+        }
+        return result;
+    }
+
+    private static CampaignWorldPoint[] ReadPath(object? value) => value is List<object?> points
+        ? points.Select(ReadPoint).OfType<CampaignWorldPoint>().ToArray()
+        : Array.Empty<CampaignWorldPoint>();
+
+    private static CampaignWorldPoint? ReadPoint(object? value) => value is List<object?> { Count: 3 } point
+        ? new CampaignWorldPoint((float)Number(point, 0), (float)Number(point, 1), (float)Number(point, 2))
+        : null;
 
     /// <summary>The armour-zone names, by index.</summary>
     private static readonly string[] ArmorZones =

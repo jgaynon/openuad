@@ -508,7 +508,7 @@ public partial class MainShell : Control
         RefreshCampaignMap();
         RefreshDemoShipOrder();
         _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
-        _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
+        _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary || _vanillaTrial;
         if (_newDemoButton is not null) _newDemoButton.Disabled = !_sim.IsAtTurnBoundary;
         _loadCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet.Concat(n.Shipyard.Select(order => order.Ship))).Select(s => s.Spec)
@@ -516,14 +516,17 @@ public partial class MainShell : Control
         foreach (var spec in _fleetOutfits.Keys.Where(spec => !activeSpecs.Contains(spec)).ToArray())
             _fleetOutfits.Remove(spec);
         var lines = new List<string>();
-        foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman))
+        foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman)
+            .OrderByDescending(n => _vanillaTrial && n.IsHuman))
         {
             lines.Add($"=== {nation.DisplayName} ===");
             if (!nation.IsHuman && _sim.FleetTheatre is { } theatre && theatre.StationFor(nation.Id) is { } station)
                 lines.Add($"  {FleetLocationText(theatre, station)}");
             if (nation.Fleet.Count == 0) lines.Add("  (no ships)");
             foreach (var ship in nation.Fleet)
-                lines.Add($"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}");
+                lines.Add(ship.ImportedState is { } imported
+                    ? $"  {ship.Name} [{ship.ShipClass}] · {imported.Status} · {(string.IsNullOrEmpty(imported.Port) ? imported.Location ?? "—" : imported.Port)}"
+                    : $"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}");
             if (nation.IsHuman && nation.Shipyard.Count > 0)
             {
                 lines.Add("Shipyard");

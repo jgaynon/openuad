@@ -70,16 +70,41 @@ public static class EconomyEngine
         ParamStore parameters,
         float aiIncomeMultiplier = 1f)
     {
-        double baseMonthly = nation.StateBudget / 12.0;
+        double baseMonthly = nation.StateBudget / 12.0 * (nation.ImportedNavalShareEstimate ?? 1.0);
+        if (nation.ImportedNavalShareEstimate.HasValue && nation.ImportedEconomy is { } forecast)
+        {
+            double growthModifier = forecast.TransportCapacityRatio < 1 ? 1 - forecast.TransportGdpLoss * 0.1 : 1;
+            double transportGrowth = Lerp(-0.002, 0.0017, forecast.TransportCapacityRatio);
+            baseMonthly *= Math.Pow(1 + forecast.WealthGrowth * growthModifier + transportGrowth, 12);
+            baseMonthly -= nation.ImportedAnnualArmyBudget / 12 * nation.ImportedNavalShareEstimate.Value;
+        }
         double effectiveBudget = nation.IsHuman ? baseMonthly : baseMonthly * Math.Max(0f, aiIncomeMultiplier);
 
-        double techExp = effectiveBudget * (nation.TechBudgetPercent / 100.0);
-        double intelExp = effectiveBudget * (nation.IntelBudgetPercent / 100.0);
+        double techIncomeFactor = nation.ImportedAnnualIncomeEstimate is double income
+            ? 1 - 0.65 * Math.Clamp(income / 1e12, 0, 1) : 1;
+        double techExp = effectiveBudget * (nation.TechBudgetPercent / 100.0) * techIncomeFactor;
+        double intelExp = nation.ImportedAnnualIncomeEstimate.HasValue
+            ? 0 : effectiveBudget * (nation.IntelBudgetPercent / 100.0);
         double trainExp = effectiveBudget * (nation.TrainingBudgetPercent / 100.0);
         double yardExp = effectiveBudget * (nation.ShipyardBudgetPercent / 100.0);
 
         float trCost = parameters.GetFloat("tr_capacity_cost", 0.01f);
         double trExp = Math.Max(0f, nation.TransportCapacity) * trCost * (baseMonthly * 0.01);
+        if (nation.ImportedEconomy is { } imported && nation.ImportedAnnualIncomeEstimate is double annualIncome)
+        {
+            trExp = trCost * annualIncome *
+                Lerp(1.25, 0.75, imported.TransportCapacityRatio * 0.5) *
+                Lerp(1, 0.75, annualIncome / 1e12) *
+                Lerp(0.75, 1.875, nation.StateBudget / 5e12) *
+                (1 + imported.TransportInvestment) * 0.5;
+            if (imported.TransportCapacityRatio < 1 && nation.ImportedNavalShareEstimate is double navalShare)
+                trExp += annualIncome / 12 * navalShare * imported.TransportIncomeLoss * 0.5;
+            yardExp = imported.ShipyardExpansionTotalMonths > 0
+                ? parameters.GetFloat("shipyard_dev_cost", 25f) *
+                    Lerp(1, 20, imported.ShipyardCapacity / 350_000.0) *
+                    imported.ShipyardExpansionAmount / imported.ShipyardExpansionTotalMonths
+                : 0;
+        }
 
         return new EconomyBreakdown(
             MonthlyBudget: effectiveBudget,
@@ -95,6 +120,26 @@ public static class EconomyEngine
             ShipRefitExpense: nation.ShipRefitExpense,
             AmmunitionExpense: nation.AmmunitionExpense,
             FuelExpense: nation.FuelExpense);
+    }
+
+    private static double Lerp(double from, double to, double fraction) =>
+        from + (to - from) * Math.Clamp(fraction, 0, 1);
+
+    internal static double EstimateAnnualArmyBudget(double stateBudget, double homePopulation, double totalPopulation,
+        bool highTension, bool atWar, double militaryModifier, int turn, SavedEconomyInputs inputs, ParamStore parameters)
+    {
+        double turnsAtWar = inputs.WarStarted < 0 ? 0 : inputs.WarEnded < 0 ? turn - inputs.WarStarted
+            : Math.Truncate((inputs.WarEnded - inputs.WarStarted) * inputs.ConscriptionRetention / 100.0);
+        double budgetPerCapita = Lerp(0.35, 1, stateBudget / ((homePopulation + 1) * 1000));
+        double conscription = Lerp(highTension ? 0.03 : 0.015, 0.115, turnsAtWar / 60 * militaryModifier) *
+            budgetPerCapita * (inputs.ConscriptionBudgetPercent == 0 ? 1 : inputs.ConscriptionBudgetPercent / 100.0);
+        double colonyContribution = (totalPopulation - homePopulation) * parameters.GetFloat("colony_percent_army", 0.05f);
+        double armySize = (homePopulation + colonyContribution) * parameters.GetFloat("effective_men_ratio", 0.35f) * conscription;
+        if (!atWar && homePopulation >= 200_000_000)
+            armySize *= Lerp(1, 0.2, homePopulation / 500_000_000);
+        double cost = armySize * parameters.GetFloat("Army_Force_Cost_Factor", 2000f) *
+            Lerp(0.75, 1.35, totalPopulation / 750_000_000);
+        return Math.Min(Math.Max(cost, 0.01), stateBudget * 0.55);
     }
 
     public static EconomyBreakdown ApplyMonthlyTick(

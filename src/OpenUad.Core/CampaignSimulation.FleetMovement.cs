@@ -293,7 +293,7 @@ public sealed partial class CampaignSimulation
         return target ?? (hasEnemy ? station.PatrolAreaId! : station.HomePortId!);
     }
 
-    private static bool HasReadyShips(NationState nation) => nation.Fleet.Any(s => !s.IsSunk && s.Condition > 0f);
+    private static bool HasReadyShips(NationState nation) => nation.Fleet.Any(s => s.IsAvailable);
 
     private static bool CanBlockade(FleetTheatre theatre, NationState attacker, NationState defender)
     {

@@ -18,7 +18,219 @@ internal static class CampaignSaveTests
 {
     public static IEnumerable<(string Name, Action Body)> All()
     {
+        yield return ("Vanilla relation decoding distinguishes alliances and war", RelationFlags);
+        yield return ("Vanilla ship decoding retains construction state and assignment", VesselState);
+        yield return ("Saved technology year offsets change the research date modifier", TechnologyYears);
+        yield return ("Technology type gates use the completed effect and campaign availability", TechnologyTypeGate);
+        yield return ("Imported research starts the earliest eligible project after the monthly update", ImportedResearchQueue);
+        yield return ("Vanilla province import uses the table base and saved growth and losses", ProvincePopulation);
         yield return ("A real campaign save decodes into campaign state and ranks like ours", RealSave);
+    }
+
+    private static void ImportedResearchQueue()
+    {
+        var nation = new NationState("a", "A", true, 0, 100) { UsesSavedResearchQueue = true };
+        var active = new TechState("active", "engine", 1900, 1, progress: 99.9f);
+        var firstInTable = new TechState("first", "engine", 1905, 2) { IsInResearchRecord = false };
+        var earlierEffectiveYear = new TechState("earlier", "engine", 1906, 3)
+        {
+            IsInResearchRecord = false,
+            YearOffset = -3
+        };
+        nation.Technologies.AddRange(new[] { active, firstInTable, earlierEffectiveYear });
+        var parameters = new ParamStore(new Dictionary<string, string>());
+        ResearchEngine.AdvanceOneMonth(nation, 1900, 1, 100, parameters, new OpenUadRuleset());
+        Assert(active.IsResearched && earlierEffectiveYear.IsInResearchRecord &&
+            !firstInTable.IsInResearchRecord && earlierEffectiveYear.Progress == 0,
+            "select the earliest effective year and start advancing it next month");
+        ResearchEngine.AdvanceOneMonth(nation, 1900, 2, 100, parameters, new OpenUadRuleset());
+        Assert(earlierEffectiveYear.Progress > 0 && firstInTable.Progress == 0, "only the queued project advances");
+    }
+
+    private static void TechnologyTypeGate()
+    {
+        var players = UadCsvParser.ParseVanilla("players", "@name,nameUi\na,North\n"u8.ToArray(), "players");
+        var types = UadCsvParser.ParseVanilla("techTypes",
+            "@name,param,campaignEnabled\nexperiments,,1\nhulls,need(experiments;7),1\ndisabled,,0\n"u8.ToArray(), "types");
+        var technologies = UadCsvParser.ParseVanilla("technologies",
+            "@name,type,year,effect\nfirst,experiments,1890,experiments(6)\nsecond,experiments,1891,experiments(7)\nhull,hulls,1905,\nunused,disabled,1905,\n"u8.ToArray(), "technologies");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable>
+        {
+            ["players"] = players, ["techTypes"] = types, ["technologies"] = technologies
+        }, new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var sim = CampaignFactory.CreateFromData(data, 1890, "a");
+        var nation = sim.Nations.Single();
+        var hull = nation.Technologies.Single(t => t.Id == "hull");
+        Assert(!ResearchEngine.IsPrerequisiteMet(nation, hull), "effect credit six cannot unlock seven");
+        nation.Technologies.Single(t => t.Id == "second").Progress = 100;
+        Assert(ResearchEngine.IsPrerequisiteMet(nation, hull), "effect credit seven unlocks the hull");
+        sim.NextTurn();
+        Assert(hull.Progress > 0 && nation.Technologies.Single(t => t.Id == "unused").Progress == 0,
+            "only campaign-enabled technologies advance");
+    }
+
+    private static void TechnologyYears()
+    {
+        var fields = new object?[35];
+        fields[6] = new List<object?>();
+        fields[7] = new List<object?> { new List<object?> { "engine", 3 } };
+        var summary = new CampaignSaveSummary("none", fields.Length, 53, null, 1900,
+            null, 0, false, false, 0, null, fields);
+        var save = CampaignSave.Read(summary);
+        var technology = new TechState("engine", "propulsion", 1900, 1);
+        var nation = new NationState("a", "A", true, 0, 100);
+        var parameters = new ParamStore(new Dictionary<string, string>());
+        float baseline = ResearchEngine.ComputeMonthlySpeed(nation, technology, 1900, 0, 199, parameters);
+        Assert(MathF.Abs(baseline - 100f) < 0.0001f, "research speed is expressed in percentage points");
+        technology.YearOffset = save.TechnologyYearOffsets["engine"];
+        float offset = ResearchEngine.ComputeMonthlySpeed(nation, technology, 1900, 0, 199, parameters);
+        Assert(baseline > 0f && MathF.Abs(offset / baseline - 0.7f) < 0.0001f,
+            "an offset of three years applies the expected penalty at a ten-year scale");
+        nation.ResearchTypeCount = 30;
+        nation.PriorityTechTypes.Add("propulsion");
+        nation.TechModifiers["propulsion"] = 0.5f;
+        float prioritized = ResearchEngine.ComputeMonthlySpeed(nation, technology, 1900, 0, 199, parameters);
+        Assert(MathF.Abs(prioritized / offset - 30f / 31f) < 0.0001f,
+            "priority weighting and the saved type modifier both affect research");
+    }
+
+    private static void VesselState()
+    {
+        var fields = new object?[35];
+        fields[6] = new List<object?>();
+        var row = Enumerable.Repeat<object?>(null, 89).ToList();
+        row[3] = "ca";
+        row[4] = new List<object?> { new List<object?> { "engine", "trial-engine" } };
+        row[5] = new List<object?> { "trial-tech", "other" };
+        row[6] = 15f;
+        row[7] = false;
+        row[12] = 7f;
+        row[16] = 20f;
+        row[17] = 10f;
+        row[27] = new List<object?> { new List<object?> { "build", -5f } };
+        row[28] = 3;
+        row[30] = 1;
+        row[37] = 100f;
+        row[60] = "Trial cruiser";
+        row[61] = "task-force";
+        row[62] = "a";
+        row[66] = 2;
+        row[67] = 37.5f;
+        row[68] = true;
+        row[69] = 80f;
+        row[70] = false;
+        row[71] = "home-waters";
+        row[72] = "patrol";
+        row[74] = "home";
+        row[75] = 23f;
+        row[76] = 4;
+        row[77] = 0.2f;
+        row[78] = 0.81f;
+        row[79] = 42f;
+        row[81] = "shipyard";
+        row[85] = 65f;
+        fields[13] = new List<object?> { row };
+        var summary = new CampaignSaveSummary("none", fields.Length, 53, null, 1900,
+            null, 0, false, false, 0, null, fields);
+        var ship = CampaignSave.Read(summary).Ships.Single();
+        Assert(ship.VesselState == new SavedVesselState(SavedVesselStatus.Building, "task-force",
+            "home-waters", "patrol", "home", 37.5f, 80f)
+        {
+            BuildPaused = true, RepairPaused = false, RefitProgress = 15f, RefitPaused = false,
+            BuildPort = "shipyard", CrewTraining = 0.2f, CrewPercent = 65f, Fuel = 0.81f,
+            FuelReplenished = 42f, AmmunitionReplenished = 100f,
+            ConstructionFlawPercent = -5f,
+        }, "vessel state must preserve all stored values");
+        Assert(ship.DesignInputs is
+            { BeamAdjustment: 20f, DraughtAdjustment: 10f, SpeedMetersPerSecond: 23f, OperatingRange: 4,
+              Survivability: 3, CrewQuarters: 1 } inputs &&
+            inputs.Components["engine"] == "trial-engine" && inputs.Technologies.SequenceEqual(new[] { "trial-tech", "other" }),
+            "saved design inputs are independent of hull size and current owner research");
+
+        var parts = UadCsvParser.ParseVanilla("parts",
+            "@name,type,beamCoef,draughtCoef\nhull,hull,1,2\n"u8.ToArray(), "synthetic parts");
+        var types = UadCsvParser.ParseVanilla("shipTypes", "@name\nca\n"u8.ToArray(), "synthetic types");
+        var technologies = UadCsvParser.ParseVanilla("technologies",
+            "@name,effect,component\ntrial-tech,build(10),trial-engine\nother,build(50),unused-engine\n"u8.ToArray(), "synthetic technologies");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable>
+            { ["parts"] = parts, ["shipTypes"] = types, ["technologies"] = technologies },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var fleetShip = CampaignFleet.ToFleetShip(ship with
+        {
+            HullDesign = "hull", Tonnage = 1_000f,
+        }, ShipCatalog.FromGameData(data))!;
+        var state = fleetShip.ImportedState!;
+        var owner = new NationState("a", "A", true, 0, 0)
+        {
+            ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false),
+        };
+        owner.Fleet.Add(fleetShip);
+        Assert(owner.ImportedSurfaceShipyardLoad == 0f, "paused builds consume no construction capacity");
+        owner.Fleet.Add(fleetShip with { ImportedState = state with { BuildPaused = false } });
+        Assert(MathF.Abs(owner.ImportedSurfaceShipyardLoad.GetValueOrDefault() - 1452f) < 0.001f,
+            "active work uses hull-adjusted displacement");
+        owner.Fleet.Add(fleetShip with { ImportedState = state with
+            { Status = SavedVesselStatus.Refitting, RefitPaused = false, ConstructionDisplacement = null } });
+        Assert(owner.ImportedSurfaceShipyardLoad is null, "missing displacement leaves active demand unknown");
+        Assert(MathF.Abs(CampaignFleet.ConstructionTechnologyMultiplier(fleetShip, data).GetValueOrDefault() - 0.95f) < 0.00001f,
+            "only fitted component technology contributes, alongside the signed ship flaw");
+    }
+
+    private static void ProvincePopulation()
+    {
+        var players = UadCsvParser.ParseVanilla("players", "@name,nameUi\na,North\n"u8.ToArray(), "synthetic players");
+        var provinces = UadCsvParser.ParseVanilla("provinces",
+            "@name,controller,population,type\np,a,\"7,000\",home\n"u8.ToArray(), "synthetic provinces");
+        var ports = UadCsvParser.ParseVanilla("ports",
+            "@name,portСapacity\nport,101\n"u8.ToArray(), "synthetic ports");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable>
+            { ["players"] = players, ["provinces"] = provinces, ["ports"] = ports },
+            new ParamStore(new Dictionary<string, string> { ["population_max_lerp_factor"] = "2" }),
+            Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var fields = new object?[35];
+        fields[8] = new List<object?>
+        {
+            new List<object?> { "sea", new List<object?> { 1f, 2f, 3f }, new List<object?> { "p" } },
+        };
+        fields[9] = new List<object?> { new List<object?> { null, "p", "a", null, null, 0f, 130f, 30f, 0f } };
+        fields[12] = new List<object?> { new List<object?> { null, "port", 0, 0, "p", 10f, 0, false, 4 } };
+        var nation = Enumerable.Repeat<object?>(null, 60).ToList();
+        nation[1] = "a";
+        nation[20] = 1250f;
+        nation[24] = 50f;
+        nation[56] = 0.5f;
+        fields[6] = new List<object?> { nation };
+        var summary = new CampaignSaveSummary("none", fields.Length, 53, null, 1925,
+            null, 0, false, false, 0, null, fields);
+        var simulation = CampaignFactory.FromSave(CampaignSave.Read(summary), data, humanPlayerId: "a");
+        Assert(simulation.Provinces.Single().Population == 10600, "population is 7000 × 1.5 + 130 − 30");
+        Assert(simulation.Nations.Single().TechBudgetPercent == 50f, "the saved research budget is already a percentage");
+        Assert(simulation.ImportedPorts.Single().EffectiveCapacity == 208, "port capacity includes year scaling, growth and damage");
+        Assert(simulation.ImportedPorts.Single().SeaAreaId == "sea" &&
+            simulation.ImportedSeaAreas.Single().VirtualCenter == new CampaignWorldPoint(1f, 2f, 3f),
+            "the saved province membership binds the port to its sea area and retains the area center");
+        Assert(MathF.Abs(simulation.Nations.Single().ImportedConstructionCapacity.GetValueOrDefault() - 1231.2f) < 0.001f,
+            "construction capacity combines the rounded shipyard and home port contribution");
+    }
+
+    private static void RelationFlags()
+    {
+        var fields = new object?[35];
+        fields[6] = new List<object?>();
+        fields[15] = new List<object?>
+        {
+            new List<object?> { null, "a", "b", 100f, true },
+            new List<object?> { null, "a", "c", -100f, false, null, 75f, 20f },
+            new List<object?> { null, "b", "c", -99.99f, false }
+        };
+        var summary = new CampaignSaveSummary("none", fields.Length, 53, null, 1900,
+            null, 0, false, false, 0, null, fields);
+        var relations = CampaignSave.Read(summary).Relations;
+        Assert(relations[0].IsAlliance && !relations[0].AtWar, "an alliance is peaceful");
+        Assert(!relations[1].IsAlliance && relations[1].AtWar, "the war score is exact");
+        Assert(relations[1].VictoryPointsA == 75f && relations[1].VictoryPointsB == 20f,
+            "scores belong to their respective sides");
+        Assert(!relations[2].AtWar, "near-war tension is peaceful");
     }
 
     private static void RealSave()
@@ -97,6 +309,14 @@ internal static class CampaignSaveTests
         // Continuing the real campaign: the save's state overrides the table baseline.
         var continued = CampaignFactory.FromSave(saved, tables, catalog, humanPlayerId: "china");
         Assert(continued.StartYear == saved.StartYear && continued.CurrentTurn == saved.Turn, "the saved date must be restored");
+        foreach (var nation in continued.Nations)
+        {
+            var progress = saved.Nations.FirstOrDefault(row => row.Name == nation.Id)?.ResearchProgress;
+            if (progress is null) continue;
+            foreach (var tech in nation.Technologies)
+                if (progress.TryGetValue(tech.Id, out float expected))
+                    Assert(tech.Progress == expected, $"saved research progress must be restored for {nation.Id}/{tech.Id}");
+        }
         var china = continued.Nations.First(n => n.Id == "china");
         Assert(Math.Abs(china.Cash - saved.Nations.First(n => n.Name == "china").Cash) < 1.0, "the saved cash must be restored");
         Assert(china.Fleet.Count == chinese.Count, $"the saved fleet must load, {china.Fleet.Count} of {chinese.Count}");

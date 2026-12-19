@@ -29,6 +29,8 @@ public sealed record PartSpec(
     public int SectionsMin { get; init; } = 1;
     public int SectionsMax { get; init; } = 1;
     public float HullWeightRatio { get; init; }
+    public float? BeamDisplacementExponent { get; init; }
+    public float? DraughtDisplacementExponent { get; init; }
     public float SpeedLimiter { get; init; }
     /// <summary>Mount kinds this part fits, such as <c>center</c>, <c>si_barbette</c> or <c>casemate</c>.</summary>
     public IReadOnlySet<string> MountPoints { get; init; } = NoTokens;
@@ -255,12 +257,22 @@ public sealed class ShipCatalog
                     SectionsMin = (int)ParseFloat(r.GetValueOrDefault("sectionsMin", ""), 1f),
                     SectionsMax = (int)ParseFloat(r.GetValueOrDefault("sectionsMax", ""), 1f),
                     HullWeightRatio = ParseFloat(r.GetValueOrDefault("hullWeightRatio", ""), 0f),
+                    BeamDisplacementExponent = ReadExponent("beamCoef"),
+                    DraughtDisplacementExponent = ReadExponent("draughtCoef"),
                     SpeedLimiter = ParseFloat(r.GetValueOrDefault("speedLimiter", ""), 32.5f),
                     MountPoints = ParseTokenSet(r.GetValueOrDefault("mountPoints", "")),
                     Countries = ParseTokenSet(r.GetValueOrDefault("countries", "")),
                     Params = PartParams.Parse(r.GetValueOrDefault("param", "")),
                     Stats = PartParams.ParseStats(r.GetValueOrDefault("stats", "")),
                 };
+
+                float? ReadExponent(string column)
+                {
+                    float value = ParseFloat(pt.GetCell(id, column) ?? "", float.NaN);
+                    if (!float.IsFinite(value))
+                        value = ParseFloat(pt.GetCell("default", column) ?? "", float.NaN);
+                    return float.IsFinite(value) ? value : null;
+                }
             }
         }
 

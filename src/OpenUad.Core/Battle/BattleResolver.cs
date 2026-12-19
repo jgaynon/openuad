@@ -11,6 +11,10 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
     /// <summary>The original design retained for rebuilding the ship's tactical outfit.</summary>
     public ShipBlueprint? Blueprint { get; init; }
     public bool IsStartingShip { get; init; }
+    public SavedVesselState? ImportedState { get; init; }
+    public SavedShipDesignInputs? ImportedDesignInputs { get; init; }
+    internal bool IsAvailable => !IsSunk && Condition > 0f &&
+        ImportedState is null or { Status: SavedVesselStatus.InPort or SavedVesselStatus.AtSea };
 
     /// <summary>0 to 1: hull, machinery and crew readiness. Repairs raise it; battle damage lowers it.</summary>
     public float Condition { get; init; } = 1f;

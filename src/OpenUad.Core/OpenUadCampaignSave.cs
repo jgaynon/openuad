@@ -30,6 +30,9 @@ public static class OpenUadCampaignSave
             BattleFingerprint = BattleFingerprint(campaign.BattleRules), BattleRangeMeters = campaign.BattleRangeMeters,
             RandomSeed = campaign.RandomSeed, RandomDraws = campaign.RandomDraws.ToArray(),
             Nations = campaign.Nations.Select(NationSnapshot.Capture).ToArray(),
+            ImportedTaskForces = campaign.ImportedTaskForces.Count > 0 ? campaign.ImportedTaskForces.ToArray() : null,
+            ImportedPorts = campaign.ImportedPorts.Count > 0 ? campaign.ImportedPorts.ToArray() : null,
+            ImportedSeaAreas = campaign.ImportedSeaAreas.Count > 0 ? campaign.ImportedSeaAreas.ToArray() : null,
             Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
             FleetMovement = campaign.FleetTheatre is { } theatre
                 ? new FleetMovementSnapshot(null, theatre.Stations.ToArray(),
@@ -82,6 +85,9 @@ public static class OpenUadCampaignSave
             BattleRangeMeters = snapshot.BattleRangeMeters,
         };
         campaign.RestoreTurn(snapshot.Turn);
+        campaign.ImportedTaskForces = snapshot.ImportedTaskForces ?? Array.Empty<SavedTaskForce>();
+        campaign.ImportedPorts = snapshot.ImportedPorts ?? Array.Empty<SavedPort>();
+        campaign.ImportedSeaAreas = snapshot.ImportedSeaAreas ?? Array.Empty<SavedSeaArea>();
         campaign.ReplayRandomDraws(snapshot.RandomDraws);
         campaign.Nations.AddRange(snapshot.Nations.Select(nation => nation.Restore()));
         campaign.Provinces.AddRange(snapshot.Provinces);
@@ -193,6 +199,9 @@ public static class OpenUadCampaignSave
         public required ProvinceState[] Provinces { get; init; }
         public required DiplomaticRelation[] Relations { get; init; }
         public FleetMovementSnapshot? FleetMovement { get; init; }
+        public SavedTaskForce[]? ImportedTaskForces { get; init; }
+        public SavedPort[]? ImportedPorts { get; init; }
+        public SavedSeaArea[]? ImportedSeaAreas { get; init; }
     }
 
     private sealed record FleetMovementSnapshot(string? PatrolArea, FleetStation[] Stations, CampaignMapSnapshot? Map);
@@ -205,7 +214,10 @@ public static class OpenUadCampaignSave
         double ShipMaintenanceExpense, double ShipBuildingExpense, double ShipRepairExpense,
         double ShipCommissioningExpense, double ShipRefitExpense, double AmmunitionExpense, double FuelExpense,
         string[] PriorityTechTypes, Dictionary<string, float> TechModifiers, TechState[] Technologies, FleetShip[] Fleet,
-        ShipyardOrder[]? Shipyard = null)
+        ShipyardOrder[]? Shipyard = null, bool IsMajorPower = true, int ResearchTypeCount = 0,
+        SavedEconomyInputs? ImportedEconomy = null, double? ImportedAnnualIncomeEstimate = null,
+        double? ImportedNavalShareEstimate = null, bool UsesSavedResearchQueue = false,
+        double ImportedAnnualArmyBudget = 0, float? ImportedConstructionCapacity = null)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -213,13 +225,22 @@ public static class OpenUadCampaignSave
             nation.ShipMaintenanceExpense, nation.ShipBuildingExpense, nation.ShipRepairExpense,
             nation.ShipCommissioningExpense, nation.ShipRefitExpense, nation.AmmunitionExpense, nation.FuelExpense,
             nation.PriorityTechTypes.ToArray(), nation.TechModifiers, nation.Technologies.ToArray(), nation.Fleet.ToArray(),
-            nation.Shipyard.ToArray());
+            nation.Shipyard.ToArray(), nation.IsMajorPower, nation.ResearchTypeCount, nation.ImportedEconomy,
+            nation.ImportedAnnualIncomeEstimate, nation.ImportedNavalShareEstimate, nation.UsesSavedResearchQueue,
+            nation.ImportedAnnualArmyBudget, nation.ImportedConstructionCapacity);
 
         internal NationState Restore()
         {
             var nation = new NationState(Id, DisplayName, IsHuman, Cash, StateBudget)
             {
                 TechBudgetPercent = TechBudgetPercent, IntelBudgetPercent = IntelBudgetPercent,
+                IsMajorPower = IsMajorPower, ResearchTypeCount = ResearchTypeCount,
+                UsesSavedResearchQueue = UsesSavedResearchQueue,
+                ImportedEconomy = ImportedEconomy,
+                ImportedAnnualIncomeEstimate = ImportedAnnualIncomeEstimate,
+                ImportedNavalShareEstimate = ImportedNavalShareEstimate,
+                ImportedAnnualArmyBudget = ImportedAnnualArmyBudget,
+                ImportedConstructionCapacity = ImportedConstructionCapacity,
                 TrainingBudgetPercent = TrainingBudgetPercent, ShipyardBudgetPercent = ShipyardBudgetPercent,
                 TransportCapacity = TransportCapacity, Unrest = Unrest,
                 ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace OpenUad.Data;
 
@@ -15,6 +16,9 @@ namespace OpenUad.Data;
 public sealed class ParamStore
 {
     private readonly Dictionary<string, string> _values;
+    private static readonly Regex GroupedNumber = new(
+        @"\A[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public ParamStore(IReadOnlyDictionary<string, string> values)
     {
@@ -49,8 +53,7 @@ public sealed class ParamStore
     {
         if (_values.TryGetValue(key, out string? raw) &&
             !string.IsNullOrWhiteSpace(raw) &&
-            float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) &&
-            float.IsFinite(parsed))
+            TryParseNumber(raw.Trim(), out float parsed))
         {
             return parsed;
         }
@@ -66,13 +69,19 @@ public sealed class ParamStore
             {
                 return i;
             }
-            if (float.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) &&
-                float.IsFinite(f))
+            if (TryParseNumber(trimmed, out float f) && (double)f >= int.MinValue && (double)f <= int.MaxValue)
             {
                 return (int)f;
             }
         }
         return fallback;
+    }
+
+    private static bool TryParseNumber(string text, out float value)
+    {
+        NumberStyles style = NumberStyles.Float;
+        if (text.Contains(',') && GroupedNumber.IsMatch(text)) style |= NumberStyles.AllowThousands;
+        return float.TryParse(text, style, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
     }
 
     public bool GetBool(string key, bool fallback)

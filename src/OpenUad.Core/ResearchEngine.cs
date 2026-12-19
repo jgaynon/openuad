@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using OpenUad.Data;
 
@@ -24,7 +25,7 @@ public static class ResearchEngine
         float progressBase = parameters.GetFloat("research_progress_base", 1.0f);
 
         // 1. Date modifier (ahead vs behind historical tech year)
-        int monthsDelta = currentTurn + (startYear - tech.Year) * 12;
+        long monthsDelta = currentTurn + (startYear - (long)tech.Year - tech.YearOffset) * 12;
         string yearKey = monthsDelta < 1 ? "research_early_years_to_stall" : "research_late_years_to_double";
         float yearScaleMonths = parameters.GetFloat(yearKey, 10.0f) * 12.0f;
         float timeMin = parameters.GetFloat("research_time_mod_min", 0.1f);
@@ -55,17 +56,18 @@ public static class ResearchEngine
         {
             float weight = parameters.GetFloat("research_priority_weight", 2.0f);
             float penalty = parameters.GetFloat("research_priority_penalty", 1.0f);
-            bool isPriority = nation.PriorityTechTypes.Contains(tech.TechType);
-            float denom = 1.0f + nation.PriorityTechTypes.Count * penalty;
-            priorityMod = isPriority ? (1.0f + weight) / Math.Max(0.1f, denom) * 1.5f : 1.0f / Math.Max(1.0f, denom * 0.5f);
+            int typeCount = nation.ResearchTypeCount > 0 ? nation.ResearchTypeCount
+                : Math.Max(1, nation.Technologies.Select(t => t.TechType).Distinct().Count());
+            float typeWeight = nation.PriorityTechTypes.Contains(tech.TechType) ? weight : 1f;
+            priorityMod = (typeCount * typeWeight) / (typeCount + penalty * nation.PriorityTechTypes.Count);
         }
 
         // 5. Tech-type modifier and cost divisor
         float typeMod = nation.TechModifiers.TryGetValue(tech.TechType, out float tm) ? tm : 1.0f;
         float diffMult = nation.IsHuman ? 1.0f : Math.Max(0f, aiResearchMultiplier);
 
-        float speed = progressBase * dateMod * budgetMod * spendMod * priorityMod * typeMod * diffMult / tech.Cost;
-        return Math.Max(0f, speed);
+        float speed = progressBase * 100f * dateMod * budgetMod * spendMod * priorityMod * typeMod * diffMult / tech.Cost;
+        return Math.Clamp(speed, 0.001f, 1000f);
     }
 
     public static bool IsPrerequisiteMet(NationState nation, TechState tech, bool fixNumericMax = true)
@@ -77,7 +79,7 @@ public static class ResearchEngine
 
         var completedLevels = nation.Technologies
             .Where(t => t.TechType == tech.PrerequisiteType && t.IsResearched)
-            .Select(t => t.Level)
+            .Select(t => t.PrerequisiteCredit ?? t.Level.ToString(CultureInfo.InvariantCulture))
             .ToList();
 
         if (completedLevels.Count == 0)
@@ -88,13 +90,14 @@ public static class ResearchEngine
         int maxLevel;
         if (fixNumericMax)
         {
-            maxLevel = completedLevels.Max();
+            maxLevel = completedLevels.Max(value => int.TryParse(value, NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out int parsed) ? parsed : 0);
         }
         else
         {
             // Mirrors the vanilla lexicographical bug: Enumerable.Max on string representations ("9" > "10")
-            string lexMax = completedLevels.Select(l => l.ToString()).Max(StringComparer.Ordinal)!;
-            maxLevel = int.Parse(lexMax);
+            string lexMax = completedLevels.Max(StringComparer.Ordinal)!;
+            maxLevel = int.TryParse(lexMax, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
         }
 
         return maxLevel >= tech.PrerequisiteLevel;
@@ -114,7 +117,9 @@ public static class ResearchEngine
 
         foreach (var group in byType)
         {
-            var nextTech = group.Where(t => !t.IsResearched).OrderBy(t => t.Level).FirstOrDefault();
+            var nextTech = group.Where(t => t.CampaignEnabled && !t.IsResearched &&
+                    (!nation.UsesSavedResearchQueue || t.IsInResearchRecord))
+                .OrderByDescending(t => t.Progress > 0f).ThenBy(t => t.Level).FirstOrDefault();
             if (nextTech is null) continue;
 
             if (!IsPrerequisiteMet(nation, nextTech, ruleset.FixTechPrereqNumericMax))
@@ -132,6 +137,16 @@ public static class ResearchEngine
             }
         }
 
+        if (nation.UsesSavedResearchQueue)
+        {
+            foreach (var group in byType)
+            {
+                if (group.Any(t => t.IsInResearchRecord && !t.IsResearched)) continue;
+                var next = group.Where(t => t.CampaignEnabled && !t.IsInResearchRecord)
+                    .OrderBy(t => (long)t.Year + t.YearOffset).ThenBy(t => t.Level).FirstOrDefault();
+                if (next is not null) next.IsInResearchRecord = true;
+            }
+        }
         return newlyCompleted;
     }
 }

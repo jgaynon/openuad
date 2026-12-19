@@ -95,7 +95,9 @@ internal static class Program
             "tension_ vs_enemyofally,7.5\n" +
             "flag_on,true\n" +
             "flag_off,0\n" +
-            "bad_comma,\"0,5\"\n";
+            "bad_comma,\"0,5\"\n" +
+            "grouped_budget,\"75,000,000.\"\n" +
+            "grouped_integer,\"12,345\"\n";
         var t = UadCsvParser.ParseVanilla("params", Encoding.UTF8.GetBytes(csv), "params.csv");
         var ps = ParamStore.FromTable(t);
         Assert(Math.Abs(ps.GetFloat("peace_enemy_vp_ratio ", 2.0f) - 2.5f) < 1e-5f, "Trailing-space key must match exactly");
@@ -104,6 +106,8 @@ internal static class Program
         Assert(ps.GetBool("flag_on", false), "flag_on must be true");
         Assert(!ps.GetBool("flag_off", true), "flag_off must be false");
         Assert(Math.Abs(ps.GetFloat("bad_comma", 1.25f) - 1.25f) < 1e-5f, "Locale comma-decimal must safely fall back");
+        Assert(ps.GetFloat("grouped_budget", -1) == 75_000_000f, "The vanilla grouped budget must parse");
+        Assert(ps.GetInt("grouped_integer", -1) == 12_345, "Grouped integers must parse");
     }
 
     private static void TestModOverlayLoader()

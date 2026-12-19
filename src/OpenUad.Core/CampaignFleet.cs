@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using OpenUad.Core.Battle;
 using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
 
 namespace OpenUad.Core;
 
@@ -15,7 +17,8 @@ public static class CampaignFleet
 {
     private const float MainGunArc = 140f, SideGunArc = 75f, CasemateArc = 60f, TorpedoArc = 60f;
 
-    public static FleetShip? ToFleetShip(SavedShip saved, ShipCatalog catalog, TorpedoTech? torpedo = null)
+    public static FleetShip? ToFleetShip(SavedShip saved, ShipCatalog catalog, TorpedoTech? torpedo = null,
+        LoadedGameData? data = null)
     {
         if (!catalog.ShipTypes.TryGetValue(saved.ShipClass, out var type)) return null;
         float length = saved.Length > 1f ? saved.Length : 150f;
@@ -90,13 +93,100 @@ public static class CampaignFleet
             ConningTowerZ = TowerPosition("tower_main"),
             FireControlZ = TowerPosition("tower_sec"),
         };
-        return new FleetShip(saved.Name, saved.ShipClass, battle);
+        var ship = new FleetShip(saved.Name, saved.ShipClass, battle)
+        {
+            ImportedState = saved.VesselState is { } imported
+                ? imported with { ConstructionDisplacement = ConstructionDisplacement(saved, catalog) }
+                : null,
+            ImportedDesignInputs = saved.DesignInputs,
+            IsSunk = saved.VesselState?.Status == SavedVesselStatus.Sunk
+        };
+        return data is not null && ship.ImportedState is { } state
+            ? ship with { ImportedState = state with
+                {
+                    ConstructionTechnologyFactor = ConstructionTechnologyMultiplier(ship, data),
+                    CommissioningCrewRequired = EstimateCommissioningCrew(saved, state, catalog, data.Params),
+                } }
+            : ship;
+    }
+
+    private static int? EstimateCommissioningCrew(SavedShip saved, SavedVesselState state, ShipCatalog catalog, ParamStore parameters)
+    {
+        if (state.ConstructionDisplacement is not float displacement || saved.Tonnage <= 0f ||
+            saved.DesignInputs?.CrewQuarters is not int quarters ||
+            !catalog.Parts.TryGetValue(saved.HullDesign, out var hull) || hull.TonnageMax <= 0f ||
+            saved.Parts.Any(part => !catalog.Parts.ContainsKey(part.Name))) return null;
+        float partCrew = hull.Crew + saved.Parts.Where(part => part.Name != hull.Name).Sum(part => catalog.Parts[part.Name].Crew);
+        float crew = partCrew * (displacement / hull.TonnageMax) * (displacement / saved.Tonnage) *
+            parameters.GetFloat("hull_crew_base_factor", 1f) * ShipWeightModel.QuartersFactor(quarters, parameters);
+        return float.IsFinite(crew) && crew >= 0f && crew < int.MaxValue ? (int)MathF.Round(crew) : null;
+    }
+
+    /// <summary>Construction reduction for the technologies retained on this design, including its flaws.</summary>
+    public static float? ConstructionTechnologyMultiplier(FleetShip ship, LoadedGameData data)
+    {
+        if (ship.ImportedDesignInputs is not { } design || ship.ImportedState is not { } state ||
+            data.GetTable("technologies") is not { } technologies) return null;
+        float reduction = state.ConstructionFlawPercent;
+        foreach (string id in design.Technologies.Distinct(StringComparer.Ordinal))
+        {
+            string? effects = technologies.GetCell(id, "effect");
+            if (effects is null && !technologies.Rows.ContainsKey(id)) return null;
+            string? component = technologies.GetCell(id, "component")?.Trim();
+            if (!string.IsNullOrEmpty(component) && !design.Components.Values.Contains(component, StringComparer.Ordinal))
+                continue;
+            reduction += PartParams.ParseStats(effects ?? "").GetValueOrDefault("build");
+        }
+        return MathF.Max(0f, 1f - reduction / 100f);
+    }
+
+    private static float? ConstructionDisplacement(SavedShip ship, ShipCatalog catalog)
+    {
+        if (!catalog.Parts.TryGetValue(ship.HullDesign, out var hull) ||
+            hull.BeamDisplacementExponent is not float beamExponent ||
+            hull.DraughtDisplacementExponent is not float draughtExponent ||
+            ship.DesignInputs is not { BeamAdjustment: float beam, DraughtAdjustment: float draught } ||
+            draught <= -100f || beam <= -100f)
+            return null;
+        float displacement = ship.Tonnage * MathF.Pow(1 + beam / 100f, beamExponent) *
+            MathF.Pow(1 + draught / 100f, draughtExponent);
+        return float.IsFinite(displacement) && displacement > 0f ? displacement : null;
+    }
+
+    /// <summary>
+    /// Diagnostic weight using the current design model. Gun marks, the detailed armour layout and the
+    /// citadel are approximated. Campaign advancement does not use this estimate.
+    /// </summary>
+    public static float? EstimateDesignWeight(SavedShip saved, FleetShip fleetShip, ShipCatalog catalog, LoadedGameData data)
+    {
+        if (saved.DesignInputs is not
+            { SpeedMetersPerSecond: > 0f and var speed, OperatingRange: int range, Survivability: int survivability,
+              CrewQuarters: int quarters } inputs ||
+            fleetShip.ImportedState?.ConstructionDisplacement is not float displacement ||
+            !catalog.Parts.ContainsKey(saved.HullDesign) ||
+            saved.Parts.Any(part => !catalog.Parts.ContainsKey(part.Name)))
+            return null;
+
+        var fittings = saved.Parts.Where(part => part.Name != saved.HullDesign)
+            .Select((part, index) => new PlacedPart(index.ToString(CultureInfo.InvariantCulture), part.Name)).ToArray();
+        var blueprint = new ShipBlueprint(saved.Name, saved.HullDesign, displacement, speed / 0.514444f,
+            fleetShip.Spec.Armor, inputs.Components.Values.ToArray(), fittings)
+        {
+            Tech = DesignTech.ForYear(data, saved.YearBuilt),
+            CitadelLength = saved.Length * 0.6f,
+            OperatingRange = range,
+            Survivability = survivability,
+            Quarters = quarters,
+        };
+        var weight = ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params).TotalWeightTons;
+        return float.IsFinite(weight) && weight > 0 ? weight : null;
     }
 
     /// <summary>All readable ships of a nation as fleet ships, skipping ones the catalog cannot describe.</summary>
-    public static List<FleetShip> FleetOf(SavedCampaign campaign, string nation, ShipCatalog catalog, TorpedoTech? torpedo = null) =>
+    public static List<FleetShip> FleetOf(SavedCampaign campaign, string nation, ShipCatalog catalog, TorpedoTech? torpedo = null,
+        LoadedGameData? data = null) =>
         campaign.Ships.Where(s => s.Nation == nation)
-            .Select(s => ToFleetShip(s, catalog, torpedo))
+            .Select(s => ToFleetShip(s, catalog, torpedo, data))
             .Where(s => s is not null)
             .Select(s => s!)
             .ToList();

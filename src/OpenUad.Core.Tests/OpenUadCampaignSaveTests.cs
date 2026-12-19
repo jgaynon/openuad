@@ -12,6 +12,8 @@ internal static class OpenUadCampaignSaveTests
     {
         yield return ("OpenUAD save restores a commissioned fleet after battle and continues the next turn", RoundTrip);
         yield return ("OpenUAD save preserves the seeded campaign draw sequence", RandomContinuation);
+        yield return ("Imported army allocation is deducted before applying the naval share and survives reload", ArmyAllocation);
+        yield return ("Imported shipyard advances active work and commissions existing port assignments", ImportedShipyard);
         yield return ("OpenUAD save rejects active battles and keeps the previous file after a failed write", FailedWrite);
         yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
         yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
@@ -50,6 +52,80 @@ internal static class OpenUadCampaignSaveTests
             VictoryPointsA = 415f, VictoryPointsB = 13f, PeaceOfferCooldownTurns = 2,
         });
         return simulation;
+    }
+
+    private static void ImportedShipyard()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "shipyard.openuad");
+        var campaign = Campaign();
+        var player = campaign.Nations.First();
+        player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false,
+            CrewPool: 40, AverageCrewPoolTraining: 0.25f);
+        player.ImportedConstructionCapacity = 30_000f;
+        campaign.ImportedPorts = new[]
+        {
+            new SavedPort("port", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 10_000, SeaAreaId = "sea" },
+        };
+        campaign.ImportedSeaAreas = new[] { new SavedSeaArea("sea", new CampaignWorldPoint(1, 2, 3), new[] { "port" }) };
+        var start = new CampaignWorldPoint(0, 0, 0);
+        var end = new CampaignWorldPoint(1, 2, 3);
+        var route = new SavedTaskForce("fleet", "a", new[] { "ship" }, null, null, null, 0,
+            start, new[] { start, end }, Array.Empty<CampaignWorldPoint>());
+        campaign.ImportedTaskForces = new[] { route, route with { Id = "held", PathInvalid = true } };
+        var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+        var building = new SavedVesselState(SavedVesselStatus.Building, null, null, null, null, 80f, 100f)
+        {
+            BuildPaused = false, ConstructionDisplacement = 1225f, ConstructionTechnologyFactor = 1f,
+        };
+        player.Fleet.Add(ship with { ImportedState = building });
+        player.Fleet.Add(ship with { ImportedState = building with { BuildPaused = true } });
+        player.Fleet.Add(ship with { ImportedState = building with
+            { Status = SavedVesselStatus.Commissioning, Port = "port", RepairProgress = 0f } });
+        var completing = building with { BuildProgress = 90f, CommissioningCrewRequired = 20, BuildPort = "port" };
+        player.Fleet.Add(ship with { ImportedState = completing });
+        player.Fleet.Add(ship with { ImportedState = completing });
+        OpenUadCampaignSave.Write(path, campaign);
+        var reopened = OpenUadCampaignSave.Read(path, campaign.Params, null);
+        reopened.NextTurn();
+        var fleet = reopened.Nations.First().Fleet;
+        Assert(reopened.ImportedTaskForces[0] is { PathIndex: 1 } moving && moving.Position == end &&
+            reopened.ImportedTaskForces[1].PathIndex == 0, "the saved route advances one point and invalid paths stay put");
+        Assert(fleet[0].ImportedState?.BuildProgress == 90f && fleet[1].ImportedState?.BuildProgress == 80f,
+            "a ten-month build gains ten points while paused progress is retained");
+        Assert(fleet[2].ImportedState is { Status: SavedVesselStatus.Commissioning, RepairProgress: 50f },
+            "commissioning uses the base build duration and saved port");
+        Assert(fleet[4].ImportedState is
+            { Status: SavedVesselStatus.Commissioning, Port: "port", Location: "sea", BuildProgress: 0f,
+              RepairProgress: 0f, CrewTraining: 0.25f } &&
+            fleet[3].ImportedState is { Status: SavedVesselStatus.Mothballed, Port: "port" } &&
+            reopened.Nations.First().ImportedEconomy?.CrewPool == 20,
+            "the last completed build takes crew first, and a pool equal to the requirement cannot commission the next");
+        Assert(reopened.ImportedSeaAreas.Single().ProvinceIds.SequenceEqual(new[] { "port" }),
+            "saved geography survives an OpenUAD reload");
+        reopened.NextTurn();
+        Assert(fleet[0].ImportedState is { Status: SavedVesselStatus.Building, BuildProgress: 100f } &&
+            fleet[2].ImportedState is { Status: SavedVesselStatus.InPort, RepairProgress: 100f },
+            "commissioning completes and new construction waits for port assignment");
+    }
+
+    private static void ArmyAllocation()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "allocation.openuad");
+        var campaign = Campaign();
+        var player = campaign.Nations.First();
+        player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+        player.ImportedNavalShareEstimate = 0.12;
+        double before = EconomyEngine.ComputeMonthlyBreakdown(player, campaign.Params).MonthlyBudget;
+        player.ImportedAnnualArmyBudget = 600;
+        double after = EconomyEngine.ComputeMonthlyBreakdown(player, campaign.Params).MonthlyBudget;
+        Assert(Math.Abs(before - after - 6) < 1e-9, "600 annual army spending removes 6 from the monthly naval budget");
+        OpenUadCampaignSave.Write(path, campaign);
+        var restored = OpenUadCampaignSave.Read(path, campaign.Params, null).Nations.First();
+        Assert(restored.ImportedAnnualArmyBudget == 600 &&
+            EconomyEngine.ComputeMonthlyBreakdown(restored, campaign.Params).MonthlyBudget == after,
+            "the same budget applies after reloading");
     }
 
     private static void PeaceDecisions()
@@ -130,7 +206,17 @@ internal static class OpenUadCampaignSaveTests
         var design = new ShipBlueprint(ship.Name, "test_hull", ship.Spec.Tonnage, 20f, armor,
             new[] { "test_drive" }, new[] { new PlacedPart("bow", "test_turret", 14f, 3) { Grade = 2 } })
             { Tech = new DesignTech { EngineWeight = 0.9f } };
-        player.Fleet.Add(ship with { Blueprint = design, Condition = 0.9f });
+        var imported = new SavedVesselState(SavedVesselStatus.InPort, null, "home", null, "home", null, null)
+        {
+            CrewTraining = 0.4f, CrewPercent = 80f, Fuel = 0.7f, FuelReplenished = 90f,
+            AmmunitionReplenished = 190f, RepairPaused = false,
+        };
+        var designInputs = new SavedShipDesignInputs(new Dictionary<string, string> { ["engine"] = "test_drive" },
+            new[] { "drive" }, 20f, 10f, 23f, 4, 3, 1);
+        player.Fleet.Add(ship with
+        {
+            Blueprint = design, Condition = 0.9f, ImportedState = imported, ImportedDesignInputs = designInputs,
+        });
         rival.Fleet.Add(FleetBattleTests.Ship("Lost", 1, 2f, 0.05f, 0.2f));
         var result = original.ResolveFleetBattle(player, rival, rules, original.BattleRangeMeters, 7);
         Assert(result?.Winner == 0 && rival.Fleet.Count == 0, "fixture must result in a sunk ship");
@@ -139,6 +225,10 @@ internal static class OpenUadCampaignSaveTests
         var restored = OpenUadCampaignSave.Read(path, original.Params, FleetBattleTests.Rules());
         Assert(restored.CurrentDate == original.CurrentDate && restored.Ruleset == original.Ruleset, "date and rules");
         var survivor = restored.Nations[0].Fleet.Single();
+        Assert(survivor.ImportedState == imported, "imported service and expense inputs survive reload");
+        Assert(survivor.ImportedDesignInputs is { BeamAdjustment: 20f, DraughtAdjustment: 10f } inputs &&
+            inputs.Components["engine"] == "test_drive" && inputs.Technologies.SequenceEqual(new[] { "drive" }),
+            "imported design inputs survive reload");
         Assert(restored.Nations[1].Fleet.Count == 0 && survivor.Condition == player.Fleet[0].Condition &&
             survivor.Condition <= 0.9f, "battle losses and readiness");
         Assert(survivor.Blueprint is { HullPartName: "test_hull", Tech.EngineWeight: 0.9f } blueprint &&

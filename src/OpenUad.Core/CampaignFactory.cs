@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
+using UadCalendar;
 
 namespace OpenUad.Core;
 
@@ -31,6 +32,8 @@ public static class CampaignFactory
 
         // 1. Load players
         var playersTable = data.GetTable("players");
+        var researchTypes = data.GetTable("techTypes");
+        int researchTypeCount = researchTypes?.Order.Count(id => id != "default") ?? 0;
         var nationMap = new Dictionary<string, NationState>(StringComparer.Ordinal);
         if (playersTable is not null)
         {
@@ -49,7 +52,11 @@ public static class CampaignFactory
                 string display = row.GetValueOrDefault("nameUi", id);
                 if (string.IsNullOrWhiteSpace(display)) display = id;
                 double baseIncome = ParseDouble(row.GetValueOrDefault("nation_base_income", ""), 1_000_000.0);
-                var nation = new NationState(id, display, id == humanPlayerId, initialCash: 0.0, stateBudget: Math.Max(10_000.0, baseIncome));
+                var nation = new NationState(id, display, id == humanPlayerId, initialCash: 0.0, stateBudget: Math.Max(10_000.0, baseIncome))
+                {
+                    IsMajorPower = ptype.Equals("major", StringComparison.OrdinalIgnoreCase),
+                    ResearchTypeCount = researchTypeCount
+                };
                 sim.Nations.Add(nation);
                 nationMap[id] = nation;
             }
@@ -75,7 +82,8 @@ public static class CampaignFactory
                     continue;
                 }
 
-                double pop = ParseDouble(row.GetValueOrDefault("population", ""), 100_000.0);
+                double pop = ParseDouble(row.GetValueOrDefault("population", ""), 100_000.0,
+                    NumberStyles.Float | NumberStyles.AllowThousands);
                 float dev = (float)ParseDouble(row.GetValueOrDefault("development", ""), 1.0);
                 sim.Provinces.Add(new ProvinceState(pid, controller, pop, dev));
 
@@ -103,7 +111,8 @@ public static class CampaignFactory
         if (techTable is not null)
         {
             var levelByType = new Dictionary<string, int>(StringComparer.Ordinal);
-            var templateTechs = new List<(string Id, string Type, int Year, int Level, float Cost)>();
+            var templateTechs = new List<(string Id, string Type, int Year, int Level, float Cost,
+                string? RequiredType, int RequiredLevel, string? Credit, bool Enabled)>();
             foreach (string tid in techTable.Order)
             {
                 if (tid is "default" or "start") continue;
@@ -114,7 +123,13 @@ public static class CampaignFactory
                 float cost = (float)Math.Max(0.1, ParseDouble(row.GetValueOrDefault("difficulty", ""), 1.0));
                 int level = levelByType.GetValueOrDefault(ttype) + 1;
                 levelByType[ttype] = level;
-                templateTechs.Add((tid, ttype, year, level, cost));
+                var need = PartParams.Parse(researchTypes?.GetCell(ttype, "param") ?? "").Calls("need").FirstOrDefault();
+                int required = need is { Length: >= 2 } && int.TryParse(need[1], NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
+                string effects = row.GetValueOrDefault("effect", "");
+                templateTechs.Add((tid, ttype, year, level, cost, required > 0 ? need![0] : null, required,
+                    PartParams.Parse(effects).FirstArgument,
+                    researchTypes?.GetCell(ttype, "campaignEnabled")?.Trim() != "0"));
             }
 
             foreach (var nation in sim.Nations)
@@ -122,7 +137,12 @@ public static class CampaignFactory
                 foreach (var t in templateTechs)
                 {
                     float initialProgress = t.Year <= startYear ? 100f : 0f;
-                    nation.Technologies.Add(new TechState(t.Id, t.Type, t.Year, t.Level, t.Cost, progress: initialProgress));
+                    nation.Technologies.Add(new TechState(t.Id, t.Type, t.Year, t.Level, t.Cost,
+                        t.RequiredType, t.RequiredLevel, initialProgress)
+                    {
+                        CampaignEnabled = t.Enabled,
+                        PrerequisiteCredit = t.Credit,
+                    });
                 }
             }
         }
@@ -165,20 +185,42 @@ public static class CampaignFactory
     /// built from the saved ships too.
     /// </summary>
     public static CampaignSimulation FromSave(SavedCampaign save, LoadedGameData data, ShipCatalog? catalog = null,
-        string humanPlayerId = "britain", CampaignDifficulty difficulty = CampaignDifficulty.Normal,
+        string? humanPlayerId = null, CampaignDifficulty? difficulty = null,
         OpenUadRuleset? ruleset = null, int seed = 1900)
     {
-        var sim = CreateFromData(data, save.StartYear, humanPlayerId, difficulty, ruleset, seed, majorNationsOnly: false);
+        var sim = CreateFromData(data, save.StartYear, humanPlayerId ?? save.HumanPlayerId ?? "britain",
+            difficulty ?? save.Difficulty ?? CampaignDifficulty.Normal,
+            ruleset ?? new OpenUadRuleset(FixTechPrereqNumericMax: false), seed, majorNationsOnly: false);
         var nations = sim.Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        foreach (var nation in sim.Nations)
+            foreach (var tech in nation.Technologies)
+                tech.YearOffset = save.TechnologyYearOffsets.GetValueOrDefault(tech.Id);
         foreach (var saved in save.Nations)
         {
-            if (nations.TryGetValue(saved.Name, out var nation)) nation.Cash = saved.Cash;
+            if (!nations.TryGetValue(saved.Name, out var nation)) continue;
+            nation.Cash = saved.Cash;
+            nation.ImportedEconomy = saved.EconomyInputs;
+            if (saved.ResearchBudgetPercent is float researchBudget)
+                nation.TechBudgetPercent = researchBudget;
+            if (saved.IsMajorPower is bool major)
+                nation.IsMajorPower = major;
+            nation.PriorityTechTypes.UnionWith(saved.ResearchPriorities);
+            foreach (var (type, modifier) in saved.ResearchModifiers)
+                nation.TechModifiers[type] = modifier;
         }
         var provinces = sim.Provinces.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var provinceTable = data.GetTable("provinces");
+        float yearFraction = Math.Clamp((save.StartYear - CampaignLifecycle.MinStartYear) /
+            (float)(CampaignLifecycle.FormulasMaxYear - CampaignLifecycle.MinStartYear), 0f, 1f);
+        float populationMultiplier = 1f + (data.Params.GetFloat("population_max_lerp_factor", 5f) - 1f) * yearFraction;
         foreach (var saved in save.Provinces)
         {
-            if (provinces.TryGetValue(saved.Name, out var province) && saved.Owner.Length > 0)
-                province.ControllerId = saved.Owner;
+            if (!provinces.TryGetValue(saved.Name, out var province)) continue;
+            if (saved.Owner.Length > 0) province.ControllerId = saved.Owner;
+            if (saved.PopulationGrowth is float growth && saved.PopulationLosses is float losses &&
+                float.TryParse(provinceTable?.GetCell(saved.Name, "population"), NumberStyles.Float | NumberStyles.AllowThousands,
+                    CultureInfo.InvariantCulture, out float basePopulation) && float.IsFinite(basePopulation))
+                province.Population = Math.Clamp(basePopulation * populationMultiplier + growth - losses, 100f, float.MaxValue / 2f);
         }
         foreach (var saved in save.Relations)
         {
@@ -188,10 +230,25 @@ public static class CampaignFactory
             if (relation is null) continue;
             relation.Tension = saved.Score;
             relation.AtWar = saved.AtWar;
+            bool sameOrder = relation.NationA == saved.NationA;
+            relation.VictoryPointsA = sameOrder ? saved.VictoryPointsA : saved.VictoryPointsB;
+            relation.VictoryPointsB = sameOrder ? saved.VictoryPointsB : saved.VictoryPointsA;
         }
+        InitializeImportedBudgets(sim, save, data, yearFraction);
         foreach (var saved in save.Nations)
         {
-            if (!nations.TryGetValue(saved.Name, out var nation) || saved.ResearchedTechs.Count == 0) continue;
+            if (!nations.TryGetValue(saved.Name, out var nation)) continue;
+            if (saved.ResearchProgress is { Count: > 0 } progress)
+            {
+                nation.UsesSavedResearchQueue = true;
+                foreach (var tech in nation.Technologies)
+                {
+                    tech.IsInResearchRecord = progress.TryGetValue(tech.Id, out float value);
+                    tech.Progress = value;
+                }
+                continue;
+            }
+            if (saved.ResearchedTechs.Count == 0) continue;
             var researched = new HashSet<string>(saved.ResearchedTechs, StringComparer.Ordinal);
             foreach (var tech in nation.Technologies)
                 tech.Progress = researched.Contains(tech.Id) ? 100f : 0f;
@@ -200,10 +257,121 @@ public static class CampaignFactory
         {
             var torpedo = TorpedoTech.ForYear(data, save.StartYear);
             foreach (var nation in sim.Nations)
-                nation.Fleet.AddRange(CampaignFleet.FleetOf(save, nation.Id, catalog, torpedo));
+                nation.Fleet.AddRange(CampaignFleet.FleetOf(save, nation.Id, catalog, torpedo, data));
         }
         sim.RestoreTurn(save.Turn);
+        sim.ImportedTaskForces = save.TaskForces;
+        sim.ImportedSeaAreas = save.SeaAreas;
+        RestoreConstructionCapacity(sim, save, data, yearFraction);
         return sim;
+    }
+
+    private static void RestoreConstructionCapacity(CampaignSimulation sim, SavedCampaign save,
+        LoadedGameData data, float yearFraction)
+    {
+        var portTable = data.GetTable("ports");
+        var provinceTable = data.GetTable("provinces");
+        var claims = save.Provinces.ToDictionary(p => p.Name, p => p.Claimant, StringComparer.Ordinal);
+        string controllerColumn = $"controller_{DecadeBuckets[SelectDecadeIndex(sim.StartYear)]}";
+        float capacityMultiplier = 1 + (data.Params.GetFloat("port_capacity_max_modifier", 3f) - 1) * yearFraction;
+        sim.ImportedPorts = save.Ports.Select(port =>
+        {
+            string? rawCapacity = portTable?.GetCell(port.Id, "portСapacity");
+            if (rawCapacity is null || !int.TryParse(rawCapacity, NumberStyles.Integer | NumberStyles.AllowThousands,
+                CultureInfo.InvariantCulture, out int baseCapacity)) return port;
+            int capacity = (int)Math.Clamp(baseCapacity * capacityMultiplier + port.CapacityGrowth, 0d, int.MaxValue);
+            return port with { EffectiveCapacity = capacity - port.CapacityDamage };
+        }).ToArray();
+
+        var portsByProvince = sim.ImportedPorts.ToLookup(port => port.ProvinceId, StringComparer.Ordinal);
+        float portRatio = data.Params.GetFloat("shipbuilding_capacity_ratio", 0.3f);
+        float tonnageStep = data.Params.GetFloat("tonnage_step", 100f);
+        if (portTable is null || provinceTable is null || tonnageStep <= 0f) return;
+        foreach (var nation in sim.Nations)
+        {
+            if (nation.ImportedEconomy is not { } economy) continue;
+            var homePorts = sim.Provinces.Where(p => p.ControllerId == nation.Id &&
+                IsHomeProvince(provinceTable, p.Id, nation.Id, controllerColumn, claims.GetValueOrDefault(p.Id)))
+                .SelectMany(p => portsByProvince[p.Id]).ToArray();
+            if (homePorts.Any(port => port.EffectiveCapacity is null)) continue;
+            float shipyard = MathF.Round(economy.ShipyardCapacity / tonnageStep) * tonnageStep;
+            nation.ImportedConstructionCapacity = shipyard +
+                (float)homePorts.Sum(port => (long)port.EffectiveCapacity!.Value) * portRatio * economy.ShipbuildingCapacityFactor;
+        }
+    }
+
+    private static bool IsHomeProvince(CsvTable? provinces, string province, string nation, string controllerColumn, string? claimant)
+    {
+        if (provinces?.GetCell(province, "type") != "home") return false;
+        string? initial = provinces.GetCell(province, controllerColumn)?.Trim();
+        if (string.IsNullOrEmpty(initial)) initial = provinces.GetCell(province, "controller")?.Trim();
+        return claimant == nation || initial == nation;
+    }
+
+    private static void InitializeImportedBudgets(CampaignSimulation sim, SavedCampaign save,
+        LoadedGameData data, float yearFraction)
+    {
+        if (data.GetTable("governmentMod") is not { } governments || data.GetTable("players") is not { } players)
+            return;
+
+        var savedNations = save.Nations.ToDictionary(n => n.Name, StringComparer.Ordinal);
+        var growthByProvince = save.Provinces.ToDictionary(p => p.Name, p => p.IncomeGrowth, StringComparer.Ordinal);
+        var claims = save.Provinces.ToDictionary(p => p.Name, p => p.Claimant, StringComparer.Ordinal);
+        var provinceTable = data.GetTable("provinces");
+        string initialControllerColumn = $"controller_{DecadeBuckets[SelectDecadeIndex(sim.StartYear)]}";
+        var ownedProvinces = sim.Provinces.ToLookup(p => p.ControllerId, StringComparer.Ordinal);
+        double yearIncomeScale = 1 + (data.Params.GetFloat("province_income_max_modifier", 4f) - 1) * yearFraction;
+        double incomePerDevelopment = data.Params.GetFloat("province_income", 1_000_000f);
+        string[] parties = { "NationalistsParty", "RightWingParty", "CentreParty", "LeftWingParty", "CommunistsParty" };
+        foreach (var nation in sim.Nations)
+        {
+            if (!savedNations.TryGetValue(nation.Id, out var saved) || saved.EconomyInputs is not { } economy ||
+                !players.Rows.TryGetValue(nation.Id, out var row)) continue;
+            string government = economy.Government == 0 ? "AbsoluteMonarchy" : "ConstitutionalMonarchy";
+            string? party = economy.MainParty >= 0 && economy.MainParty < parties.Length ? parties[economy.MainParty] : null;
+            if (economy.Government == 2 && party is null) continue;
+
+            double GovernmentModifier(string column)
+            {
+                double monarchy = ParseDouble(governments.GetCell(government, column) ?? "", 1);
+                double partyValue = party is null ? monarchy : ParseDouble(governments.GetCell(party, column) ?? "", 1);
+                return economy.Government switch { 1 => (monarchy + partyValue) / 2, 2 => partyValue, _ => monarchy };
+            }
+
+            double developmentScale = incomePerDevelopment * GovernmentModifier("RegionDevelopmentMod") * yearIncomeScale;
+            double provinceIncome = ownedProvinces[nation.Id].Sum(p =>
+                Math.Max(0.01, p.Development * developmentScale + growthByProvince.GetValueOrDefault(p.Id)));
+            double baseIncome = ParseDouble(row.GetValueOrDefault("nation_base_income", ""), 0,
+                NumberStyles.Float | NumberStyles.AllowThousands);
+            var incomeByDecade = row.GetValueOrDefault("startingyear_income_mod", "").Split(',');
+            int decade = Math.Clamp((sim.StartYear + save.Turn / 12 - CampaignLifecycle.MinStartYear) / 10,
+                0, incomeByDecade.Length - 1);
+            double annualIncome = (baseIncome * ParseDouble(incomeByDecade[decade], 1) + provinceIncome +
+                economy.NationalIncomeGrowth) * yearIncomeScale;
+            double transport = economy.TransportCapacityRatio;
+            double transportModifier = transport < 1
+                ? Math.Clamp(1 - economy.TransportIncomeLoss, 0.5, 1)
+                : 1 + (transport - 1) * data.Params.GetFloat("tr_capacity_bonus", 0.1f);
+            double revolution = economy.InRevolution ? 1 + data.Params.GetFloat("revol_gdp_multiplier", -0.15f) : 1;
+            nation.StateBudget = Math.Max(0, annualIncome * transportModifier *
+                (1 - economy.GovernmentChangePenalty * 0.05) * revolution * (1 + Math.Max(0, economy.Wealth)));
+            bool atWar = sim.Relations.Any(r => r.AtWar && (r.NationA == nation.Id || r.NationB == nation.Id));
+            double wartimeShare = atWar ? data.Params.GetFloat("war_naval_budget_mult", 2f) : 1;
+            double navalPercent = (1 + saved.BudgetBase * data.Params.GetFloat("budget_mod_mult", 0.1f)) *
+                data.Params.GetFloat("naval_budget_percent", 5f) * GovernmentModifier("NavalBudgetMod") * wartimeShare;
+            nation.ImportedAnnualIncomeEstimate = annualIncome;
+            nation.ImportedNavalShareEstimate = Math.Clamp(navalPercent, 0.1, 100) / 100;
+            double totalPopulation = ownedProvinces[nation.Id].Sum(p => p.Population);
+            double homePopulation = ownedProvinces[nation.Id].Where(p =>
+                IsHomeProvince(provinceTable, p.Id, nation.Id, initialControllerColumn, claims.GetValueOrDefault(p.Id)))
+                .Sum(p => p.Population);
+            bool highTension = !economy.IsDisabled && sim.Relations.Any(r => !r.AtWar && r.Tension <= -60 &&
+                ((r.NationA == nation.Id && savedNations.GetValueOrDefault(r.NationB)?.EconomyInputs?.IsDisabled == false) ||
+                 (r.NationB == nation.Id && savedNations.GetValueOrDefault(r.NationA)?.EconomyInputs?.IsDisabled == false)));
+            nation.ImportedAnnualArmyBudget = EconomyEngine.EstimateAnnualArmyBudget(nation.StateBudget,
+                homePopulation, totalPopulation, highTension, atWar, GovernmentModifier("MilitaryPowerMod"),
+                save.Turn, economy, data.Params);
+        }
     }
 
     private static int SelectDecadeIndex(int startYear)
@@ -223,10 +391,10 @@ public static class CampaignFactory
         return (float)ParseDouble(parts[idx], fallback);
     }
 
-    private static double ParseDouble(string raw, double fallback)
+    private static double ParseDouble(string raw, double fallback, NumberStyles style = NumberStyles.Float)
     {
         if (!string.IsNullOrWhiteSpace(raw) &&
-            double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) &&
+            double.TryParse(raw.Trim(), style, CultureInfo.InvariantCulture, out double v) &&
             double.IsFinite(v))
         {
             return v;

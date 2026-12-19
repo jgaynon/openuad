@@ -1,4 +1,5 @@
 using OpenUad.Core.Battle;
+using System.Linq;
 
 namespace OpenUad.Core;
 
@@ -43,4 +44,103 @@ public sealed partial class CampaignSimulation
             queue.RemoveAt(0);
         }
     }
+
+    private void AdvanceImportedShipyard(NationState nation)
+    {
+        if (!nation.IsMajorPower || nation.ImportedEconomy is null) return;
+        float construction = Params.GetFloat("ship_construction_time_modifier", 1f);
+        float commissioning = Params.GetFloat("commissioning_time_mult", 0.2f);
+        float? load = nation.ImportedSurfaceShipyardLoad;
+        float? penalty = null;
+        if (load is float tonnage &&
+            nation.ImportedConstructionCapacity is > 0f and var capacity)
+            penalty = ConstructionPenalty(tonnage, capacity);
+
+        for (int i = nation.Fleet.Count - 1; i >= 0; i--)
+        {
+            var ship = nation.Fleet[i];
+            if (ship.IsSunk || ship.ImportedState is not
+                { ConstructionDisplacement: > 0f and var displacement,
+                  ConstructionTechnologyFactor: float technology } state) continue;
+            // Displacement is the available proxy for the design's measured weight.
+            float duration = (5f + MathF.Sqrt(displacement) * construction / 7f) * technology;
+            if (!float.IsFinite(duration)) continue;
+            switch (state.Status)
+            {
+                case SavedVesselStatus.Building when state.BuildPaused == false &&
+                    state.BuildProgress is >= 0f and <= 100f and var work && penalty is float factor:
+                    state = state with { BuildProgress = MathF.Min(100f, work + 100f / RoundedMonths(duration * factor)) };
+                    if (state.BuildProgress >= 100f - 0.0001f)
+                    {
+                        state = FinishImportedConstruction(nation, state, displacement);
+                        if (state.Status != SavedVesselStatus.Building && nation.ImportedConstructionCapacity is > 0f and var limit)
+                        {
+                            load -= displacement;
+                            penalty = ConstructionPenalty(load.GetValueOrDefault(), limit);
+                        }
+                    }
+                    break;
+                case SavedVesselStatus.Commissioning when float.IsFinite(commissioning) && !string.IsNullOrEmpty(state.Port) &&
+                    state.RepairProgress is >= 0f and var progress:
+                    int months = RoundedMonths(RoundedMonths(duration) * commissioning);
+                    float next = MathF.Min(100f, progress + 100f / months);
+                    state = state with
+                    {
+                        RepairProgress = next,
+                        Status = next >= 100f - 0.0001f ? SavedVesselStatus.InPort : state.Status,
+                    };
+                    break;
+                default:
+                    continue;
+            }
+            nation.Fleet[i] = ship with { ImportedState = state };
+        }
+    }
+
+    private SavedVesselState FinishImportedConstruction(NationState nation, SavedVesselState state, float displacement)
+    {
+        if (nation.ImportedEconomy is not { CrewPool: int pool } economy ||
+            state.CommissioningCrewRequired is not int required) return state;
+        var controlled = Provinces.Where(p => p.ControllerId == nation.Id).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var ports = ImportedPorts.Where(p => p.ProvinceId is { } province && controlled.Contains(province)).ToArray();
+        if (ports.Length == 0) return state;
+
+        SavedPort? port = ports.FirstOrDefault(p => p.Id == state.BuildPort);
+        if (port is null)
+        {
+            var occupied = Nations.SelectMany(n => n.Fleet)
+                .Where(s => !s.IsSunk && s.ImportedState is { Port: not null, Status: not SavedVesselStatus.AtSea })
+                .ToLookup(s => s.ImportedState!.Port!, StringComparer.Ordinal);
+            var available = ports.Where(p => p.EffectiveCapacity is int capacity && occupied[p.Id]
+                .Sum(s => s.ImportedState!.ConstructionDisplacement ?? s.Spec.Tonnage) + displacement <= capacity).ToArray();
+            if (available.Length > 0)
+                port = available[NextCampaignInt(available.Length)];
+            else
+            {
+                var portProvinces = ports.ToLookup(p => p.ProvinceId);
+                var local = portProvinces.ElementAt(NextCampaignInt(portProvinces.Count)).ToArray();
+                port = local[NextCampaignInt(local.Length)];
+            }
+        }
+        bool hasCrew = required < pool;
+        if (hasCrew) nation.ImportedEconomy = economy with { CrewPool = pool - required };
+        return state with
+        {
+            Status = hasCrew ? SavedVesselStatus.Commissioning : SavedVesselStatus.Mothballed,
+            BuildProgress = 0f,
+            BuildPaused = false,
+            BuildPort = null,
+            Port = port.Id,
+            Location = port.SeaAreaId,
+            RepairProgress = hasCrew ? 0f : 100f,
+            CrewPercent = hasCrew ? 1f : 0f,
+            CrewTraining = hasCrew ? economy.AverageCrewPoolTraining : state.CrewTraining,
+            Fuel = 100f,
+        };
+    }
+
+    private static float ConstructionPenalty(float load, float capacity) =>
+        load <= capacity ? 1f : 1f + 2f * Math.Clamp(load / (2f * capacity), 0f, 1f);
+
+    private static int RoundedMonths(float months) => (int)Math.Clamp(MathF.Round(months), 1f, 120f);
 }
