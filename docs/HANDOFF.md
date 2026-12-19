@@ -36,6 +36,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | a7b8cfa | Imported torpedo tubes use the technology's torpedo mark |
 | c1be767 | Technology shortens the smoke cooldown |
 | 65c4346 | Battle divisions: ships of one type sail in columns of three or four behind a leader, each division lays its own smoke; new campaigns pay only the naval share of the state budget into naval cash |
+| 7cdd3dc | Imported ships at sea low on fuel pay more upkeep |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
