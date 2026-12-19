@@ -16,6 +16,9 @@ public sealed class BattleSimulation
     private const float UpkeepSeconds = 3f;
     private const float StalemateSeconds = 600f, FirstShotSeconds = 3600f;
     private const int TicksPerUpkeep = (int)(UpkeepSeconds / TickSeconds);
+    /// <summary>How often each ship looks for the enemy.</summary>
+    public const float DetectionSeconds = 12.5f;
+    private const int TicksPerDetection = (int)(DetectionSeconds / TickSeconds);
     private const int TicksPerPrematureRoll = (int)(20f / TickSeconds), TicksPerDeviationRoll = (int)(30f / TickSeconds);
     private const float MainTurretShare = 0.04f, SecondaryShare = 0.01f, MaxTurretShare = 0.3f;
 
@@ -34,6 +37,32 @@ public sealed class BattleSimulation
         _rules = rules;
         _random = new BattleRandom(seed);
         _environmentAccuracy = conditions?.Accuracy ?? 1f;
+        _detection = conditions?.Detection ?? 1f;
+    }
+
+    private readonly float _detection;
+
+    /// <summary>
+    /// The range at which <paramref name="spotter"/> sees <paramref name="whom"/>: the target's visibility plus the
+    /// spotter's own reach, scaled by the conditions.
+    /// </summary>
+    public float DetectionRange(BattleShip spotter, BattleShip whom) =>
+        (whom.Spec.VisibilityMeters + spotter.Spec.SpottingMeters) * _detection;
+
+    private void Detect()
+    {
+        foreach (var ship in _ships)
+        {
+            if (ship.IsSunk) continue;
+            // A ship without visibility data is always in sight, as before detection was modelled.
+            bool seen = !(ship.Spec.VisibilityMeters > 0f);
+            foreach (var enemy in _ships)
+            {
+                if (enemy.IsSunk || enemy.Spec.Side == ship.Spec.Side) continue;
+                if (Distance(enemy, ship) < DetectionRange(enemy, ship)) { seen = true; break; }
+            }
+            ship.Spotted = seen;
+        }
     }
 
     public BattleRules Rules => _rules;
@@ -50,6 +79,8 @@ public sealed class BattleSimulation
     {
         var ship = new BattleShip(_rules, spec, x, z, heading, Math.Clamp(speedKnots, 0f, spec.MaxSpeedKnots)) { Id = _ships.Count };
         _ships.Add(ship);
+        // Sight is settled as the fleets deploy, so nothing out of view is shown before the first tick.
+        Detect();
         return ship;
     }
 
@@ -73,13 +104,14 @@ public sealed class BattleSimulation
                 foreach (var ship in _ships.Where(s => !s.IsSunk)) Move(ship);
             return _events;
         }
+        if (_tick == 1 || _tick % TicksPerDetection == 0) Detect();
         foreach (var ship in _ships)
         {
             if (ship.IsSunk) continue;
             ChooseTarget(ship);
             if (recordedMotion is null)
             {
-                if (AutoOrders) Steer(ship);
+                if (AutoOrders && !ship.ManualHelm) Steer(ship, ship.Target ?? NearestEnemy(ship));
                 Move(ship);
             }
         }
@@ -105,8 +137,22 @@ public sealed class BattleSimulation
 
     private void ChooseTarget(BattleShip ship)
     {
+        // Orders naming a friendly ship or one from another battle are ignored.
+        // A target lost from sight cannot be fired on.
+        if (ship.Target is { Spotted: false })
+        {
+            ship.Target = null;
+            ship.AimProgress = 0f;
+        }
+        if (ship.OrderedTarget is { IsSunk: false, Spotted: true } ordered && ordered.Spec.Side != ship.Spec.Side && _ships.Contains(ordered))
+        {
+            if (ship.Target == ordered) return;
+            ship.Target = ordered;
+            ship.AimProgress = 0f;
+            return;
+        }
         if (ship.Target is { IsSunk: false } && _tick % 40 != 0) return;
-        var best = _ships.Where(s => s.Spec.Side != ship.Spec.Side && !s.IsSunk).OrderBy(s => Distance(ship, s)).ThenBy(s => s.Id).FirstOrDefault();
+        var best = _ships.Where(s => s.Spec.Side != ship.Spec.Side && !s.IsSunk && s.Spotted).OrderBy(s => Distance(ship, s)).ThenBy(s => s.Id).FirstOrDefault();
         // Stay on a target until another is clearly closer, since a switch loses the range.
         if (best is not null && ship.Target is { IsSunk: false } current && Distance(ship, best) > 0.7f * Distance(ship, current)) return;
         if (best == ship.Target) return;
@@ -117,14 +163,24 @@ public sealed class BattleSimulation
     public static float Distance(BattleShip a, BattleShip b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z));
 
     /// <summary>Closes to a good fighting range, then keeps the target abeam so every turret bears.</summary>
-    private static void Steer(BattleShip ship)
+    /// <summary>The closest enemy afloat, seen or not: ships unable to see the enemy still head for where it is.</summary>
+    private BattleShip? NearestEnemy(BattleShip ship)
+    {
+        BattleShip? nearest = null;
+        foreach (var s in _ships)
+            if (s.Spec.Side != ship.Spec.Side && !s.IsSunk && (nearest is null || Distance(ship, s) < Distance(ship, nearest))) nearest = s;
+        return nearest;
+    }
+
+    private static void Steer(BattleShip ship, BattleShip? target)
     {
         ship.OrderedSpeedKnots = ship.Spec.MaxSpeedKnots;
-        if (ship.Target is not { } target) return;
-        float range = ship.Guns.Where(g => !g.IsDestroyed && g.Ammo > 0).Select(g => g.FiringSpec.Gun.Mark(g.Spec.Mark).RangeMeters).DefaultIfEmpty(0f).Max();
+        if (target is null) return;
+        float range = ship.GunRangeMeters;
         float wanted = MathF.Max(1500f, range * 0.5f), distance = Distance(ship, target);
         float bearing = Angles.Bearing(target.X - ship.X, target.Z - ship.Z);
-        float offset = distance > wanted * 1.2f ? 35f : distance < wanted * 0.8f ? 115f : 80f;
+        // An enemy out of sight is closed with until it is found, rather than held at fighting range.
+        float offset = !target.Spotted || distance > wanted * 1.2f ? 35f : distance < wanted * 0.8f ? 115f : 80f;
         // Show the side that can still shoot; otherwise stay on the present side.
         float starboard = Broadside(ship, 80f), port = Broadside(ship, -80f);
         bool targetToStarboard = Angles.Delta(bearing - ship.Heading) >= 0f;
@@ -179,7 +235,7 @@ public sealed class BattleSimulation
             // Train by way of the rest bearing, never through the dead arc behind it.
             float from = Angles.Delta(gun.Bearing - gun.Spec.RestBearing), to = Angles.Delta(wanted - gun.Spec.RestBearing);
             gun.Bearing = Angles.Delta(gun.Spec.RestBearing + Angles.Approach(from, to, (gun.Spec.IsMain ? 3f : 8f) * TickSeconds));
-            if (!bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
+            if (ship.HoldFire || !bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
             if (!(gun.ReloadInterval > 0f && float.IsFinite(gun.ReloadInterval))) continue;
             barrelsFired += Fire(ship, gun, target!, distance);
         }
@@ -484,7 +540,7 @@ public sealed class BattleSimulation
         foreach (var tube in ship.Torpedoes)
         {
             tube.ReloadLeft = MathF.Max(0f, tube.ReloadLeft - TickSeconds);
-            if (tube.Ammo <= 0 || tube.ReloadLeft > 0f || ship.Target is not { } target) continue;
+            if (ship.HoldTorpedoes || tube.Ammo <= 0 || tube.ReloadLeft > 0f || ship.Target is not { } target) continue;
             float speed = tube.Spec.SpeedKnots * Angles.KnotsToMps;
             if (speed <= 0f || Distance(ship, target) > tube.Spec.RangeMeters) continue;
             var (x, z) = ToWorld(ship, tube.Spec.X, tube.Spec.Z);
@@ -745,7 +801,11 @@ public sealed class BattleSimulation
         {
             foreach (float v in new[] { s.X, s.Z, s.Heading, s.SpeedKnots, s.TurnRate, s.AimProgress, s.OrderedHeading, s.OrderedSpeedKnots }) AddFloat(v);
             Add((ulong)((s.Target?.Id ?? -1) + 1));
+            Add(s.ManualHelm ? 1UL : 0UL);
+            Add((s.HoldFire ? 1UL : 0UL) | (s.HoldTorpedoes ? 2UL : 0UL));
+            Add((ulong)((s.OrderedTarget?.Id ?? -1) + 1));
             Add(s.IsSunk ? 1UL : 0UL);
+            Add(s.Spotted ? 1UL : 0UL);
             Add(s.ConningTowerDamaged ? 1UL : 0UL);
             Add(s.FireControlDamaged ? 1UL : 0UL);
             AddFloat(s.Recoil);

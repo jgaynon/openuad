@@ -23,6 +23,7 @@ internal static class ShipAssemblyTests
         yield return ("Outfitted gun carries its model barrel length into battle", ModelBarrelLength);
         yield return ("Outfitted ships become battle ships whose guns face the right way if present", () => WithGame(BattleSpecs));
         yield return ("A battle between real ships replays identically and ends if present", () => WithGame(Battle));
+        yield return ("Real ships are seen and see at plausible ranges if present", () => WithGame(Detection));
     }
 
     private sealed record Game(LoadedGameData Data, ShipCatalog Catalog, ShipModelBuilder Builder, ShipOutfitter Outfitter)
@@ -39,6 +40,29 @@ internal static class ShipAssemblyTests
             var ship = Outfit(Catalog.Parts[hull]);
             return OutfittedDesign.ToBattleSpec(ship, Design(ship), Catalog, TorpedoTech.ForYear(Data, OutfittedDesign.YearOf(ship.Hull)), side);
         }
+    }
+
+    private static void Detection(Game game)
+    {
+        var stats = ShipStatTable.FromGameData(game.Data);
+        True(stats.Has("vis"), "the stat table defines visibility");
+        var seen = new Dictionary<string, BattleShipSpec>();
+        foreach (var hull in game.Hulls)
+        {
+            var ship = game.Outfit(hull);
+            var design = game.Design(ship);
+            var spec = OutfittedDesign.WithDetection(OutfittedDesign.ToBattleSpec(ship, design, game.Catalog,
+                TorpedoTech.ForYear(game.Data, OutfittedDesign.YearOf(ship.Hull)), 0), ship, design, stats);
+            True(float.IsFinite(spec.VisibilityMeters) && spec.VisibilityMeters > 1000f && spec.VisibilityMeters < 40000f,
+                $"{hull.Name}: visibility {spec.VisibilityMeters} m is implausible");
+            True(float.IsFinite(spec.SpottingMeters) && spec.SpottingMeters >= 0f && spec.SpottingMeters < 40000f,
+                $"{hull.Name}: spotting {spec.SpottingMeters} m is implausible");
+            seen[hull.Name] = spec;
+        }
+        // A battleship stands out further than a destroyer.
+        True(seen["bb_7_bismarck"].VisibilityMeters > seen["dd_4_japan"].VisibilityMeters,
+            $"battleship visibility {seen["bb_7_bismarck"].VisibilityMeters} m should exceed destroyer {seen["dd_4_japan"].VisibilityMeters} m");
+        Console.WriteLine(string.Join(", ", seen.Select(p => $"{p.Key} vis {p.Value.VisibilityMeters:F0} spot {p.Value.SpottingMeters:F0}")));
     }
 
     private static float Tonnage(PartSpec hull) => (hull.TonnageMin + hull.TonnageMax) * 0.5f;

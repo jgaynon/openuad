@@ -195,6 +195,7 @@ internal static class BattleTests
         yield return ("Barrel tuning preserves legacy guns and scales each configured output once", TestBarrelTuning);
         yield return ("Normal volleys use tuned range, flight and reload data", TestTunedVolley);
         yield return ("Battle conditions compose independently and default to neutral", TestBattleConditions);
+        yield return ("Battle condition choices come from the accuracy table", TestBattleConditionOptions);
         yield return ("Flagship, crew, machinery and module damage compose once", TestShipAccuracyFactors);
         yield return ("BattleRules.Penetration", TestPenetration);
         yield return ("BattleRules.BaseHitChance", TestBaseHitChance);
@@ -211,6 +212,11 @@ internal static class BattleTests
         yield return ("BattleRules.DamageFactor", TestDamageFactor);
         yield return ("BattleRules.GunDamage", TestGunDamage);
         yield return ("BattleSimulation applies gun damage multipliers", TestSimGunDamageMultipliers);
+        yield return ("BattleSimulation obeys the player's helm and target orders", TestPlayerOrders);
+        yield return ("BattleSimulation holds fire on the player's order", TestHoldFire);
+        yield return ("BattleShip reports the reach of its working weapons", TestWeaponRanges);
+        yield return ("ShipStatTable combines part stats and maps them to effect multipliers", TestShipStatTable);
+        yield return ("BattleSimulation only targets ships it has spotted", TestDetection);
         yield return ("BattleRules.TorpedoDamage", TestTorpedoDamage);
         yield return ("BattleRules.TorpedoArmorFactor", TestTorpedoArmorFactor);
         yield return ("BattleRules.TorpedoExplodeChance", TestTorpedoExplodeChance);
@@ -490,6 +496,32 @@ internal static class BattleTests
         Assert(Chance(new(WindPercent: float.NaN)) == standard, "invalid weather falls back to neutral");
     }
 
+    private static void TestBattleConditionOptions()
+    {
+        // Invented rows in the table's shape: a header row per group, then its choices.
+        var table = UadCsvParser.ParseVanilla("accuracies",
+            ("@name,enabled,type,subName,nameUi,accuracy,detection\n" +
+             "daytime,,daytime,,Time,0,0\nday_a,,daytime,a,Bright,10,5\nday_b,,daytime,b,,-30,-40\n" +
+             "weather,,weather,,Weather,0,0\nwet,,weather,wet,Wet,-20,-25\nwind_x,,wind,x,Breeze,-5,\n" +
+             "crew_x,,crew,x,Crew,50\n").Select(c => (byte)c).ToArray(), "accuracies");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["accuracies"] = table },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var options = BattleConditionOptions.FromGameData(data);
+        Assert(options.In(BattleConditionOptions.Daytime).Select(o => o.Id).SequenceEqual(new[] { "day_a", "day_b" }), "group headers are skipped");
+        Assert(options.Find(BattleConditionOptions.Daytime, "B") is { Label: "b", AccuracyPercent: -30f }, "a blank label falls back to the sub-name");
+        Assert(options.In("crew").Count == 0, "only battle-condition groups are offered");
+        Assert(options.In(BattleConditionOptions.Waves).Count == 0, "a group the table lacks is empty");
+        var conditions = BattleConditionOptions.Conditions(options.Find(BattleConditionOptions.Daytime, "a"),
+            options.Find(BattleConditionOptions.Weather, "wet"), options.Find(BattleConditionOptions.Wind, "x"), null);
+        Assert(conditions == new BattleConditions(10f, -20f, -5f, 0f, 0f) { DetectionPercent = -20f },
+            $"conditions carry the chosen percentages, detection summed and a blank one neutral: {conditions}");
+        var glare = new BattleConditionOption(BattleConditionOptions.Glare, "g", "g", "Glare", -10f) { DetectionPercent = -90f };
+        Assert(BattleConditionOptions.Conditions(null, null, null, null, glare).DetectionPercent == 0f, "glare does not affect detection");
+        var empty = BattleConditionOptions.FromGameData(new LoadedGameData(new Dictionary<string, CsvTable>(),
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>()));
+        Assert(empty.In(BattleConditionOptions.Weather).Count == 0, "a missing table offers nothing");
+    }
+
     private static void TestShipAccuracyFactors()
     {
         var rules = RulesWith(("near_flagman_range", "100"), ("far_flagman_range", "300"),
@@ -672,6 +704,171 @@ internal static class BattleTests
         var boosted = Run(1.5f, 1.25f);
         Assert(baseline.Hits > 0 && boosted.Hits == baseline.Hits, $"Hit count changed: {baseline.Hits} vs {boosted.Hits}");
         Close(boosted.Damage, baseline.Damage * 1.5 * 1.25, 1e-5, "weapon bonus and gun_damage received");
+    }
+
+    private static void TestPlayerOrders()
+    {
+        var gun = Gun("g", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
+            ammo: 1000, muzzleVelocity: 400f, rangeMeters: 20000f, fireRate: 2f);
+        var player = Battleship("A", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 1) });
+        var near = Battleship("B", 1, ShipType(), 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>());
+        var far = Battleship("C", 1, ShipType(), 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>());
+        var sim = new BattleSimulation(Rules(), 5ul);
+        var a = sim.AddShip(player, 0f, 0f, 0f, 10f);
+        var b = sim.AddShip(near, 0f, 6000f, 180f, 10f);
+        var c = sim.AddShip(far, 3000f, 12000f, 180f, 10f);
+        a.ManualHelm = true;
+        a.OrderedHeading = 90f;
+        a.OrderedSpeedKnots = 5f;
+        a.OrderedTarget = c;
+        sim.NextTick();
+        Assert(a.Target == c, "The ordered target should be engaged even though another enemy is closer.");
+        for (int i = 0; i < 2400; i++) sim.NextTick(); // ten minutes: a slow ship turns gently
+        Assert(MathF.Abs(Angles.Delta(a.Heading - 90f)) < 1f, $"Manual helm should hold 90 degrees, got {a.Heading}");
+        Assert(MathF.Abs(a.SpeedKnots - 5f) < 0.5f, $"Manual helm should hold 5 knots, got {a.SpeedKnots}");
+        // Automatic steering still runs for the other ships.
+        Assert(MathF.Abs(b.OrderedSpeedKnots - b.Spec.MaxSpeedKnots) < 1e-3f, "Unmanned ships still take automatic orders.");
+        a.OrderedTarget = b;
+        sim.NextTick();
+        Assert(a.Target == b, "A new target order takes effect on the next tick.");
+
+        // A ship from another battle, or a friendly one, is never taken as a target.
+        var other = new BattleSimulation(Rules(), 6ul);
+        var stranger = other.AddShip(far with { Name = "D" }, 0f, 1000f, 0f, 0f);
+        a.OrderedTarget = stranger;
+        for (int i = 0; i < 41; i++) sim.NextTick();
+        Assert(a.Target != stranger, "A target from another battle must be ignored.");
+        var friend = sim.AddShip(player with { Name = "E" }, 500f, 0f, 0f, 0f);
+        a.OrderedTarget = friend;
+        for (int i = 0; i < 41; i++) sim.NextTick();
+        Assert(a.Target != friend, "A friendly target must be ignored.");
+    }
+
+    private static void TestHoldFire()
+    {
+        var gun = Gun("g", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
+            ammo: 1000, muzzleVelocity: 400f, rangeMeters: 20000f, fireRate: 6f);
+        var shooter = Battleship("A", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 1) });
+        var target = Battleship("B", 1, ShipType(), 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>());
+        var sim = new BattleSimulation(Rules(), 9ul) { AutoOrders = false };
+        var a = sim.AddShip(shooter, 0f, 0f, 0f, 0f);
+        sim.AddShip(target, 0f, 6000f, 180f, 0f);
+        a.HoldFire = true;
+        int Shots(int ticks) => Enumerable.Range(0, ticks).SelectMany(_ => sim.NextTick()).Count(e => e.Kind == BattleEventKind.GunFired);
+        Assert(Shots(120) == 0, "A ship holding fire must not shoot.");
+        Assert(a.Guns[0].Ammo == a.Guns[0].Spec.Gun.Ammo, "Holding fire must not spend ammunition.");
+        a.HoldFire = false;
+        Assert(Shots(120) > 0, "Guns fire again once the order is lifted.");
+
+        var torpedoes = TorpedoSim(RulesWith(NoPremature, NoDeviation), 4000f, targetHeading: 0f);
+        var boat = torpedoes.Ships[0];
+        boat.HoldTorpedoes = true;
+        for (int i = 0; i < 40; i++) torpedoes.NextTick();
+        Assert(torpedoes.TorpedoesInWater.Count == 0 && boat.Torpedoes[0].Ammo > 0, "Held tubes must keep their torpedoes.");
+        boat.HoldTorpedoes = false;
+        Assert(torpedoes.NextTick().Any(e => e.Kind == BattleEventKind.TorpedoLaunched), "Tubes launch as soon as the hold is lifted.");
+    }
+
+    private static void TestWeaponRanges()
+    {
+        var gun = Gun("g", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
+            ammo: 10, muzzleVelocity: 400f, rangeMeters: 20000f, fireRate: 6f);
+        var spec = Battleship("A", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 1) });
+        var ship = new BattleSimulation(Rules(), 1ul).AddShip(spec, 0f, 0f, 0f, 0f);
+        Close(ship.GunRangeMeters, 20000.0, msg: "A working, loaded gun reaches its mark's range.");
+        ship.Guns[0].Ammo = 0;
+        Assert(ship.GunRangeMeters == 0f, "A gun out of ammunition reaches nothing.");
+        ship.Guns[0].Ammo = 10;
+        ship.Guns[0].IsDestroyed = true;
+        Assert(ship.GunRangeMeters == 0f, "A destroyed gun reaches nothing.");
+
+        var boat = TorpedoSim(Rules(), 4000f, targetHeading: 0f).Ships[0];
+        Close(boat.TorpedoRangeMeters, boat.Torpedoes[0].Spec.RangeMeters, msg: "Loaded tubes reach their torpedoes' run.");
+        Assert(boat.TorpedoRangeMeters > 0f, "The test boat carries torpedoes.");
+        foreach (var tube in boat.Torpedoes) tube.Ammo = 0;
+        Assert(boat.TorpedoRangeMeters == 0f, "Empty tubes reach nothing.");
+    }
+
+    private static void TestShipStatTable()
+    {
+        var table = new ShipStatTable(new[]
+        {
+            new ShipStatDefinition("vis", "sum", Array.Empty<ShipStatEffect>()),
+            new ShipStatDefinition("tspot", "max", Array.Empty<ShipStatEffect>()),
+            new ShipStatDefinition("spot", "sum", Array.Empty<ShipStatEffect>()),
+            new ShipStatDefinition("size", "sum", ShipStatTable.ParseEffects("hit_size(0;+60), vis_mod(0;+50)")),
+            new ShipStatDefinition("smoke", "sum", ShipStatTable.ParseEffects("vis_mod(0;+10), bad(1), (2;3)")),
+            new ShipStatDefinition("beam", "sum", ShipStatTable.ParseEffects("vis_mod(-10;+10)")),
+        });
+        Assert(table.Has("vis") && !table.Has("crew"), "Has reports the table's stats");
+        var parts = new IReadOnlyDictionary<string, float>[]
+        {
+            new Dictionary<string, float> { ["vis"] = 8000f, ["spot"] = 500f, ["size"] = 20f, ["beam"] = 100f },
+            new Dictionary<string, float> { ["tspot"] = 4000f, ["smoke"] = 50f, ["size"] = 30f },
+            new Dictionary<string, float> { ["tspot"] = 6000f, ["smoke"] = -20f, ["vis"] = float.NaN },
+        };
+        Close(table.Total("vis", parts), 8000.0, msg: "a sum stat adds its parts and skips a NaN");
+        Close(table.Total("tspot", parts), 6000.0, msg: "a max stat takes the best part");
+        Close(table.Total("crew", parts), 0.0, msg: "a stat no part carries totals 0");
+        Close(table.Spotting(parts), 6500.0, msg: "spotting is spot plus the best tspot");
+        // size 50 -> +25%; smoke 30 -> +3%; beam is a hull-shape stat and stays neutral.
+        Close(table.Effect("vis_mod", stat => table.Total(stat, parts)), 1.25 * 1.03, 1e-5, "vis_mod multiplies each stat's factor");
+        Close(table.Effect("hit_size", _ => 500f), 1f + 120f / 100f, 1e-5, "totals clamp to 200 before mapping");
+        Close(table.Effect("vis_mod", _ => -50f), 1.0, 1e-5, "totals clamp to 0 from below");
+        Close(table.Effect("nothing", _ => 50f), 1.0, msg: "an effect no stat drives is neutral");
+        Close(table.Visibility(parts, 30000f, 20000f, 40000f), 8000.0 * 1.25 * 1.03 * 0.975, 1e-2, "visibility scales vis by vis_mod and tonnage");
+        Close(table.Visibility(parts, 30000f, 30000f, 30000f), 8000.0 * 1.25 * 1.03, 1e-2, "a hull with one tonnage is not scaled by it");
+        Assert(ShipStatTable.ParseEffects("vis_mod(0;+10), bad(1), (2;3)").Count == 1, "malformed effect entries are skipped");
+    }
+
+    private static void TestDetection()
+    {
+        var gun = Gun("g", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
+            ammo: 1000, muzzleVelocity: 400f, rangeMeters: 20000f, fireRate: 6f);
+        var hunter = Battleship("A", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 1) })
+            with { VisibilityMeters = 9000f, SpottingMeters = 1000f };
+        var quarry = Battleship("B", 1, ShipType(), 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>())
+            with { VisibilityMeters = 4000f, SpottingMeters = 1000f };
+        // 6 km apart: B (seen at 4 + 1 km) is hidden from A; A (seen at 9 + 1 km) is in plain sight of B.
+        var sim = new BattleSimulation(Rules(), 3ul);
+        var a = sim.AddShip(hunter, 0f, 0f, 0f, 0f);
+        var b = sim.AddShip(quarry, 0f, 6000f, 180f, 0f);
+        Assert(!b.Spotted && a.Spotted, "sight is settled as ships deploy, before the first tick");
+        Assert(!sim.NextTick().Any(e => e.Kind == BattleEventKind.GunFired), "nothing fires at an unseen ship");
+        Assert(!b.Spotted && a.Spotted, "the larger ship is seen first");
+        Assert(a.Target is null, "an unseen ship cannot be targeted");
+        a.OrderedTarget = b;
+        sim.NextTick();
+        Assert(a.Target is null, "an order to engage an unseen ship waits until it is seen");
+        Close(MathF.Abs(Angles.Delta(a.OrderedHeading)), 35.0, 1.0, "a ship that cannot see the enemy closes with it");
+        Close(sim.DetectionRange(a, b), 5000.0, msg: "detection range is the target's visibility plus the spotter's reach");
+
+        // The same pair in fog that halves detection; at 4 km B is still hidden, and clear weather reveals it.
+        var fog = new BattleSimulation(Rules(), 3ul, new BattleConditions { DetectionPercent = -50f });
+        var fa = fog.AddShip(hunter, 0f, 0f, 0f, 0f);
+        var fb = fog.AddShip(quarry, 0f, 4000f, 180f, 0f);
+        fog.NextTick();
+        Close(fog.DetectionRange(fa, fb), 2500.0, msg: "conditions scale detection");
+        Assert(!fb.Spotted, "fog hides a ship clear weather would show");
+        var clear = new BattleSimulation(Rules(), 3ul) { AutoOrders = false };
+        var ca = clear.AddShip(hunter, 0f, 0f, 0f, 0f);
+        var cb = clear.AddShip(quarry, 0f, 4000f, 180f, 0f);
+        clear.NextTick();
+        Assert(cb.Spotted && ca.Target == cb, "a seen ship is targeted");
+
+        // Sight is only rechecked every detection interval.
+        cb.X = 0f; cb.Z = 7000f;
+        int ticks = (int)(BattleSimulation.DetectionSeconds / BattleSimulation.TickSeconds);
+        for (int i = 2; i < ticks; i++) clear.NextTick();
+        Assert(cb.Spotted, "a ship stays seen until the next look");
+        clear.NextTick();
+        Assert(!cb.Spotted && ca.Target is null, "a ship that slips out of sight is lost as a target");
+
+        var always = new BattleSimulation(Rules(), 3ul);
+        always.AddShip(hunter with { VisibilityMeters = 0f }, 0f, 0f, 0f, 0f);
+        var far = always.AddShip(quarry with { VisibilityMeters = 0f }, 0f, 90000f, 180f, 0f);
+        always.NextTick();
+        Assert(far.Spotted, "ships without visibility data are always seen");
     }
 
     private static void TestTorpedoDamage()
@@ -1223,6 +1420,19 @@ internal static class BattleTests
         ulong before = sim.Checksum();
         sim.AutoOrders = !sim.AutoOrders;
         Assert(sim.Checksum() != before, "the checksum must cover AutoOrders");
+        sim.AutoOrders = !sim.AutoOrders;
+        var ship = sim.Ships[0];
+        ship.ManualHelm = true;
+        ulong helm = sim.Checksum();
+        Assert(helm != before, "the checksum must cover ManualHelm");
+        ship.OrderedTarget = sim.Ships[1];
+        ulong ordered = sim.Checksum();
+        Assert(ordered != helm, "the checksum must cover OrderedTarget");
+        ship.HoldFire = true;
+        ulong held = sim.Checksum();
+        Assert(held != ordered, "the checksum must cover HoldFire");
+        ship.HoldTorpedoes = true;
+        Assert(sim.Checksum() != held, "the checksum must cover HoldTorpedoes");
     }
 
     // ---------------------------------------------------------------------------------------------

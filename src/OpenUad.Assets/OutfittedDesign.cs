@@ -110,6 +110,22 @@ public static class OutfittedDesign
         };
     }
 
+    /// <summary>
+    /// The battle ship with how far it is seen and sees, from the stats its hull and every fitted part carry.
+    /// Unchanged when the stat table has no visibility stat.
+    /// </summary>
+    public static BattleShipSpec WithDetection(BattleShipSpec spec, OutfittedShip ship, ShipBlueprint design, ShipStatTable stats)
+    {
+        if (!stats.Has("vis")) return spec;
+        var parts = new List<IReadOnlyDictionary<string, float>>(ship.Fittings.Count + 1) { ship.Hull.Stats };
+        foreach (var fitting in ship.Fittings) parts.Add(fitting.Part.Stats);
+        return spec with
+        {
+            VisibilityMeters = stats.Visibility(parts, design.TargetDisplacementTons, ship.Hull.TonnageMin, ship.Hull.TonnageMax),
+            SpottingMeters = stats.Spotting(parts),
+        };
+    }
+
     /// <summary>The ship's guns in battle order, each with the fitting that shows it.</summary>
     public static IReadOnlyList<(BattleGunSpec Spec, ShipFitting Fitting)> Guns(OutfittedShip ship, ShipCatalog catalog, float weaponDamageBonus = 1f)
     {

@@ -54,6 +54,10 @@ public sealed record BattleShipSpec(
     public float AntiFire { get; init; } = 1f;
     /// <summary>The ship's defensive <c>"flooding_chance"</c> stat effect.</summary>
     public float FloodingChance { get; init; } = 1f;
+    /// <summary>How far away the ship can be seen, in metres, before weather. 0 (no data, as in older saves): always seen.</summary>
+    public float VisibilityMeters { get; init; }
+    /// <summary>How far beyond a target's own visibility the ship's lookouts and rangefinders see, in metres.</summary>
+    public float SpottingMeters { get; init; }
     /// <summary>The ship's offensive <c>"accuracy"</c> stat effect multiplier.</summary>
     public float Accuracy { get; init; } = 1f;
     /// <summary>The crew training accuracy multiplier (from the crew-training table).</summary>
@@ -202,6 +206,16 @@ public sealed class BattleShip
     public float OrderedHeading { get; set; }
     public float OrderedSpeedKnots { get; set; }
     public BattleShip? Target { get; internal set; }
+    /// <summary>The player steers this ship: automatic orders leave its course and speed alone.</summary>
+    public bool ManualHelm { get; set; }
+    /// <summary>An enemy the player told this ship to engage. It is kept while that ship is afloat.</summary>
+    public BattleShip? OrderedTarget { get; set; }
+    /// <summary>Guns keep training on the target but do not fire.</summary>
+    public bool HoldFire { get; set; }
+    /// <summary>Torpedo tubes keep their torpedoes.</summary>
+    public bool HoldTorpedoes { get; set; }
+    /// <summary>Whether the other side has the ship in sight, rechecked every few seconds. Only spotted ships can be targeted.</summary>
+    public bool Spotted { get; internal set; } = true;
     /// <summary>0 to 1: how well the guns have found the target's range.</summary>
     public float AimProgress { get; internal set; }
     public IReadOnlyList<BattleSection> Sections { get; }
@@ -224,6 +238,36 @@ public sealed class BattleShip
     public float StructureRatio => Ratio(Sections.Sum(s => s.Damage), _structureLimit);
     public float FloodingRatio => Ratio(Sections.Sum(s => s.Water), _floodingLimit);
     public float FireRatio => Ratio(Sections.Count(s => s.OnFire), _fireLimit);
+
+    /// <summary>The farthest reach of any gun still working and loaded, in metres; 0 when none can fire.</summary>
+    public float GunRangeMeters
+    {
+        get
+        {
+            float range = 0f;
+            // Compared rather than MathF.Max, so a bad (NaN) range is skipped instead of poisoning the result.
+            for (int i = 0; i < Guns.Count; i++)
+            {
+                var gun = Guns[i];
+                if (gun.IsDestroyed || gun.Ammo <= 0) continue;
+                float reach = gun.FiringSpec.Gun.Mark(gun.Spec.Mark).RangeMeters;
+                if (reach > range) range = reach;
+            }
+            return range;
+        }
+    }
+
+    /// <summary>The farthest run of any torpedo still aboard, in metres; 0 when none is left.</summary>
+    public float TorpedoRangeMeters
+    {
+        get
+        {
+            float range = 0f;
+            for (int i = 0; i < Torpedoes.Count; i++)
+                if (Torpedoes[i].Ammo > 0 && Torpedoes[i].Spec.RangeMeters > range) range = Torpedoes[i].Spec.RangeMeters;
+            return range;
+        }
+    }
 
     public bool CanFight => !IsSunk && (Guns.Any(g => !g.IsDestroyed && g.Ammo > 0) || Torpedoes.Any(t => t.Ammo > 0));
 

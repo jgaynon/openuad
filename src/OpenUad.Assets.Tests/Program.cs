@@ -24,6 +24,7 @@ internal static class Program
         Run("UnityAssetsReader reads vanilla params & players CSV directly from local resources.assets if present", TestRealResourcesAssetsIfPresent);
         Run("UnityAssetsReader + UnityMeshReader decode real UAD hull Mesh into Godot space if present", TestRealMeshImportIfPresent);
         Run("UnityMeshReader rejects vertex indices outside the mesh", TestMeshIndexBounds);
+        Run("UnityMeshReader decodes bit-packed compressed meshes", TestCompressedMesh);
         Run("VanillaAssetsDataLoader loads vanilla tables directly from local Steam install if present", TestVanillaDataLoaderIfPresent);
         Run("ModularHullAssembler stitches Bow + Midsections + Stern cleanly and discovers real UAD families if present", TestModularHullAssembler);
 
@@ -369,6 +370,103 @@ internal static class Program
         if (!Rejected(Mesh(2, 0)[..60])) throw new Exception("A truncated mesh must be rejected.");
     }
 
+    private static void TestCompressedMesh()
+    {
+        // A unit square in the XY plane, facing +Z or -Z, quantized to 7 bits so the packed arrays need padding.
+        float[] positions = { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0 };
+        float[] uvs = { 0, 0, 1, 0, 1, 1, 0, 1 };
+        float[] normalXy = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        int[] normalSigns = { 1, 0, 1, 0 };
+        int[] triangles = { 0, 1, 2, 0, 2, 3 };
+
+        static byte[] Pack(uint[] values, int bits)
+        {
+            var data = new byte[(values.Length * bits + 7) / 8];
+            for (int i = 0; i < values.Length; i++)
+                for (int b = 0; b < bits; b++)
+                    if ((values[i] >> b & 1) != 0) data[(i * bits + b) / 8] |= (byte)(1 << ((i * bits + b) % 8));
+            return data;
+        }
+        byte[] Mesh(int lastIndex, int submeshIndices = 6)
+        {
+            using var ms = new MemoryStream();
+            using var w = new BinaryWriter(ms);
+            void Ints(params int[] values) { foreach (int v in values) w.Write(v); }
+            void Align() { while (ms.Position % 4 != 0) w.Write((byte)0); }
+            void Vector(uint[] values, int bits)
+            {
+                byte[] data = Pack(values, bits);
+                w.Write(data.Length);
+                w.Write(data);
+                Align();
+                w.Write((byte)bits);
+                Align();
+            }
+            void Floats(float[] values, float start, float range, int bits)
+            {
+                w.Write(values.Length);
+                w.Write(range);
+                w.Write(start);
+                uint max = (1u << bits) - 1;
+                Vector(values.Select(v => range == 0 ? 0u : (uint)MathF.Round((v - start) / range * max)).ToArray(), bits);
+            }
+            void Integers(int[] values, int bits)
+            {
+                w.Write(values.Length);
+                Vector(values.Select(v => (uint)v).ToArray(), bits);
+            }
+            Ints(0, 1, 0, submeshIndices, 0, 0); // no name, one submesh (normally two triangles)
+            w.Write(new byte[32]);
+            Ints(0, 0, 0, 0, 0, 0, 0, 0, 0); // no blend shapes, bones or bind poses
+            Ints(2, 0, 0); // compressed, 16-bit indices, empty index buffer
+            Ints(0, 0, 0); // no vertex data
+            Floats(positions, -1f, 2f, 7);
+            Floats(uvs, 0f, 1f, 7);
+            Floats(normalXy, 0f, 0f, 0);
+            Floats(Array.Empty<float>(), 0f, 0f, 0); // tangents
+            Integers(Array.Empty<int>(), 0); // weights
+            Integers(normalSigns, 1);
+            Integers(Array.Empty<int>(), 0); // tangent signs
+            Floats(Array.Empty<float>(), 0f, 0f, 0); // colours
+            Integers(Array.Empty<int>(), 0); // bone indices
+            Integers(triangles.Take(5).Append(lastIndex).ToArray(), 3);
+            w.Write(4 | 1); // first texture channel present, two components
+            return ms.ToArray();
+        }
+
+        var mesh = UnityMeshReader.ParseMeshObject(Mesh(3));
+        Assert(mesh.Vertices.Length == 4 && mesh.Indices.SequenceEqual(triangles), "compressed geometry");
+        for (int i = 0; i < 12; i++)
+        {
+            float got = new[] { mesh.Vertices[i / 3].X, mesh.Vertices[i / 3].Y, mesh.Vertices[i / 3].Z }[i % 3];
+            Assert(MathF.Abs(got - positions[i]) < 0.01f, $"position component {i}: {got}");
+        }
+        Assert(mesh.Normals.Select(n => n.Z).SequenceEqual(new[] { 1f, -1f, 1f, -1f }), "normal signs");
+        Assert(mesh.Uvs is { } uv && uv.Select((t, i) => MathF.Abs(t.X - uvs[2 * i]) + MathF.Abs(t.Y - uvs[2 * i + 1])).Max() < 0.01f, "texture coordinates");
+        Assert(mesh.SubMeshes is { Count: 1 } subs && subs[0] == new UnitySubMesh(0, 6), "submesh");
+        try
+        {
+            UnityMeshReader.ParseMeshObject(Mesh(4));
+            throw new Exception("Index 4 of 4 vertices must be rejected.");
+        }
+        catch (InvalidDataException) { }
+        // Packed indices no submesh draws are dropped rather than handed to the renderer unchecked.
+        var partial = UnityMeshReader.ParseMeshObject(Mesh(7, submeshIndices: 3));
+        Assert(partial.Indices.SequenceEqual(triangles.Take(3)) && partial.SubMeshes[0] == new UnitySubMesh(0, 3), "unreferenced indices dropped");
+        try
+        {
+            UnityMeshReader.ParseMeshObject(Mesh(3, submeshIndices: 9));
+            throw new Exception("A submesh reaching past the packed indices must be rejected.");
+        }
+        catch (InvalidDataException) { }
+        try
+        {
+            UnityMeshReader.ParseMeshObject(Mesh(3)[..140]);
+            throw new Exception("A truncated compressed mesh must be rejected.");
+        }
+        catch (InvalidDataException) { }
+    }
+
     private static void TestRealMeshImportIfPresent()
     {
         string resPath = Path.Combine(
@@ -379,6 +477,13 @@ internal static class Program
 
         using var reader = UnityAssetsReader.Open(resPath);
         Assert(reader.Meshes.Count >= 1000, $"Expected >= 1,000 meshes in resources.assets, got {reader.Meshes.Count}");
+
+        var unreadable = reader.Meshes.Where(m =>
+        {
+            try { reader.ReadMesh(m); return false; }
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException) { return true; }
+        }).Select(m => m.Name).ToList();
+        Assert(unreadable.Count == 0, $"{unreadable.Count} meshes could not be read, such as {string.Join(", ", unreadable.Take(5))}");
 
         var hullEntries = reader.FindMeshes("Hull", maxResults: 10);
         Assert(hullEntries.Count > 0, "Expected at least one Hull mesh in resources.assets");

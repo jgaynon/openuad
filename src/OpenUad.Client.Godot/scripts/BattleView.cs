@@ -35,6 +35,10 @@ public sealed partial class BattleView : HSplitContainer
     private Button _start = null!, _pause = null!, _resolve = null!, _returnToFleet = null!;
     private RichTextLabel _status = null!, _log = null!;
     private Node3D _world = null!;
+    private SeaScene.Sea _sea = null!;
+    private BattleConditionOptions _conditionOptions = null!;
+    private ShipStatTable _stats = null!;
+    private OptionButton _daytime = null!, _weather = null!, _wind = null!, _waves = null!;
     private Camera3D _camera = null!;
     private MultiMesh _shells = null!, _torpedoes = null!;
 
@@ -43,6 +47,11 @@ public sealed partial class BattleView : HSplitContainer
     private bool _resolving;
     public event Action<FleetEngagement>? FleetBattleFinished;
     private readonly List<ShipVisual> _ships = new();
+    private const int MaxBursts = 160;
+    // Bursts expire on battle time, like the other effects, so pausing holds them and fast play shortens them.
+    private readonly List<(GpuParticles3D Node, float End)> _bursts = new();
+    private static readonly StringName ShipInverse = "ship_inverse";
+    private float _effectSpeed = 1f;
     private readonly List<Effect> _effects = new();
     private readonly List<string> _lines = new();
     private float _pending, _orbit = -2.2f, _pitch = 0.22f, _distance = ShipDistance;
@@ -54,11 +63,35 @@ public sealed partial class BattleView : HSplitContainer
         public required BattleShip Ship { get; init; }
         public required Node3D Node { get; init; }
         public required IReadOnlyList<Node3D> Guns { get; init; }
-        public required MeshInstance3D[] Fires { get; init; }
+        public required Node3D[] Fires { get; init; }
+        public required bool[] Burning { get; init; }
+        public required ShaderMaterial Scorch { get; init; }
+        public required float[] ScorchLevels { get; init; }
+        public Transform3D ShipInverse { get; set; }
+        public required float SternZ { get; init; }
+        public required bool[] GunWrecked { get; init; }
+        public required Node3D[] Smoke { get; init; }
+        public required MeshInstance3D Wake { get; init; }
+        public required GpuParticles3D BowWave { get; init; }
+        public required float BowZ { get; init; }
+        public float Travelled { get; set; }
+        public Vector3? Drawn { get; set; }
         public required Label3D Label { get; init; }
+        public required MeshInstance3D GunRing { get; init; }
+        /// <summary>Each gun's barrels with their resting transforms, raised to the range of the target.</summary>
+        public required (Node3D Node, Transform3D Resting)[][] Barrels { get; init; }
+        public required float[] Elevation { get; init; }
+        public required float[] WantedElevation { get; init; }
+        public float AimedAt = float.NegativeInfinity, LastDrawn;
+        /// <summary>Battle time each gun last fired and how far its barrels run back, in metres.</summary>
+        public required float[] FiredAt { get; init; }
+        public required float[] RecoilMeters { get; init; }
+        public required bool[] Recoiling { get; init; }
+        public required MeshInstance3D TorpedoRing { get; init; }
         public Vector3 FromPosition, ToPosition;
         public float FromHeading, ToHeading;
-        public int ShotsFired, HitsTaken;
+        public int ShotsFired, HitsTaken, HitsScored, TorpedoHitsScored;
+        public float DamageDealt;
     }
 
     private sealed class Effect
@@ -100,6 +133,18 @@ public sealed partial class BattleView : HSplitContainer
         _seed = new SpinBox { MinValue = 1, MaxValue = 999999, Value = 1 };
         setup.AddChild(_seed);
 
+        // Time of day, weather, wind and sea, as the game offers for a custom battle.
+        _conditionOptions = BattleConditionOptions.FromGameData(_data);
+        _stats = ShipStatTable.FromGameData(_data);
+        var light = new HBoxContainer();
+        skirmish.AddChild(light);
+        _daytime = ConditionPicker(light, "Time", BattleConditionOptions.Daytime, "day");
+        _weather = ConditionPicker(light, "Weather", BattleConditionOptions.Weather, "clear");
+        var sea = new HBoxContainer();
+        skirmish.AddChild(sea);
+        _wind = ConditionPicker(sea, "Wind", BattleConditionOptions.Wind, null);
+        _waves = ConditionPicker(sea, "Sea", BattleConditionOptions.Waves, null);
+
         var run = new HBoxContainer();
         left.AddChild(run);
         _start = new Button { Text = "Start battle" };
@@ -112,11 +157,25 @@ public sealed partial class BattleView : HSplitContainer
         run.AddChild(_speed);
         _follow = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         SetSkirmishFollowChoices();
-        _follow.ItemSelected += _ => _distance = ShipDistance;
+        _follow.ItemSelected += _ =>
+        {
+            _distance = ShipDistance;
+            // Orders go to the newly followed ship at once, so the controls must show its orders now.
+            if (_helm is not null) SyncOrders();
+        };
         run.AddChild(_follow);
 
+        BuildOrders(left);
+
         _resolve = new Button { Text = "Resolve remaining battle", Visible = false };
-        _resolve.Pressed += () => _resolving = _fleetBattle is { Result: null };
+        _resolve.Pressed += () =>
+        {
+            _resolving = _fleetBattle is { Result: null };
+            // Resolving hands the player's ships back to their captains, who fight on their own judgement.
+            if (_resolving && _sim is not null)
+                foreach (var ship in _sim.Ships.Where(s => s.Spec.Side == 0))
+                    (ship.ManualHelm, ship.HoldFire, ship.HoldTorpedoes, ship.OrderedTarget) = (false, false, false, null);
+        };
         left.AddChild(_resolve);
         _returnToFleet = new Button { Text = "Return to fleet", Visible = false, Disabled = true };
         _returnToFleet.Pressed += () =>
@@ -129,21 +188,74 @@ public sealed partial class BattleView : HSplitContainer
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
         left.AddChild(_log);
-        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom" });
+        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
 
         var container = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         container.GuiInput += OnViewInput;
         AddChild(container);
         var viewport = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible, OwnWorld3D = true };
         container.AddChild(viewport);
-        SeaScene.AddTo(viewport, 400000f, 1500f);
-        _camera = new Camera3D { Near = 2f, Far = 250000f, Position = new Vector3(0, 60, -400) };
+        _sea = SeaScene.AddTo(viewport, 3000000f, 1500f);
+        _camera = new Camera3D { Near = 2f, Far = 2000000f, Position = new Vector3(0, 60, -400) };
         viewport.AddChild(_camera);
         _world = new Node3D();
         viewport.AddChild(_world);
         _shells = AddSwarm(viewport, new SphereMesh { Radius = 1f, Height = 2f, RadialSegments = 8, Rings = 4 }, new Color(1f, 0.75f, 0.35f), MaxShells);
         _torpedoes = AddSwarm(viewport, new BoxMesh { Size = new Vector3(1.6f, 0.2f, 60f) }, new Color(0.75f, 0.85f, 0.9f), 64);
     }
+
+    private OptionButton ConditionPicker(Container parent, string label, string group, string? preferred)
+    {
+        parent.AddChild(new Label { Text = label });
+        var picker = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var options = _conditionOptions.In(group);
+        foreach (var option in options) picker.AddItem(option.Label);
+        int chosen = preferred is null ? -1 : options.ToList().FindIndex(o => string.Equals(o.SubName, preferred, StringComparison.OrdinalIgnoreCase));
+        if (options.Count > 0) picker.Select(Math.Max(0, chosen));
+        picker.Disabled = options.Count == 0;
+        parent.AddChild(picker);
+        return picker;
+    }
+
+    private BattleConditionOption? Chosen(OptionButton picker, string group) =>
+        _conditionOptions.In(group) is { Count: > 0 } options && picker.Selected >= 0 && picker.Selected < options.Count ? options[picker.Selected] : null;
+
+    /// <summary>Lighting, cloud and sea for the chosen conditions; with none chosen, a clear day.</summary>
+    private void ApplyLook(bool chosen)
+    {
+        if (!chosen)
+        {
+            _sea.SetLook(new SeaScene.Look());
+            return;
+        }
+        // Known entries map by name; entries a mod adds fall back to their place in the list, or to a middle value
+        // when the list has only one entry.
+        float Scale(OptionButton picker, string group, string[] known, float single)
+        {
+            string name = Chosen(picker, group)?.SubName.ToLowerInvariant() ?? "";
+            int index = Array.IndexOf(known, name);
+            if (index >= 0) return index / (float)(known.Length - 1);
+            return picker.ItemCount > 1 ? Math.Max(0, picker.Selected) / (float)(picker.ItemCount - 1) : single;
+        }
+        string time = Chosen(_daytime, BattleConditionOptions.Daytime)?.SubName.ToLowerInvariant() ?? "day";
+        // Named times of day get their own light; any other entry is lit as day.
+        var look = time switch
+        {
+            "morning" => new SeaScene.Look(SunElevation: 12f, SunEnergy: 1.9f, SunColor: new Color(1f, 0.85f, 0.7f)),
+            "evening" => new SeaScene.Look(SunElevation: 7f, SunEnergy: 1.7f, SunColor: new Color(1f, 0.7f, 0.5f), Night: 0.25f),
+            "night" => new SeaScene.Look(SunElevation: 35f, SunEnergy: 0.25f, SunColor: new Color(0.6f, 0.7f, 1f), Night: 1f),
+            _ => new SeaScene.Look(),
+        };
+        string weather = Chosen(_weather, BattleConditionOptions.Weather)?.SubName.ToLowerInvariant() ?? "";
+        float rain = weather switch { "rain" => 0.5f, "storm" => 1f, _ => 0f };
+        float overcast = Scale(_weather, BattleConditionOptions.Weather, new[] { "clear", "cloud", "overcast", "rain", "storm" }, 0f);
+        float waves = Scale(_waves, BattleConditionOptions.Waves, new[] { "none", "very_light", "light", "average", "heavy", "very_heavy" }, 0.4f);
+        _sea.SetLook(look with { Overcast = overcast, Waves = 0.5f + 1.5f * waves, Rain = rain });
+    }
+
+    private BattleConditions Conditions() => BattleConditionOptions.Conditions(
+        Chosen(_daytime, BattleConditionOptions.Daytime), Chosen(_weather, BattleConditionOptions.Weather),
+        Chosen(_wind, BattleConditionOptions.Wind), Chosen(_waves, BattleConditionOptions.Waves));
 
     private OptionButton HullPicker(Container parent, string label, string wanted)
     {
@@ -188,9 +300,31 @@ public sealed partial class BattleView : HSplitContainer
         _range.Value = rangeMeters;
         _seed.Value = seed;
         _follow.Selected = Math.Clamp(follow, 0, 2);
+        // --battle-conditions night,storm picks options by their sub-names in any condition group.
+        string[] cli = OS.GetCmdlineUserArgs();
+        int conditionsAt = Array.IndexOf(cli, "--battle-conditions");
+        if (conditionsAt >= 0 && conditionsAt + 1 < cli.Length)
+            foreach (string name in cli[conditionsAt + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                foreach (var (picker, group) in new[] { (_daytime, BattleConditionOptions.Daytime), (_weather, BattleConditionOptions.Weather), (_wind, BattleConditionOptions.Wind), (_waves, BattleConditionOptions.Waves) })
+                    if (_conditionOptions.Find(group, name) is { } option) picker.Select(_conditionOptions.In(group).ToList().IndexOf(option));
         Restart();
+        // --battle-keys D,D,S sends those keys through the normal input path once the battle is shown, to check the helm.
+        string[] args = OS.GetCmdlineUserArgs();
+        int keysAt = Array.IndexOf(args, "--battle-keys");
+        if (keysAt >= 0 && keysAt + 1 < args.Length)
+            foreach (string name in args[keysAt + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                if (name.Length == 1 && char.IsLetter(name[0]) && Enum.TryParse<Key>(name, ignoreCase: true, out var key))
+                {
+                    Input.ParseInputEvent(new InputEventKey { Keycode = key, Pressed = true });
+                    Input.ParseInputEvent(new InputEventKey { Keycode = key, Pressed = false });
+                }
+        // --battle-zoom 150 sets the camera's distance in metres, within the mouse wheel's range, for close screenshots.
+        int zoomAt = Array.IndexOf(args, "--battle-zoom");
+        if (zoomAt >= 0 && zoomAt + 1 < args.Length &&
+            float.TryParse(args[zoomAt + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float zoom) && float.IsFinite(zoom))
+            _distance = Math.Clamp(zoom, 80f, 30000f);
         _skipEffects = true;
-        while (_sim is not null && _sim.Time < Math.Min(seconds, MaxSkipSeconds)) Step();
+        while (_sim is { Winner: null } && _sim.Time < Math.Min(seconds, MaxSkipSeconds)) Step();
         _skipEffects = false;
         UpdateStatus();
     }
@@ -199,11 +333,13 @@ public sealed partial class BattleView : HSplitContainer
     {
         if (_fleetBattle is not null) return;
         ResetBattle();
+        _pause.SetPressedNoSignal(false);
         if (_first.Selected < 0 || _second.Selected < 0) return;
 
         try
         {
-            var sim = new BattleSimulation(_rules, (ulong)_seed.Value);
+            var sim = new BattleSimulation(_rules, (ulong)_seed.Value, Conditions());
+            ApplyLook(chosen: true);
             float range = (float)_range.Value;
             AddShip(sim, _hulls[_first.Selected], 0, 0f, 0f);
             AddShip(sim, _hulls[_second.Selected], 1, range, 0f);
@@ -212,7 +348,7 @@ public sealed partial class BattleView : HSplitContainer
         }
         catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or ArgumentException)
         {
-            foreach (Node child in _world.GetChildren()) child.QueueFree();
+            foreach (Node child in _world.GetChildren()) child.QueueFree(); _bursts.Clear();
             _ships.Clear();
             Log($"Cannot start the battle: {ex.Message}");
             GD.PushError($"Cannot start the battle: {ex.Message}");
@@ -237,6 +373,7 @@ public sealed partial class BattleView : HSplitContainer
         _sim = sim;
         _fleetBattle = encounter;
         _skirmishSetup.Hide();
+        ApplyLook(chosen: false);
         _start.Hide();
         _resolve.Show();
         _resolve.Disabled = false;
@@ -276,7 +413,7 @@ public sealed partial class BattleView : HSplitContainer
 
     private void ResetBattle()
     {
-        foreach (Node child in _world.GetChildren()) child.QueueFree();
+        foreach (Node child in _world.GetChildren()) child.QueueFree(); _bursts.Clear();
         _ships.Clear();
         _effects.Clear();
         _lines.Clear();
@@ -294,7 +431,8 @@ public sealed partial class BattleView : HSplitContainer
         var outfit = _outfitter.Outfit(hull, tonnage) ?? throw new System.IO.InvalidDataException($"Prefab '{hull.Model}' has no hull sections.");
         int year = OutfittedDesign.YearOf(hull);
         var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _catalog), DesignTech.ForYear(_data, year), _catalog, _params);
-        var spec = OutfittedDesign.ToBattleSpec(outfit, design, _catalog, TorpedoTech.ForYear(_data, year), side);
+        var spec = OutfittedDesign.WithDetection(OutfittedDesign.ToBattleSpec(outfit, design, _catalog, TorpedoTech.ForYear(_data, year), side),
+            outfit, design, _stats);
         var ship = sim.AddShip(spec, x, z, 0f, design.DesignSpeedKnots * 0.6f);
         AddVisual(ship, outfit);
     }
@@ -304,19 +442,35 @@ public sealed partial class BattleView : HSplitContainer
         var node = _renderer.Build(outfit, out var fittings);
         _world.AddChild(node);
         var nodes = fittings.ToDictionary(f => f.Fitting, f => f.Node, ReferenceEqualityComparer.Instance as IEqualityComparer<ShipFitting>);
+        float beam = ship.Spec.Beam;
+        // Applied before the effects are added, so only the ship's own meshes carry soot.
+        var scorch = ShipEffects.Scorch(Enumerable.Range(0, 10).Select(i => ship.Sections[i].CenterZ).ToArray());
+        ShipEffects.Overlay(node, scorch);
         var fires = Enumerable.Range(0, 10).Select(i =>
         {
-            var fire = new MeshInstance3D
-            {
-                Mesh = new SphereMesh { Radius = 1f, Height = 2f, RadialSegments = 12, Rings = 6 },
-                MaterialOverride = Glow(new Color(1f, 0.42f, 0.08f, 0.75f)),
-                Position = new Vector3(0f, outfit.HullModel.Max.Y * 0.45f, ship.Sections[i].CenterZ),
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-                Visible = false,
-            };
+            var fire = ShipEffects.Fire(beam * 0.5f);
+            fire.Position = new Vector3(0f, outfit.HullModel.Max.Y, ship.Sections[i].CenterZ);
             node.AddChild(fire);
+            ShipEffects.SetEmitting(fire, false);
             return fire;
         }).ToArray();
+        // Smoke rises from the top of every funnel.
+        var smoke = fittings.Where(f => f.Fitting.Role == FittingRole.Funnel).Select(f =>
+        {
+            var (min, max) = (f.Fitting.Model.Min, f.Fitting.Model.Max);
+            var puff = ShipEffects.FunnelSmoke(MathF.Max(2f, MathF.Min(max.X - min.X, max.Z - min.Z) * 0.8f));
+            puff.Position = new Vector3(-(min.X + max.X) * 0.5f, max.Y, (min.Z + max.Z) * 0.5f);
+            f.Node.AddChild(puff);
+            return (Node3D)puff;
+        }).ToArray();
+        // The wake lies on the sea rather than following the hull's trim and list, so it is placed in the world each frame.
+        var wake = ShipEffects.Wake(beam, 0f);
+        _world.AddChild(wake);
+        // Like the wake, the bow wave stays on the sea while the hull trims and lists.
+        var bowWave = ShipEffects.BowWave(beam);
+        _world.AddChild(bowWave);
+        ShipEffects.SetSpeed(node, _effectSpeed);
+        bowWave.SpeedScale = _effectSpeed;
         // Ships fight many kilometres apart, so mark them at a constant size on screen.
         var label = new Label3D
         {
@@ -331,7 +485,16 @@ public sealed partial class BattleView : HSplitContainer
             VerticalAlignment = VerticalAlignment.Bottom,
         };
         _world.AddChild(label);
-        var visual = new ShipVisual { Ship = ship, Node = node, Guns = OutfittedDesign.Guns(outfit, _catalog).Select(g => nodes[g.Fitting]).ToArray(), Fires = fires, Label = label };
+        // The tactical overview rings each ship with the reach of its guns and torpedoes.
+        var gunRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.7f, 0.9f, 1f, 0.7f) : new Color(1f, 0.55f, 0.45f, 0.7f));
+        var torpedoRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.5f, 1f, 0.75f, 0.5f) : new Color(1f, 0.8f, 0.4f, 0.5f));
+        _world.AddChild(gunRing);
+        _world.AddChild(torpedoRing);
+        var gunNodes = OutfittedDesign.Guns(outfit, _catalog).Select(g => nodes[g.Fitting]).ToArray();
+        var barrels = gunNodes.Select(g => g.FindChildren("*", nameof(MeshInstance3D), true, false).OfType<MeshInstance3D>()
+            .Where(m => m.HasMeta(ShipRenderer.PieceMeta) && m.GetMeta(ShipRenderer.PieceMeta).AsString().Contains("barrel", StringComparison.OrdinalIgnoreCase))
+            .Select(m => ((Node3D)m, m.Transform)).ToArray()).ToArray();
+        var visual = new ShipVisual { Barrels = barrels, Elevation = new float[gunNodes.Length], WantedElevation = new float[gunNodes.Length], FiredAt = Enumerable.Repeat(float.NegativeInfinity, gunNodes.Length).ToArray(), RecoilMeters = new float[gunNodes.Length], Recoiling = new bool[gunNodes.Length], GunRing = gunRing, TorpedoRing = torpedoRing, Ship = ship, Node = node, Guns = gunNodes, Fires = fires, Burning = new bool[fires.Length], Scorch = scorch, ScorchLevels = new float[10], GunWrecked = new bool[ship.Guns.Count], Smoke = smoke, Wake = wake, SternZ = outfit.HullModel.Min.Z + 2f, BowWave = bowWave, BowZ = outfit.HullModel.Max.Z - beam * 0.4f, Label = label };
         visual.FromPosition = visual.ToPosition = Place(ship.X, 0f, ship.Z);
         visual.FromHeading = visual.ToHeading = ship.Heading;
         _ships.Add(visual);
@@ -356,18 +519,21 @@ public sealed partial class BattleView : HSplitContainer
             _skipEffects = false;
             _pending = 0f;
         }
-        else if (!_pause.ButtonPressed && _fleetBattle?.Result is null)
+        // A decided skirmish stays frozen on its last moment, even if unpaused, rather than let the survivor sail off.
+        else if (!_pause.ButtonPressed && _fleetBattle?.Result is null && (_fleetBattle is not null || _sim.Winner is null))
         {
             _pending += (float)delta * Speeds[Math.Max(0, _speed.Selected)];
             for (int i = 0; _pending >= BattleSimulation.TickSeconds && i < MaxTicksPerFrame; i++)
             {
                 _pending -= BattleSimulation.TickSeconds;
                 Step();
-                if (_fleetBattle?.Result is not null) break;
+                // A decided skirmish pauses itself; stop here so no later tick moves the survivors.
+                if (_fleetBattle?.Result is not null || _pause.ButtonPressed) break;
             }
             _pending = MathF.Min(_pending, BattleSimulation.TickSeconds);
         }
-        DrawBattle(_resolving || _fleetBattle?.Result is not null ? 1f : _pending / BattleSimulation.TickSeconds);
+        bool settled = _resolving || _fleetBattle?.Result is not null || (_fleetBattle is null && _sim.Winner is not null);
+        DrawBattle(settled ? 1f : _pending / BattleSimulation.TickSeconds);
         _statusAge += delta;
         if (_statusAge > 0.25)
         {
@@ -394,7 +560,12 @@ public sealed partial class BattleView : HSplitContainer
             UpdateStatus();
         }
         else if (!over && _sim.Winner is { } winner)
+        {
             Log(winner < 0 ? "The battle is a draw." : $"{_ships[winner].Ship.Spec.Name} wins.");
+            // The battle is decided: hold the scene for the report rather than let the survivor sail off.
+            _pause.SetPressedNoSignal(true);
+            UpdateStatus();
+        }
     }
 
     private void Show(BattleEvent e)
@@ -402,20 +573,37 @@ public sealed partial class BattleView : HSplitContainer
         var at = Place(e.X, e.Y, e.Z);
         var visual = _ships.FirstOrDefault(v => v.Ship == e.Ship);
         string name = e.Ship?.Spec.Name ?? "";
+        // What happens aboard a ship out of sight is not shown or logged; hits on it still count for the report.
+        if (visual is not null && Unsighted(visual) && e.Kind is BattleEventKind.TorpedoLaunched or BattleEventKind.TorpedoDud
+                or BattleEventKind.TorpedoPremature or BattleEventKind.Detonation or BattleEventKind.GunDestroyed or BattleEventKind.Sunk)
+            return;
         switch (e.Kind)
         {
             case BattleEventKind.GunFired:
                 visual!.ShotsFired += e.Shots;
+                // An unseen ship's guns are not drawn, so its flashes do not give it away.
+                if (Unsighted(visual)) break;
                 var gun = visual.Guns[e.Index];
+                visual.FiredAt[e.Index] = Time;
+                visual.RecoilMeters[e.Index] = 0.08f * e.CaliberInch;
                 var bow = new Basis(Vector3.Up, -Mathf.DegToRad(e.Ship!.Heading + e.Ship.Guns[e.Index].Bearing));
-                AddEffect(at + bow * new Vector3(0f, gun.Position.Y - e.Y + 1.5f, 4f + e.CaliberInch), new Color(1f, 0.8f, 0.4f, 0.9f), e.CaliberInch * 0.5f, e.CaliberInch * 0.5f, 0.35f);
+                var muzzle = at + bow * new Vector3(0f, gun.Position.Y - e.Y + 1.5f, 4f + e.CaliberInch);
+                AddEffect(muzzle, new Color(1f, 0.8f, 0.4f, 0.9f), e.CaliberInch * 0.5f, e.CaliberInch * 0.5f, 0.35f);
+                AddBurst(ShipEffects.Burst.GunSmoke, muzzle, 1f + e.CaliberInch * 0.6f);
                 break;
             case BattleEventKind.Splash:
-                AddEffect(at, new Color(0.88f, 0.94f, 1f, 0.6f), 1.5f + e.CaliberInch * 0.4f, 8f + e.CaliberInch * 3.5f, 4f, column: true);
+                AddBurst(ShipEffects.Burst.Spray, at, 1.5f + e.CaliberInch * 0.5f);
                 break;
             case BattleEventKind.Hit:
                 visual!.HitsTaken++;
+                if (_ships.FirstOrDefault(v => v.Ship == e.Source) is { } gunner)
+                {
+                    gunner.HitsScored++;
+                    gunner.DamageDealt += e.Damage;
+                }
+                if (Unsighted(visual)) break;
                 AddEffect(at, new Color(1f, 0.5f, 0.15f, 0.9f), 3f + e.CaliberInch * 0.6f, 3f + e.CaliberInch * 0.6f, 1f);
+                AddBurst(ShipEffects.Burst.HitSmoke, at, 2f + e.CaliberInch * 0.5f);
                 if (e.Result is HitResult.Penetration or HitResult.OverPenetration && e.CaliberInch >= 8f)
                     Log($"{e.CaliberInch:F0}-inch shell {(e.Result == HitResult.Penetration ? "penetrates" : "passes through")} {name} ({e.Damage:N0} damage).");
                 break;
@@ -424,7 +612,14 @@ public sealed partial class BattleView : HSplitContainer
                 break;
             case BattleEventKind.TorpedoHit:
                 visual!.HitsTaken++;
+                if (_ships.FirstOrDefault(v => v.Ship == e.Source) is { } launcher)
+                {
+                    launcher.TorpedoHitsScored++;
+                    launcher.DamageDealt += e.Damage;
+                }
+                if (Unsighted(visual)) break;
                 AddEffect(at, new Color(0.9f, 0.95f, 1f, 0.9f), 14f, 70f, 6f, column: true);
+                AddBurst(ShipEffects.Burst.Spray, at, 14f);
                 Log($"Torpedo hits {name} ({e.Damage:N0} damage).");
                 break;
             case BattleEventKind.TorpedoDud:
@@ -453,6 +648,60 @@ public sealed partial class BattleView : HSplitContainer
         _log.Text = string.Join("\n", _lines);
     }
 
+    /// <summary>Soot follows each section column's worst damage, and wrecked guns blacken.</summary>
+    private static void UpdateDamage(ShipVisual v)
+    {
+        bool changed = false;
+        for (int i = 0; i < v.ScorchLevels.Length; i++)
+        {
+            float worst = 0f;
+            for (int section = i; section < v.Ship.Sections.Count; section += v.ScorchLevels.Length)
+                worst = MathF.Max(worst, v.Ship.Sections[section].DamageRatio);
+            // Light damage leaves a few marks; heavy damage blackens most of the column.
+            float level = Math.Clamp(worst * 0.65f, 0f, 0.65f);
+            if (MathF.Abs(level - v.ScorchLevels[i]) < 0.01f) continue;
+            v.ScorchLevels[i] = level;
+            changed = true;
+        }
+        if (changed) v.Scorch.SetShaderParameter("scorch", v.ScorchLevels);
+        var inverse = v.Node.GlobalTransform.AffineInverse();
+        if (inverse != v.ShipInverse)
+        {
+            v.ShipInverse = inverse;
+            v.Scorch.SetShaderParameter(ShipInverse, inverse);
+        }
+        for (int i = 0; i < v.GunWrecked.Length; i++)
+        {
+            if (v.GunWrecked[i] || !v.Ship.Guns[i].IsDestroyed) continue;
+            v.GunWrecked[i] = true;
+            ShipEffects.Overlay(v.Guns[i], Wreck);
+        }
+    }
+
+    private static readonly StandardMaterial3D Wreck = new()
+    {
+        AlbedoColor = new Color(0.03f, 0.028f, 0.025f, 0.85f),
+        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        Roughness = 1f,
+    };
+
+    private void AddBurst(ShipEffects.Burst kind, Vector3 at, float size)
+    {
+        if (_skipEffects) return;
+        if (_bursts.Count >= MaxBursts) DropBurst(0);
+        var burst = ShipEffects.MakeBurst(kind, size);
+        burst.Position = at;
+        burst.SpeedScale = _effectSpeed;
+        _world.AddChild(burst);
+        _bursts.Add((burst, Time + (float)ShipEffects.BurstLife(burst)));
+    }
+
+    private void DropBurst(int index)
+    {
+        _bursts[index].Node.QueueFree();
+        _bursts.RemoveAt(index);
+    }
+
     private void AddEffect(Vector3 at, Color color, float width, float height, float life, bool column = false)
     {
         if (_skipEffects) return;
@@ -477,24 +726,83 @@ public sealed partial class BattleView : HSplitContainer
     private void DrawBattle(float fraction)
     {
         float now = Time + (fraction - 1f) * BattleSimulation.TickSeconds;
+        // Particles run at the battle's speed and stand still while it is paused.
+        float effectSpeed = _pause.ButtonPressed || _fleetBattle?.Result is not null ? 0f : Speeds[Math.Max(0, _speed.Selected)];
+        bool speedChanged = effectSpeed != _effectSpeed;
+        _effectSpeed = effectSpeed;
+        for (int i = _bursts.Count - 1; i >= 0; i--)
+        {
+            if (now >= _bursts[i].End) DropBurst(i);
+            else if (speedChanged) _bursts[i].Node.SpeedScale = effectSpeed;
+        }
+        if (speedChanged)
+            foreach (var v in _ships)
+            {
+                foreach (var fire in v.Fires) ShipEffects.SetSpeed(fire, effectSpeed);
+                foreach (var funnel in v.Smoke) ShipEffects.SetSpeed(funnel, effectSpeed);
+                v.BowWave.SpeedScale = effectSpeed;
+            }
+        bool overview = _follow.Selected == _ships.Count;
         foreach (var v in _ships)
         {
             float turn = Mathf.Wrap(v.ToHeading - v.FromHeading, -180f, 180f);
             float heading = v.FromHeading + turn * fraction;
+            float flooded = v.Ship.FloodingRatio;
             float sinking = v.Ship.IsSunk ? Math.Clamp((now - v.Ship.SunkAt) / SinkSeconds, 0f, 1f) : 0f;
-            var position = v.FromPosition.Lerp(v.ToPosition, fraction) + Vector3.Down * (sinking * 45f + v.Ship.FloodingRatio * 2f);
-            v.Node.Transform = new Transform3D(new Basis(Vector3.Up, -Mathf.DegToRad(heading)) * new Basis(Vector3.Back, sinking * 0.6f), position);
-            v.Node.Visible = sinking < 1f;
-            v.Label.Visible = sinking < 1f;
+            var position = v.FromPosition.Lerp(v.ToPosition, fraction) + Vector3.Down * (sinking * 45f + flooded * v.Ship.Spec.Beam * 0.1f);
+            // Flooding settles the ship, trims it towards the wettest sections and lists it, slightly at first and
+            // markedly once it is badly holed.
+            float water = 0f, moment = 0f;
+            foreach (var section in v.Ship.Sections)
+            {
+                water += section.Water;
+                moment += section.Water * section.CenterZ;
+            }
+            float halfLength = MathF.Max(10f, MathF.Abs(v.Ship.Sections[9].CenterZ - v.Ship.Sections[0].CenterZ) * 0.5f);
+            float trim = water > 0f ? Math.Clamp(moment / water / halfLength, -1f, 1f) * v.Ship.FloodingRatio * Mathf.DegToRad(4f) : 0f;
+            float list = flooded * MathF.Sqrt(flooded) * Mathf.DegToRad(9f) * (v.Ship.Id % 2 == 0 ? 1f : -1f);
+            v.Node.Transform = new Transform3D(new Basis(Vector3.Up, -Mathf.DegToRad(heading)) * new Basis(Vector3.Right, trim)
+                * new Basis(Vector3.Back, sinking * 0.6f + list), position);
+            UpdateDamage(v);
+            // Enemy ships out of sight are not drawn, until the battle is over.
+            bool hidden = Unsighted(v);
+            bool ringed = overview && !v.Ship.IsSunk && !hidden;
+            Ring(v.GunRing, ringed ? v.Ship.GunRangeMeters : 0f);
+            Ring(v.TorpedoRing, ringed ? v.Ship.TorpedoRangeMeters : 0f);
+            void Ring(MeshInstance3D ring, float reach)
+            {
+                ring.Visible = reach > 0f;
+                if (ring.Visible) ring.Transform = new Transform3D(Basis.Identity.Scaled(new Vector3(reach, 1f, reach)), new Vector3(position.X, 1f, position.Z));
+            }
+            v.Node.Visible = sinking < 1f && !hidden;
+            v.Label.Visible = sinking < 1f && !hidden;
+            v.Wake.Visible = v.BowWave.Visible = !hidden;
             v.Label.Position = position + Vector3.Up * (45f + position.DistanceTo(_camera.Position) * 0.015f);
             for (int i = 0; i < v.Guns.Count; i++)
                 v.Guns[i].Basis = new Basis(Vector3.Up, -Mathf.DegToRad(v.Ship.Guns[i].Bearing));
+            ElevateBarrels(v, now);
+            bool afloat = !v.Ship.IsSunk;
             for (int i = 0; i < v.Fires.Length; i++)
             {
-                v.Fires[i].Visible = v.Ship.Sections[i].OnFire || v.Ship.Sections[i + 10].OnFire || v.Ship.Sections[i + 20].OnFire;
-                float flicker = 1f + 0.25f * MathF.Sin(now * 9f + i * 2.1f);
-                v.Fires[i].Scale = new Vector3(v.Ship.Spec.Beam * 0.16f, v.Ship.Spec.Beam * 0.3f * flicker, v.Ship.Spec.Beam * 0.16f);
+                bool burning = false;
+                for (int section = i; afloat && !burning && section < v.Ship.Sections.Count; section += v.Fires.Length)
+                    burning = v.Ship.Sections[section].OnFire;
+                if (burning == v.Burning[i]) continue;
+                v.Burning[i] = burning;
+                ShipEffects.SetEmitting(v.Fires[i], burning);
             }
+            float speed = v.Ship.SpeedKnots / MathF.Max(1f, v.Ship.Spec.MaxSpeedKnots);
+            if (v.Drawn is null)
+                foreach (var funnel in v.Smoke) ShipEffects.Prime((GpuParticles3D)funnel);
+            else
+                v.Travelled += (v.Node.Position - v.Drawn.Value).Length();
+            v.Drawn = v.Node.Position;
+            foreach (var funnel in v.Smoke) ShipEffects.SetEmitting(funnel, afloat, 0.35f + 0.65f * speed);
+            ShipEffects.UpdateWake(v.Wake, v.Travelled, afloat ? speed : 0f);
+            var level = new Basis(Vector3.Up, -Mathf.DegToRad(heading));
+            v.Wake.Transform = new Transform3D(level, new Vector3(position.X, 0.4f, position.Z) + level * new Vector3(0f, 0f, v.SternZ));
+            v.BowWave.Transform = new Transform3D(level, new Vector3(position.X, 0.5f, position.Z) + level * new Vector3(0f, 0f, v.BowZ));
+            ShipEffects.SetEmitting(v.BowWave, afloat && v.Ship.SpeedKnots > 3f, speed);
         }
 
         for (int i = _effects.Count - 1; i >= 0; i--)
@@ -512,25 +820,91 @@ public sealed partial class BattleView : HSplitContainer
             e.Node.Transparency = t * t;
         }
 
-        int count = Math.Min(MaxShells, _sim!.Shells.Count);
-        _shells.VisibleInstanceCount = count;
-        for (int i = 0; i < count; i++)
+        // Shells from a ship out of sight are not drawn, so their path does not lead back to it; only the splashes show.
+        _unsighted.Clear();
+        foreach (var v in _ships)
+            if (Unsighted(v)) _unsighted.Add(v.Ship);
+        int count = 0;
+        for (int i = 0; i < _sim!.Shells.Count && count < MaxShells; i++)
         {
+            if (_unsighted.Contains(_sim.Shells[i].From)) continue;
             var (x, y, z) = _sim.Shells[i].PositionAt(now);
             var at = Place(x, y, z);
             // Real shells would be invisible, so keep them a few pixels wide at any distance.
             float size = MathF.Max(0.5f, at.DistanceTo(_camera.Position) * 0.0016f);
-            _shells.SetInstanceTransform(i, new Transform3D(Basis.FromScale(Vector3.One * size), at));
+            _shells.SetInstanceTransform(count++, new Transform3D(Basis.FromScale(Vector3.One * size), at));
         }
-        count = Math.Min(_torpedoes.InstanceCount, _sim.TorpedoesInWater.Count);
-        _torpedoes.VisibleInstanceCount = count;
-        for (int i = 0; i < count; i++)
+        _shells.VisibleInstanceCount = count;
+        // An unseen ship's torpedoes show only once their wakes come near one of the player's ships.
+        count = 0;
+        for (int i = 0; i < _sim.TorpedoesInWater.Count && count < _torpedoes.InstanceCount; i++)
         {
             var t = _sim.TorpedoesInWater[i];
-            _torpedoes.SetInstanceTransform(i, new Transform3D(new Basis(Vector3.Up, -Mathf.DegToRad(t.Heading)), Place(t.X, 0.4f, t.Z)));
+            if (_unsighted.Contains(t.From) && !NearPlayer(t.X, t.Z, TorpedoSightingMeters)) continue;
+            _torpedoes.SetInstanceTransform(count++, new Transform3D(new Basis(Vector3.Up, -Mathf.DegToRad(t.Heading)), Place(t.X, 0.4f, t.Z)));
         }
+        _torpedoes.VisibleInstanceCount = count;
         MoveCamera(fraction);
     }
+
+    private readonly HashSet<BattleShip> _unsighted = new();
+    /// <summary>How close an unseen ship's torpedo must come to one of the player's ships to be seen. OpenUAD's own figure.</summary>
+    private const float TorpedoSightingMeters = 1000f;
+
+    private bool NearPlayer(float x, float z, float meters)
+    {
+        foreach (var v in _ships)
+        {
+            var s = v.Ship;
+            if (s.Spec.Side == 0 && !s.IsSunk && (s.X - x) * (s.X - x) + (s.Z - z) * (s.Z - z) < meters * meters) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Raises each working gun's barrels to the elevation its shell needs for the target's range, and lowers them to
+    /// rest with no target. The wanted angles are refreshed once a second of battle time; barrels move at a gun-laying rate.
+    /// </summary>
+    private void ElevateBarrels(ShipVisual v, float now)
+    {
+        const float DegreesPerSecond = 5f, RecoilSeconds = 1f;
+        if (now - v.AimedAt >= 1f || now < v.AimedAt)
+        {
+            v.AimedAt = now;
+            var target = v.Ship.Target;
+            float range = target is null ? 0f : BattleSimulation.Distance(v.Ship, target);
+            for (int i = 0; i < v.WantedElevation.Length; i++)
+            {
+                var gun = v.Ship.Guns[i];
+                v.WantedElevation[i] = target is null || gun.IsDestroyed || v.Ship.IsSunk ? 0f
+                    : _rules.Arc(gun.Spec.Gun, gun.Spec.Mark, ShellType.AP, range)?.LaunchDegrees ?? 0f;
+            }
+        }
+        // After a jump in battle time (a skip or fast resolve) the barrels are simply where they would have got to.
+        float elapsed = now - v.LastDrawn;
+        float step = elapsed > 1f ? 90f : Math.Max(0f, elapsed) * DegreesPerSecond;
+        v.LastDrawn = now;
+        for (int i = 0; i < v.Barrels.Length; i++)
+        {
+            float from = v.Elevation[i];
+            v.Elevation[i] = from + Math.Clamp(v.WantedElevation[i] - from, -step, step);
+            // Barrels run back sharply on firing and ease out to battery over a second.
+            float age = Math.Max(0f, now - v.FiredAt[i]);
+            float recoil = age < RecoilSeconds ? v.RecoilMeters[i] * (1f - age / RecoilSeconds) * (1f - age / RecoilSeconds) : 0f;
+            if (v.Elevation[i] == from && recoil == 0f && !v.Recoiling[i]) continue;
+            v.Recoiling[i] = recoil > 0f;
+            var lift = new Basis(Vector3.Right, -Mathf.DegToRad(v.Elevation[i]));
+            foreach (var (node, rest) in v.Barrels[i])
+            {
+                var basis = rest.Basis * lift;
+                node.Transform = new Transform3D(basis, rest.Origin - basis.Z.Normalized() * recoil);
+            }
+        }
+    }
+
+    /// <summary>An enemy ship the player's side has not sighted, while the battle goes on.</summary>
+    private bool Unsighted(ShipVisual v) =>
+        v.Ship.Spec.Side != 0 && !v.Ship.Spotted && _sim is { Winner: null } && _fleetBattle?.Result is null;
 
     private void MoveCamera(float fraction)
     {
@@ -539,16 +913,27 @@ public sealed partial class BattleView : HSplitContainer
         int opponent = _ships.FindIndex(s => s.Ship.Spec.Side == 1);
         bool overview = _follow.Selected == _ships.Count;
         int followed = overview ? 0 : Math.Clamp(_follow.Selected, 0, _ships.Count - 1);
-        var focus = overview ? (At(0) + At(opponent)) * 0.5f : At(followed) + Vector3.Up * 12f;
+        // An unsighted enemy gives nothing away: the camera neither follows it nor lines up on it.
+        bool sighted = !Unsighted(_ships[opponent]);
+        if (Unsighted(_ships[followed])) followed = 0;
+        var focus = overview ? (sighted ? (At(0) + At(opponent)) * 0.5f : At(0)) : At(followed) + Vector3.Up * 12f;
         float pitch = overview ? MathF.Max(0.6f, _pitch) : _pitch;
-        // Orbit relative to the line between the ships, so the enemy stays in the background.
-        var line = _ships[followed].Ship.Spec.Side == 1 ? At(0) - At(followed) : At(opponent) - At(followed);
+        // Orbit relative to the line between the ships, so the enemy stays in the background; with the enemy out of
+        // sight (or the ships on top of each other), along the player's own heading instead.
+        float heading = Mathf.DegToRad(_ships[0].Ship.Heading);
+        var ahead = Place(MathF.Sin(heading), 0f, MathF.Cos(heading)) * 6000f;
+        var line = !sighted ? ahead : _ships[followed].Ship.Spec.Side == 1 ? At(0) - At(followed) : At(opponent) - At(followed);
+        if (line.LengthSquared() < 1f) line = ahead;
         float angle = MathF.Atan2(line.X, line.Z) + MathF.PI + 2.2f + _orbit + 0.35f;
         // The overview keeps both ships in sight, however far apart they are.
         float distance = overview ? line.Length() * 1.3f * _distance / ShipDistance : _distance;
         var offset = new Vector3(MathF.Sin(angle) * MathF.Cos(pitch), MathF.Sin(pitch), MathF.Cos(angle) * MathF.Cos(pitch)) * distance;
         _camera.Position = focus + offset;
+        // A far zoom-out must still reach both ships.
+        _camera.Far = MathF.Max(2000000f, distance + line.Length() + 50000f);
         _camera.LookAt(focus, Vector3.Up);
+        // The sea follows the camera so its edge never shows; the shader samples world space, so waves stay put.
+        _sea.Follow(_camera.Position);
     }
 
     private void OnViewInput(InputEvent input)
@@ -571,26 +956,193 @@ public sealed partial class BattleView : HSplitContainer
         }
     }
 
+    private static readonly (string Name, float Fraction)[] SpeedOrders =
+        { ("Stop", 0f), ("Slow", 0.25f), ("Half", 0.5f), ("3/4", 0.75f), ("Full", 1f) };
+
+    private CheckButton _helm = null!;
+    private CheckBox _holdFire = null!, _holdTorpedoes = null!;
+    private OptionButton _speedOrder = null!, _targetOrder = null!;
+    private readonly List<BattleShip> _targetChoices = new();
+
+    /// <summary>Course, speed and target orders for the player's ship, as in the game's battle controls.</summary>
+    private void BuildOrders(Container parent)
+    {
+        var orders = new HBoxContainer();
+        parent.AddChild(orders);
+        _helm = new CheckButton { Text = "Manual helm", TooltipText = "Steer this ship yourself (A/D to turn, W/S for speed)." };
+        _helm.Toggled += on => Order(ship =>
+        {
+            if (on) TakeHelm(ship);
+            else ship.ManualHelm = false;
+        });
+        orders.AddChild(_helm);
+        var port = new Button { Text = "◀", TooltipText = "Turn 15° to port (A)" };
+        port.Pressed += () => Turn(-15f);
+        orders.AddChild(port);
+        _speedOrder = new OptionButton();
+        foreach (var (name, _) in SpeedOrders) _speedOrder.AddItem(name);
+        _speedOrder.Select(SpeedOrders.Length - 1);
+        _speedOrder.ItemSelected += index => SetSpeedOrder((int)index);
+        orders.AddChild(_speedOrder);
+        var starboard = new Button { Text = "▶", TooltipText = "Turn 15° to starboard (D)" };
+        starboard.Pressed += () => Turn(15f);
+        orders.AddChild(starboard);
+        // The target gets its own row so ship names fit.
+        var targeting = new HBoxContainer();
+        parent.AddChild(targeting);
+        targeting.AddChild(new Label { Text = "Target" });
+        _targetOrder = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _targetOrder.ItemSelected += index => Order(ship => ship.OrderedTarget = index <= 0 || index > _targetChoices.Count ? null : _targetChoices[(int)index - 1]);
+        targeting.AddChild(_targetOrder);
+        var fire = new HBoxContainer();
+        parent.AddChild(fire);
+        _holdFire = new CheckBox { Text = "Hold fire", TooltipText = "Stop the guns firing (F). They keep tracking the target." };
+        _holdFire.Toggled += on => Order(ship => ship.HoldFire = on);
+        fire.AddChild(_holdFire);
+        _holdTorpedoes = new CheckBox { Text = "Hold torpedoes", TooltipText = "Keep the torpedo tubes from launching (T)." };
+        _holdTorpedoes.Toggled += on => Order(ship => ship.HoldTorpedoes = on);
+        fire.AddChild(_holdTorpedoes);
+    }
+
+    /// <summary>The ship orders go to: the followed ship if it is the player's, otherwise the player's first ship afloat.</summary>
+    private BattleShip? Commanded()
+    {
+        if (_sim is null) return null;
+        if (_follow.Selected >= 0 && _follow.Selected < _ships.Count && _ships[_follow.Selected].Ship is { IsSunk: false, Spec.Side: 0 } followed)
+            return followed;
+        return _ships.Select(v => v.Ship).FirstOrDefault(s => s is { IsSunk: false, Spec.Side: 0 });
+    }
+
+    private void Order(Action<BattleShip> order)
+    {
+        if (Commanded() is { } ship) order(ship);
+        SyncOrders();
+    }
+
+    private void TakeHelm(BattleShip ship)
+    {
+        // Taking the wheel starts from where the ship is going now.
+        if (ship.ManualHelm) return;
+        ship.ManualHelm = true;
+        ship.OrderedHeading = ship.Heading;
+        ship.OrderedSpeedKnots = ship.SpeedKnots;
+    }
+
+    private void Turn(float degrees) => Order(ship =>
+    {
+        TakeHelm(ship);
+        ship.OrderedHeading = (ship.OrderedHeading + degrees + 360f) % 360f;
+    });
+
+    private void StepSpeed(int step)
+    {
+        if (Commanded() is { } ship) SetSpeedOrder(NearestSpeedOrder(ship) + step);
+    }
+
+    private static int NearestSpeedOrder(BattleShip ship)
+    {
+        float fraction = ship.OrderedSpeedKnots / MathF.Max(1f, ship.Spec.MaxSpeedKnots);
+        int nearest = 0;
+        for (int i = 1; i < SpeedOrders.Length; i++)
+            if (MathF.Abs(SpeedOrders[i].Fraction - fraction) < MathF.Abs(SpeedOrders[nearest].Fraction - fraction)) nearest = i;
+        return nearest;
+    }
+
+    private void SetSpeedOrder(int index) => Order(ship =>
+    {
+        TakeHelm(ship);
+        ship.OrderedSpeedKnots = ship.Spec.MaxSpeedKnots * SpeedOrders[Math.Clamp(index, 0, SpeedOrders.Length - 1)].Fraction;
+    });
+
+    public override void _ExitTree() => ShipEffects.ReleaseBurstTemplates();
+
+    public override void _UnhandledKeyInput(InputEvent input)
+    {
+        if (!IsVisibleInTree() || _sim is null || input is not InputEventKey { Pressed: true, Echo: false } key) return;
+        switch (key.Keycode)
+        {
+            case Key.A: Turn(-15f); break;
+            case Key.D: Turn(15f); break;
+            case Key.W: StepSpeed(1); break;
+            case Key.S: StepSpeed(-1); break;
+            case Key.F: _holdFire.ButtonPressed = !_holdFire.ButtonPressed; break;
+            case Key.T: _holdTorpedoes.ButtonPressed = !_holdTorpedoes.ButtonPressed; break;
+            default: return;
+        }
+        GetViewport().SetInputAsHandled();
+    }
+
+    /// <summary>Shows the commanded ship's present orders without firing the controls' signals.</summary>
+    private void SyncOrders()
+    {
+        var ship = Commanded();
+        _helm.SetPressedNoSignal(ship?.ManualHelm ?? false);
+        _holdFire.SetPressedNoSignal(ship?.HoldFire ?? false);
+        _holdTorpedoes.SetPressedNoSignal(ship?.HoldTorpedoes ?? false);
+        if (ship is not null) _speedOrder.Select(NearestSpeedOrder(ship));
+        // Only ships in sight can be named as targets; an existing order stands until it is changed.
+        var enemies = _ships.Where(v => !v.Ship.IsSunk && v.Ship.Spec.Side != 0 && !Unsighted(v)).Select(v => v.Ship).ToList();
+        if (_targetOrder.ItemCount == 0 || !enemies.SequenceEqual(_targetChoices))
+        {
+            _targetChoices.Clear();
+            _targetChoices.AddRange(enemies);
+            _targetOrder.Clear();
+            _targetOrder.AddItem("Nearest enemy (automatic)");
+            foreach (var enemy in enemies) _targetOrder.AddItem(enemy.Spec.Name);
+        }
+        int chosen = ship?.OrderedTarget is { } target ? _targetChoices.IndexOf(target) + 1 : 0;
+        _targetOrder.Select(Math.Max(0, chosen));
+    }
+
     private void UpdateStatus()
     {
+        SyncOrders();
         if (_sim is null || _ships.Count < 2)
         {
             _status.Text = "Pick two ships and start the battle.";
             return;
         }
         var opponent = _ships.First(v => v.Ship.Spec.Side == 1);
-        var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, distance {BattleSimulation.Distance(_ships[0].Ship, opponent.Ship):N0} m" };
-        if (_fleetBattle?.Result is { } result)
-            lines.Add(result.Winner < 0 ? "Battle ended in a draw." : result.Winner == 0 ? "Your fleet won." : "The opposing fleet won.");
+        string range = Unsighted(_ships.First(v => v.Ship == opponent.Ship)) ? "enemy not in sight" : $"distance {BattleSimulation.Distance(_ships[0].Ship, opponent.Ship):N0} m";
+        var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, {range}" };
         foreach (var v in _ships)
         {
             var s = v.Ship;
+            if (Unsighted(v))
+            {
+                lines.Add("");
+                lines.Add($"{s.Spec.Name}: not in sight");
+                continue;
+            }
             int main = s.Guns.Count(g => g.Spec.IsMain), working = s.Guns.Count(g => g.Spec.IsMain && !g.IsDestroyed);
             lines.Add("");
             lines.Add($"{s.Spec.Name} ({s.Spec.Tonnage:N0} t, belt {s.Spec.Armor.BeltInches:F1} in){(s.IsSunk ? $": sunk by {s.SinkReason}" : "")}");
             lines.Add($"  Damage {s.StructureRatio:P0}, flooding {s.FloodingRatio:P0}, sections on fire {s.Sections.Count(x => x.OnFire)} of {s.Sections.Count}");
-            lines.Add($"  {s.SpeedKnots:F0} kn, main turrets {working} of {main}, aim {s.AimProgress:P0}");
+            lines.Add($"  {s.SpeedKnots:F0} kn heading {s.Heading:F0}°, main turrets {working} of {main}, aim {s.AimProgress:P0}");
+            if ((s.HoldFire || s.HoldTorpedoes) && !s.IsSunk)
+                lines.Add("  Holding " + (s.HoldFire && s.HoldTorpedoes ? "guns and torpedoes" : s.HoldFire ? "gunfire" : "torpedoes"));
+            if (s.ManualHelm && !s.IsSunk) lines.Add($"  Helm: steer {s.OrderedHeading:F0}° at {s.OrderedSpeedKnots:F0} kn{(s.OrderedTarget is { } t ? $", engage {t.Spec.Name}" : "")}");
             lines.Add($"  {v.ShotsFired} shells fired, {v.HitsTaken} hits taken");
+        }
+        // A fleet battle can also end on time, decided on points rather than by a sinking.
+        if ((_fleetBattle is null ? _sim.Winner : _fleetBattle.Result?.Winner) is { } outcome)
+        {
+            // The after-action report: who won, and how each ship fought and fared.
+            string verdict = _fleetBattle is null
+                ? outcome < 0 ? "The battle is a draw." : outcome == 0 ? "Victory." : "Defeat."
+                : outcome < 0 ? "Battle ended in a draw." : outcome == 0 ? "Your fleet won." : "The opposing fleet won.";
+            var report = new List<string> { verdict, "", "Battle report" };
+            foreach (var v in _ships)
+            {
+                var s = v.Ship;
+                string fate = s.IsSunk ? "sunk" : $"afloat, {s.StructureRatio:P0} damaged";
+                string accuracy = v.ShotsFired > 0 ? $" ({(float)v.HitsScored / v.ShotsFired:P1})" : "";
+                string torpedoes = v.TorpedoHitsScored > 0 ? $", {v.TorpedoHitsScored} torpedo hits" : "";
+                report.Add($"  {s.Spec.Name}: {fate}");
+                report.Add($"    {v.HitsScored} hits from {v.ShotsFired} shells{accuracy}{torpedoes}, {v.DamageDealt:N0} damage dealt");
+            }
+            // The report leads, ahead of the running details.
+            lines.InsertRange(1, report);
         }
         var scroll = _status.GetVScrollBar();
         double position = scroll.Value;

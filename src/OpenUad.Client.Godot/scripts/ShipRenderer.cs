@@ -110,12 +110,18 @@ void fragment() {
         return root;
     }
 
+    /// <summary>Metadata key holding a piece's node name in the source model.</summary>
+    public const string PieceMeta = "piece";
+
     public void AddPieces(Node3D parent, ShipModel model)
     {
         foreach (var piece in model.Pieces)
         {
-            if (GetMesh(piece) is { } mesh)
-                parent.AddChild(new MeshInstance3D { Mesh = mesh, Transform = ToGodot(piece.World) });
+            if (GetMesh(piece) is not { } mesh) continue;
+            var instance = new MeshInstance3D { Mesh = mesh, Transform = ToGodot(piece.World) };
+            // The model's own node name, so a battle can find parts such as barrels to move.
+            instance.SetMeta(PieceMeta, piece.NodeName);
+            parent.AddChild(instance);
         }
     }
 

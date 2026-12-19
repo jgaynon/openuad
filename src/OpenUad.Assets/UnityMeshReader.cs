@@ -147,11 +147,6 @@ public static class UnityMeshReader
         // m_MeshCompression, m_IsReadable, m_KeepVertices, m_KeepIndices
         byte meshCompression = buf[pos++];
         pos += 3; // isReadable, keepVertices, keepIndices (4 bytes total, already aligned)
-        if (meshCompression != 0)
-        {
-            throw new NotSupportedException($"Compressed Unity mesh '{name}' (mode {meshCompression}) is not yet supported.");
-        }
-
         // m_IndexFormat (0 = UInt16, 1 = UInt32) + m_IndexBuffer
         int indexFormat = ReadI32();
         int indexByteLen = ReadI32();
@@ -205,6 +200,14 @@ public static class UnityMeshReader
         }
 
         int vdataLen = ReadI32();
+        if (meshCompression != 0)
+        {
+            // Compressed meshes keep their vertices and triangles in bit-packed arrays after the (empty) vertex data.
+            if (vdataLen < 0 || pos + (long)vdataLen > buf.Length) throw new InvalidDataException($"Invalid vertex data length in '{name}'.");
+            pos += vdataLen;
+            Align4();
+            return ReadCompressed(buf, pos, name, rawSubs, indexFormat == 0 ? 2 : 4);
+        }
         byte[] vdata;
         if (vdataLen > 0)
         {
@@ -329,6 +332,157 @@ public static class UnityMeshReader
         2 => data[offset] / 255f,
         _ => 0f,
     };
+
+    /// <summary>
+    /// Unity's compressed mesh: each array is quantized to a few bits per value between a start and a range.
+    /// Normals keep X and Y and a separate sign bit for Z.
+    /// </summary>
+    private static UnityMeshData ReadCompressed(byte[] buf, int pos, string name,
+        (uint FirstByte, int IndexCount, int Topology, int BaseVertex)[] rawSubs, int indexSize)
+    {
+        var reader = new PackedReader(buf, pos);
+        var positions = reader.Floats();
+        var uv = reader.Floats();
+        var normalXy = reader.Floats();
+        reader.Floats(); // tangents
+        reader.Ints(); // bone weights
+        var normalSigns = reader.Ints();
+        reader.Ints(); // tangent signs
+        reader.Floats(); // colours
+        reader.Ints(); // bone indices
+        var triangles = reader.Ints();
+        uint uvInfo = reader.U32();
+
+        if (positions.Count % 3 != 0) throw new InvalidDataException($"Mesh '{name}' has {positions.Count} packed position values.");
+        int vertexCount = positions.Count / 3;
+        var vertices = new Vec3[vertexCount];
+        var p = positions.Unpack();
+        for (int v = 0; v < vertexCount; v++) vertices[v] = new Vec3(p[3 * v], p[3 * v + 1], p[3 * v + 2]);
+
+        var normals = Array.Empty<Vec3>();
+        if (normalXy.Count == vertexCount * 2 && normalSigns.Count == vertexCount)
+        {
+            var xy = normalXy.Unpack();
+            var signs = normalSigns.Unpack();
+            normals = new Vec3[vertexCount];
+            for (int v = 0; v < vertexCount; v++)
+            {
+                float x = xy[2 * v], y = xy[2 * v + 1], z = MathF.Sqrt(MathF.Max(0f, 1f - x * x - y * y));
+                normals[v] = new Vec3(x, y, signs[v] == 0 ? -z : z);
+            }
+        }
+
+        // The first texture channel comes first. A zero info word means the older layout of two floats per channel.
+        Vec2[]? uvs = null;
+        bool firstUvPresent = uvInfo == 0 ? uv.Count >= vertexCount * 2 : (uvInfo & 4) != 0;
+        int firstUvDims = uvInfo == 0 ? 2 : (int)(uvInfo & 3) + 1;
+        if (vertexCount > 0 && firstUvPresent && firstUvDims >= 2 && uv.Count >= vertexCount * firstUvDims)
+        {
+            var values = uv.Unpack(vertexCount * firstUvDims);
+            uvs = new Vec2[vertexCount];
+            for (int v = 0; v < vertexCount; v++) uvs[v] = new Vec2(values[firstUvDims * v], values[firstUvDims * v + 1]);
+        }
+
+        // Each triangle submesh is copied out and rebased on its own, so overlapping ranges cannot stack base vertices and
+        // packed indices no submesh draws never reach the caller.
+        int[] packed = triangles.Unpack();
+        var indices = new List<int>(packed.Length);
+        var subMeshes = new UnitySubMesh[rawSubs.Length];
+        for (int i = 0; i < rawSubs.Length; i++)
+        {
+            var (firstByte, count, topology, baseVertex) = rawSubs[i];
+            if (topology != 0) continue;
+            long start = firstByte / indexSize;
+            if (count < 0 || count % 3 != 0 || start + count > packed.Length)
+                throw new InvalidDataException($"Mesh '{name}' submesh {i} spans indices {start}+{count} of {packed.Length}.");
+            subMeshes[i] = new UnitySubMesh(indices.Count, count);
+            for (long k = start; k < start + count; k++)
+            {
+                long index = (long)packed[k] + baseVertex;
+                if (index < 0 || index >= vertexCount) throw new InvalidDataException($"Mesh '{name}' uses vertex {index} of {vertexCount}.");
+                indices.Add((int)index);
+            }
+        }
+        return new UnityMeshData(name, vertices, normals, indices.ToArray(), uvs, subMeshes);
+    }
+
+    /// <summary>Reads Unity <c>PackedBitVector</c>s: values stored least significant bit first, each <c>BitSize</c> bits wide.</summary>
+    private sealed class PackedReader(byte[] buf, int pos)
+    {
+        private const int MaxItems = 16 * 1024 * 1024;
+
+        public uint U32()
+        {
+            uint v = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(pos, 4));
+            pos += 4;
+            return v;
+        }
+
+        private (int Count, byte[] Data, int Bits) Vector(bool floats, out float start, out float range)
+        {
+            uint count = U32();
+            start = range = 0f;
+            if (floats)
+            {
+                range = BitConverter.UInt32BitsToSingle(U32());
+                start = BitConverter.UInt32BitsToSingle(U32());
+            }
+            int length = (int)U32();
+            if (count > MaxItems || length < 0 || pos + (long)length > buf.Length) throw new InvalidDataException("Invalid packed mesh array.");
+            byte[] data = buf.AsSpan(pos, length).ToArray();
+            pos = (pos + length + 3) & ~3;
+            if (pos >= buf.Length) throw new InvalidDataException("Invalid packed mesh array.");
+            int bits = buf[pos++];
+            pos = (pos + 3) & ~3;
+            if (bits > 32 || (long)count * bits > (long)length * 8) throw new InvalidDataException("Packed mesh array is shorter than declared.");
+            return ((int)count, data, bits);
+        }
+
+        public PackedFloats Floats()
+        {
+            var (count, data, bits) = Vector(true, out float start, out float range);
+            return new PackedFloats(count, data, bits, start, range);
+        }
+
+        public PackedInts Ints()
+        {
+            var (count, data, bits) = Vector(false, out _, out _);
+            return new PackedInts(count, data, bits);
+        }
+    }
+
+    private static uint Bits(byte[] data, long bitIndex, int bits)
+    {
+        ulong value = 0;
+        for (int b = 0; b < bits; b++)
+        {
+            long at = bitIndex + b;
+            value |= (ulong)((data[at >> 3] >> (int)(at & 7)) & 1) << b;
+        }
+        return (uint)value;
+    }
+
+    private readonly record struct PackedFloats(int Count, byte[] Data, int BitSize, float Start, float Range)
+    {
+        public float[] Unpack(int? count = null)
+        {
+            int n = count ?? Count;
+            var values = new float[n];
+            double scale = BitSize == 0 ? 0 : Range / (Math.Pow(2, BitSize) - 1);
+            for (int i = 0; i < n; i++) values[i] = (float)(Start + Bits(Data, (long)i * BitSize, BitSize) * scale);
+            return values;
+        }
+    }
+
+    private readonly record struct PackedInts(int Count, byte[] Data, int BitSize)
+    {
+        public int[] Unpack()
+        {
+            var values = new int[Count];
+            for (int i = 0; i < Count; i++) values[i] = (int)Bits(Data, (long)i * BitSize, BitSize);
+            return values;
+        }
+    }
 
     private static byte[]? TryReadExternalStream(ReadOnlySpan<byte> tail, string? assetsDirectory)
     {
