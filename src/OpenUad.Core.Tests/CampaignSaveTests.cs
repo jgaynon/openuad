@@ -25,6 +25,7 @@ internal static class CampaignSaveTests
         yield return ("Technology type gates use the completed effect and campaign availability", TechnologyTypeGate);
         yield return ("Imported research starts the earliest eligible project after the monthly update", ImportedResearchQueue);
         yield return ("Vanilla province import uses the table base and saved growth and losses", ProvincePopulation);
+        yield return ("A minor ally adds a tenth of its province income to the major's budget", MinorAllyIncome);
         yield return ("A real campaign save decodes into campaign state and ranks like ours", RealSave);
     }
 
@@ -222,6 +223,63 @@ internal static class CampaignSaveTests
             "the saved province membership binds the port to its sea area and retains the area center");
         Assert(MathF.Abs(simulation.Nations.Single().ImportedConstructionCapacity.GetValueOrDefault() - 1231.2f) < 0.001f,
             "construction capacity combines the rounded shipyard and home port contribution");
+    }
+
+    private static void MinorAllyIncome()
+    {
+        var players = UadCsvParser.ParseVanilla("players",
+            "@name,nameUi,nation_base_income\na,North,0\nm,Minor,5000000\nb,Other,0\n"u8.ToArray(), "synthetic players");
+        var provinces = UadCsvParser.ParseVanilla("provinces",
+            "@name,controller,population,type,development\np,a,1000,home,2\nq,m,1000,home,3\nr,b,1000,home,4\n"u8.ToArray(),
+            "synthetic provinces");
+        var governments = UadCsvParser.ParseVanilla("governmentMod",
+            "@name,RegionDevelopmentMod,NavalBudgetMod,MilitaryPowerMod\nAbsoluteMonarchy,1,1,1\nNationalistsParty,2,1,1\n"u8.ToArray(),
+            "synthetic governments");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable>
+            { ["players"] = players, ["provinces"] = provinces, ["governmentMod"] = governments },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        double Income(bool allied, string id)
+        {
+            var fields = new object?[35];
+            fields[9] = new List<object?>
+            {
+                new List<object?> { null, "p", "a", null, null, 0f, 0f, 0f, 0f },
+                new List<object?> { null, "q", "m", null, null, 0f, 0f, 0f, 0f },
+                new List<object?> { null, "r", "b", null, null, 0f, 0f, 0f, 0f }
+            };
+            List<object?> Nation(string name, bool major, int government)
+            {
+                var row = Enumerable.Repeat<object?>(null, 60).ToList();
+                row[1] = name;
+                row[4] = major;
+                row[10] = government;
+                row[11] = 0;
+                return row;
+            }
+            fields[6] = new List<object?> { Nation("a", true, 0), Nation("m", false, 2), Nation("b", true, 0) };
+            if (allied)
+            {
+                // A repeated row, a self-alliance and an alliance with another major add nothing more.
+                fields[16] = new List<object?>
+                {
+                    new List<object?> { null, "a", "m", null, 0 }, new List<object?> { null, "a", "m", null, 0 },
+                    new List<object?> { null, "a", "a", null, 0 }, new List<object?> { null, "a", "b", null, 0 },
+                    new List<object?> { null, "m", "a", null, 0 }
+                };
+            }
+            var summary = new CampaignSaveSummary("none", fields.Length, 53, null, 1925,
+                null, 0, false, false, 0, null, fields);
+            var simulation = CampaignFactory.FromSave(CampaignSave.Read(summary), data, humanPlayerId: "a");
+            return simulation.Nations.Single(n => n.Id == id).ImportedAnnualIncomeEstimate ?? 0;
+        }
+        // 1925 is halfway to the formula ceiling, so the default year scale is 1 + 3 × 0.5.
+        const double yearScale = 2.5;
+        double minorProvinces = 3 * 1_000_000.0 * 2 * yearScale;
+        Assert(Math.Abs(Income(true, "m") - Income(false, "m")) < 1e-6, "the minor's own income is unchanged");
+        Assert(Math.Abs(Income(true, "b") - Income(false, "b")) < 1e-6, "an unrelated major is unchanged");
+        double gain = Income(true, "a") - Income(false, "a");
+        Assert(Math.Abs(gain - 0.1 * minorProvinces * yearScale) < minorProvinces * 1e-6,
+            "the major gains a tenth of the minor's province income, inside the year scale");
     }
 
     private static void RelationFlags()

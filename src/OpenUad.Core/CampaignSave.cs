@@ -133,6 +133,8 @@ public sealed record SavedCampaign(int StartYear, int Turn, IReadOnlyList<SavedN
     public IReadOnlyList<SavedPort> Ports { get; init; } = Array.Empty<SavedPort>();
     public IReadOnlyList<SavedSeaArea> SeaAreas { get; init; } = Array.Empty<SavedSeaArea>();
     public IReadOnlyDictionary<string, int> TechnologyYearOffsets { get; init; } = new Dictionary<string, int>();
+    /// <summary>Alliances between a major power and a minor nation, as (major, minor) pairs.</summary>
+    public IReadOnlyList<(string Major, string Minor)> MinorAlliances { get; init; } = Array.Empty<(string, string)>();
 }
 
 /// <summary>
@@ -147,7 +149,22 @@ public static class CampaignSave
     private const int TechnologiesIndex = 37;
 
     /// <summary>The players and provinces arrays in the campaign store.</summary>
-    private const int PlayersIndex = 6, ProvincesIndex = 9, ShipsIndex = 13, RelationsIndex = 15;
+    private const int PlayersIndex = 6, ProvincesIndex = 9, ShipsIndex = 13, RelationsIndex = 15, MinorAlliancesIndex = 16;
+
+    private static IReadOnlyList<(string Major, string Minor)> ReadMinorAlliances(IReadOnlyList<object?> root)
+    {
+        var alliances = new List<(string, string)>();
+        if (root.Count > MinorAlliancesIndex && root[MinorAlliancesIndex] is List<object?> rows)
+        {
+            foreach (var entry in rows)
+            {
+                if (entry is List<object?> row && At(row, 1) is string major && At(row, 2) is string minor &&
+                    major.Length > 0 && minor.Length > 0)
+                    alliances.Add((major, minor));
+            }
+        }
+        return alliances;
+    }
 
     public static SavedCampaign Read(CampaignSaveSummary summary)
     {
@@ -319,7 +336,8 @@ public static class CampaignSave
             TaskForces = ReadTaskForces(summary.RawArray),
             Ports = ReadPorts(summary.RawArray, seaAreas),
             SeaAreas = seaAreas,
-            TechnologyYearOffsets = ReadTechnologyYearOffsets(summary.RawArray)
+            TechnologyYearOffsets = ReadTechnologyYearOffsets(summary.RawArray),
+            MinorAlliances = ReadMinorAlliances(summary.RawArray)
         };
     }
 

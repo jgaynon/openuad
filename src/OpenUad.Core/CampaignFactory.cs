@@ -323,30 +323,47 @@ public static class CampaignFactory
         double yearIncomeScale = 1 + (data.Params.GetFloat("province_income_max_modifier", 4f) - 1) * yearFraction;
         double incomePerDevelopment = data.Params.GetFloat("province_income", 1_000_000f);
         string[] parties = { "NationalistsParty", "RightWingParty", "CentreParty", "LeftWingParty", "CommunistsParty" };
-        foreach (var nation in sim.Nations)
+        Func<string, double>? Modifiers(SavedEconomyInputs economy)
         {
-            if (!savedNations.TryGetValue(nation.Id, out var saved) || saved.EconomyInputs is not { } economy ||
-                !players.Rows.TryGetValue(nation.Id, out var row)) continue;
             string government = economy.Government == 0 ? "AbsoluteMonarchy" : "ConstitutionalMonarchy";
             string? party = economy.MainParty >= 0 && economy.MainParty < parties.Length ? parties[economy.MainParty] : null;
-            if (economy.Government == 2 && party is null) continue;
-
-            double GovernmentModifier(string column)
+            if (economy.Government == 2 && party is null) return null;
+            return column =>
             {
                 double monarchy = ParseDouble(governments.GetCell(government, column) ?? "", 1);
                 double partyValue = party is null ? monarchy : ParseDouble(governments.GetCell(party, column) ?? "", 1);
                 return economy.Government switch { 1 => (monarchy + partyValue) / 2, 2 => partyValue, _ => monarchy };
-            }
+            };
+        }
 
-            double developmentScale = incomePerDevelopment * GovernmentModifier("RegionDevelopmentMod") * yearIncomeScale;
-            double provinceIncome = ownedProvinces[nation.Id].Sum(p =>
+        // Each nation's own province income, including minors, so a major can share its minor allies' income.
+        var provinceIncomes = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var nation in sim.Nations)
+        {
+            if (!savedNations.TryGetValue(nation.Id, out var saved) || saved.EconomyInputs is not { } economy ||
+                Modifiers(economy) is not { } modifier) continue;
+            double developmentScale = incomePerDevelopment * modifier("RegionDevelopmentMod") * yearIncomeScale;
+            provinceIncomes[nation.Id] = ownedProvinces[nation.Id].Sum(p =>
                 Math.Max(0.01, p.Development * developmentScale + growthByProvince.GetValueOrDefault(p.Id)));
+        }
+        double allyShare = data.Params.GetFloat("medium_nation_province_income_percent", 0.1f);
+
+        foreach (var nation in sim.Nations)
+        {
+            if (!savedNations.TryGetValue(nation.Id, out var saved) || saved.EconomyInputs is not { } economy ||
+                !players.Rows.TryGetValue(nation.Id, out var row) || Modifiers(economy) is not { } GovernmentModifier) continue;
+            double provinceIncome = provinceIncomes[nation.Id];
+            double allyIncome = saved.IsMajorPower == false ? 0 : allyShare * save.MinorAlliances
+                .Where(a => a.Major == nation.Id && a.Minor != nation.Id &&
+                    savedNations.GetValueOrDefault(a.Minor)?.IsMajorPower != true)
+                .Select(a => a.Minor).Distinct(StringComparer.Ordinal)
+                .Sum(minor => provinceIncomes.GetValueOrDefault(minor));
             double baseIncome = ParseDouble(row.GetValueOrDefault("nation_base_income", ""), 0,
                 NumberStyles.Float | NumberStyles.AllowThousands);
             var incomeByDecade = row.GetValueOrDefault("startingyear_income_mod", "").Split(',');
             int decade = Math.Clamp((sim.StartYear + save.Turn / 12 - CampaignLifecycle.MinStartYear) / 10,
                 0, incomeByDecade.Length - 1);
-            double annualIncome = (baseIncome * ParseDouble(incomeByDecade[decade], 1) + provinceIncome +
+            double annualIncome = (baseIncome * ParseDouble(incomeByDecade[decade], 1) + provinceIncome + allyIncome +
                 economy.NationalIncomeGrowth) * yearIncomeScale;
             double transport = economy.TransportCapacityRatio;
             double transportModifier = transport < 1
