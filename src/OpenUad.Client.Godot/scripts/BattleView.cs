@@ -35,6 +35,7 @@ public sealed partial class BattleView : HSplitContainer
     private Control _skirmishSetup = null!;
     private Button _start = null!, _pause = null!, _resolve = null!, _returnToFleet = null!;
     private RichTextLabel _status = null!, _log = null!;
+    private SectionMap _sectionMap = null!;
     private Node3D _world = null!;
     private SeaScene.Sea _sea = null!;
     private BattleConditionOptions _conditionOptions = null!;
@@ -186,6 +187,9 @@ public sealed partial class BattleView : HSplitContainer
         };
         left.AddChild(_returnToFleet);
 
+        // The commanded ship's damage, section by section.
+        _sectionMap = new SectionMap();
+        left.AddChild(_sectionMap);
         _status = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsStretchRatio = 2f };
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
@@ -1143,6 +1147,7 @@ public sealed partial class BattleView : HSplitContainer
     private void UpdateStatus()
     {
         SyncOrders();
+        _sectionMap.Ship = Commanded() ?? _sim?.Ships.FirstOrDefault(s => s.Spec.Side == 0);
         if (_sim is null || _ships.Count < 2)
         {
             _status.Text = "Pick two ships and start the battle.";
