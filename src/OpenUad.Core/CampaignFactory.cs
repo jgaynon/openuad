@@ -17,6 +17,60 @@ public static class CampaignFactory
 {
     private static readonly int[] DecadeBuckets = { 1890, 1900, 1910, 1920, 1930, 1940 };
 
+    private static readonly string[] Parties = { "NationalistsParty", "RightWingParty", "CentreParty", "LeftWingParty", "CommunistsParty" };
+    private static readonly string[] Governments = { "AbsoluteMonarchy", "ConstitutionalMonarchy", "Democracy" };
+
+    /// <summary>
+    /// The government table's multiplier for a column: an absolute monarchy's own row, a party's row for a democracy, and
+    /// their mean for a constitutional monarchy. Null for a democracy without a known main party.
+    /// </summary>
+    private static Func<string, double>? GovernmentModifiers(CsvTable governments, int government, int mainParty)
+    {
+        string monarchyRow = government == 0 ? "AbsoluteMonarchy" : "ConstitutionalMonarchy";
+        string? party = mainParty >= 0 && mainParty < Parties.Length ? Parties[mainParty] : null;
+        if (government == 2 && party is null) return null;
+        return column =>
+        {
+            double monarchy = ParseDouble(governments.GetCell(monarchyRow, column) ?? "", 1);
+            double partyValue = party is null ? monarchy : ParseDouble(governments.GetCell(party, column) ?? "", 1);
+            return government switch { 1 => (monarchy + partyValue) / 2, 2 => partyValue, _ => monarchy };
+        };
+    }
+
+    /// <summary>
+    /// A nation's government at the start year from the players table: the last listed government whose year has come.
+    /// Only the three government kinds are read; anything else gives null.
+    /// </summary>
+    internal static int? StartingGovernment(IReadOnlyDictionary<string, string> row, int startYear)
+    {
+        var kinds = row.GetValueOrDefault("governmentTypeOnYear", "").Split(',', StringSplitOptions.TrimEntries);
+        var years = row.GetValueOrDefault("yearForGovernmentType", "").Split(',', StringSplitOptions.TrimEntries);
+        int? government = null;
+        for (int i = 0; i < kinds.Length && i < years.Length; i++)
+        {
+            if (!int.TryParse(years[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int year) || year > startYear) continue;
+            int index = Array.IndexOf(Governments, kinds[i]);
+            government = index >= 0 ? index : null;
+        }
+        return government;
+    }
+
+    /// <summary>
+    /// The main party at the start: the party with the largest share. The players table lists the shares from the
+    /// communists to the nationalists, the reverse of the party order (an observed pattern, not a traced rule).
+    /// </summary>
+    internal static int? StartingMainParty(IReadOnlyDictionary<string, string> row)
+    {
+        var shares = row.GetValueOrDefault("percentParty", "").Split(',', StringSplitOptions.TrimEntries)
+            .Select(v => ParseDouble(v, double.NaN)).ToArray();
+        if (shares.Length != Parties.Length || shares.Any(double.IsNaN)) return null;
+        int best = 0;
+        for (int i = 1; i < shares.Length; i++) if (shares[i] > shares[best]) best = i;
+        return Parties.Length - 1 - best;
+    }
+
+    private static readonly SavedEconomyInputs NeutralEconomy = new(0, 0, 0f, 0f, 0f, 1f, 0f, 0f, false);
+
     /// <summary>A new campaign's starting cash: the state budget times <c>cash_start_part</c> (fallback 0.05).</summary>
     public static double StartingCash(double stateBudget, ParamStore parameters) =>
         stateBudget * Math.Max(0f, parameters.GetFloat("cash_start_part", 0.05f));
@@ -29,6 +83,12 @@ public static class CampaignFactory
         OpenUadRuleset? ruleset = null,
         int seed = 1900,
         bool majorNationsOnly = true)
+        => CreateFromData(data, startYear, humanPlayerId, difficulty, ruleset, seed, majorNationsOnly, newGameEconomy: true);
+
+    // An import builds on this with newGameEconomy off: its nations start from a neutral budget, and the save's own
+    // government, budget setting and army then replace it where the save has them.
+    private static CampaignSimulation CreateFromData(LoadedGameData data, int startYear, string humanPlayerId,
+        CampaignDifficulty difficulty, OpenUadRuleset? ruleset, int seed, bool majorNationsOnly, bool newGameEconomy)
     {
         var sim = new CampaignSimulation(startYear, difficulty, data.Params, ruleset, seed);
         int decadeIndex = SelectDecadeIndex(startYear);
@@ -75,6 +135,18 @@ public static class CampaignFactory
         float yearFraction = Math.Clamp((startYear - CampaignLifecycle.MinStartYear) /
             (float)(CampaignLifecycle.FormulasMaxYear - CampaignLifecycle.MinStartYear), 0f, 1f);
         double yearIncomeScale = 1 + (data.Params.GetFloat("province_income_max_modifier", 4f) - 1) * yearFraction;
+        // Each nation's government at the start sets its income, army and naval share modifiers; without the
+        // government table or a readable government they stay neutral.
+        var governmentTable = newGameEconomy ? data.GetTable("governmentMod") : null;
+        var modifiers = new Dictionary<string, Func<string, double>>(StringComparer.Ordinal);
+        foreach (var nation in sim.Nations)
+        {
+            var playerRow = playersTable!.Rows[nation.Id];
+            if (governmentTable is not null && StartingGovernment(playerRow, startYear) is int government &&
+                GovernmentModifiers(governmentTable, government, StartingMainParty(playerRow) ?? -1) is { } modifier)
+                modifiers[nation.Id] = modifier;
+        }
+        double Modifier(string nation, string column) => modifiers.TryGetValue(nation, out var m) ? m(column) : 1;
         var budgetByNation = new Dictionary<string, double>(StringComparer.Ordinal);
         if (provTable is not null)
         {
@@ -97,11 +169,12 @@ public static class CampaignFactory
                 float dev = (float)ParseDouble(row.GetValueOrDefault("development", ""), 1.0);
                 sim.Provinces.Add(new ProvinceState(pid, controller, pop, dev));
 
-                double contrib = Math.Max(0.01, dev * provIncomeScalar * yearIncomeScale);
+                double contrib = Math.Max(0.01, dev * provIncomeScalar * Modifier(controller, "RegionDevelopmentMod") * yearIncomeScale);
                 budgetByNation[controller] = budgetByNation.GetValueOrDefault(controller) + contrib;
             }
         }
 
+        var budgetRandom = new Random(seed);
         foreach (var nation in sim.Nations)
         {
             var row = playersTable!.Rows[nation.Id];
@@ -111,6 +184,15 @@ public static class CampaignFactory
             int decade = Math.Clamp((startYear - CampaignLifecycle.MinStartYear) / 10, 0, incomeByDecade.Length - 1);
             nation.StateBudget = Math.Max(0.0, (baseIncome * ParseDouble(incomeByDecade[decade], 1) +
                 budgetByNation.GetValueOrDefault(nation.Id)) * yearIncomeScale);
+            if (!newGameEconomy) continue;
+            // At the start every province a nation holds is its own home province, and nobody is at war.
+            double population = sim.Provinces.Where(p => p.ControllerId == nation.Id).Sum(p => p.Population);
+            nation.ImportedAnnualArmyBudget = EconomyEngine.EstimateAnnualArmyBudget(nation.StateBudget, population,
+                population, highTension: false, atWar: false, Modifier(nation.Id, "MilitaryPowerMod"), turn: 0, NeutralEconomy, data.Params);
+            // The navy's share, before events and war. Each nation starts with a random budget setting of -3 to 3.
+            int budgetBase = budgetRandom.Next(-3, 4);
+            nation.ImportedNavalShareEstimate = Math.Clamp((1 + budgetBase * data.Params.GetFloat("budget_mod_mult", 0.1f)) *
+                data.Params.GetFloat("naval_budget_percent", 5f) * Modifier(nation.Id, "NavalBudgetMod"), 0.1, 100) / 100;
         }
 
         foreach (var nation in sim.Nations)
@@ -202,7 +284,7 @@ public static class CampaignFactory
     {
         var sim = CreateFromData(data, save.StartYear, humanPlayerId ?? save.HumanPlayerId ?? "britain",
             difficulty ?? save.Difficulty ?? CampaignDifficulty.Normal,
-            ruleset ?? new OpenUadRuleset(FixTechPrereqNumericMax: false), seed, majorNationsOnly: false);
+            ruleset ?? new OpenUadRuleset(FixTechPrereqNumericMax: false), seed, majorNationsOnly: false, newGameEconomy: false);
         var nations = sim.Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
         foreach (var nation in sim.Nations)
             foreach (var tech in nation.Technologies)
@@ -334,19 +416,8 @@ public static class CampaignFactory
         var ownedProvinces = sim.Provinces.ToLookup(p => p.ControllerId, StringComparer.Ordinal);
         double yearIncomeScale = 1 + (data.Params.GetFloat("province_income_max_modifier", 4f) - 1) * yearFraction;
         double incomePerDevelopment = data.Params.GetFloat("province_income", 1_000_000f);
-        string[] parties = { "NationalistsParty", "RightWingParty", "CentreParty", "LeftWingParty", "CommunistsParty" };
-        Func<string, double>? Modifiers(SavedEconomyInputs economy)
-        {
-            string government = economy.Government == 0 ? "AbsoluteMonarchy" : "ConstitutionalMonarchy";
-            string? party = economy.MainParty >= 0 && economy.MainParty < parties.Length ? parties[economy.MainParty] : null;
-            if (economy.Government == 2 && party is null) return null;
-            return column =>
-            {
-                double monarchy = ParseDouble(governments.GetCell(government, column) ?? "", 1);
-                double partyValue = party is null ? monarchy : ParseDouble(governments.GetCell(party, column) ?? "", 1);
-                return economy.Government switch { 1 => (monarchy + partyValue) / 2, 2 => partyValue, _ => monarchy };
-            };
-        }
+        Func<string, double>? Modifiers(SavedEconomyInputs economy) =>
+            GovernmentModifiers(governments, economy.Government, economy.MainParty);
 
         // Each nation's own province income, including minors, so a major can share its minor allies' income.
         var provinceIncomes = new Dictionary<string, double>(StringComparer.Ordinal);

@@ -26,6 +26,7 @@ internal static class CampaignSaveTests
         yield return ("Imported research starts the earliest eligible project after the monthly update", ImportedResearchQueue);
         yield return ("Vanilla province import uses the table base and saved growth and losses", ProvincePopulation);
         yield return ("A minor ally adds a tenth of its province income to the major's budget", MinorAllyIncome);
+        yield return ("New campaigns take each nation's starting government into income, army and naval share", NewCampaignGovernment);
         yield return ("A real campaign save decodes into campaign state and ranks like ours", RealSave);
     }
 
@@ -275,6 +276,91 @@ internal static class CampaignSaveTests
             "the saved province membership binds the port to its sea area and retains the area center");
         Assert(MathF.Abs(simulation.Nations.Single().ImportedConstructionCapacity.GetValueOrDefault() - 1231.2f) < 0.001f,
             "construction capacity combines the rounded shipyard and home port contribution");
+    }
+
+    private static void NewCampaignGovernment()
+    {
+        var row = new Dictionary<string, string>
+        {
+            ["governmentTypeOnYear"] = "AbsoluteMonarchy, Democracy", ["yearForGovernmentType"] = "1890, 1911",
+            ["percentParty"] = "5,10,20,25,40",
+        };
+        Assert(CampaignFactory.StartingGovernment(row, 1900) == 0 && CampaignFactory.StartingGovernment(row, 1911) == 2,
+            "the last government whose year has come applies");
+        Assert(CampaignFactory.StartingGovernment(row, 1880) is null, "no government before the first listed year");
+        Assert(CampaignFactory.StartingGovernment(new Dictionary<string, string> { ["governmentTypeOnYear"] = "Fascism", ["yearForGovernmentType"] = "1890" }, 1900) is null,
+            "an unknown government kind is not guessed");
+        Assert(CampaignFactory.StartingMainParty(row) == 0, "the largest share, listed last, is the first party");
+        Assert(CampaignFactory.StartingMainParty(new Dictionary<string, string> { ["percentParty"] = "60,10,10,10,10" }) == 4, "listed first, the last party");
+        Assert(CampaignFactory.StartingMainParty(new Dictionary<string, string> { ["percentParty"] = "1,2" }) is null, "a short list is not read");
+
+        var players = UadCsvParser.ParseVanilla("players", System.Text.Encoding.UTF8.GetBytes(
+            "@name,nameUi,type,nation_base_income,governmentTypeOnYear,yearForGovernmentType,percentParty\n" +
+            "a,Monarchy,major,0,AbsoluteMonarchy,1890,\"1,1,1,1,1\"\n" +
+            "b,Republic,major,0,Democracy,1890,\"1,1,1,1,90\"\n" +
+            "c,Unknown,major,0,,,\n"), "synthetic players");
+        var provinces = UadCsvParser.ParseVanilla("provinces",
+            "@name,controller,population,development\np,a,1000,2\nq,b,10,2\nr,c,1000,2\n"u8.ToArray(), "synthetic provinces");
+        var governments = UadCsvParser.ParseVanilla("governmentMod",
+            "@name,RegionDevelopmentMod,NavalBudgetMod,MilitaryPowerMod\nAbsoluteMonarchy,1.5,2,1\nNationalistsParty,3,0.5,1\n"u8.ToArray(),
+            "synthetic governments");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable>
+            { ["players"] = players, ["provinces"] = provinces, ["governmentMod"] = governments },
+            new ParamStore(new Dictionary<string, string> { ["province_income"] = "1000", ["naval_budget_percent"] = "4" }),
+            Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var sim = CampaignFactory.CreateFromData(data, 1890, "a");
+        NationState N(string id) => sim.Nations.Single(n => n.Id == id);
+        Assert(Math.Abs(N("a").StateBudget - 2 * 1000 * 1.5) < 1e-6, $"a monarchy's development modifier: {N("a").StateBudget}");
+        Assert(Math.Abs(N("b").StateBudget - 2 * 1000 * 3) < 1e-6, $"a democracy takes its main party's modifier: {N("b").StateBudget}");
+        Assert(Math.Abs(N("c").StateBudget - 2 * 1000) < 1e-6, "no government listed: neutral");
+        // The share is the percentage times the government's naval modifier times 1 + a random budget base of -3 to 3 tenths.
+        foreach (var (id, government) in new[] { ("a", 2.0), ("b", 0.5), ("c", 1.0) })
+        {
+            double steps = (N(id).ImportedNavalShareEstimate!.Value / (0.04 * government) - 1) / 0.1;
+            Assert(Math.Abs(steps - Math.Round(steps)) < 1e-6 && Math.Abs(steps) <= 3 + 1e-9, $"{id}: naval share {N(id).ImportedNavalShareEstimate} is not a budget step");
+        }
+        // The army's allocation comes out of the state budget before the navy's share. A has 1,000 people on a 3,000
+        // budget: per-capita factor 0.35 + 0.65 * 3000 / 1001000, conscription 1.5% of that, army 1000 * 0.35 * that,
+        // costing 2000 a man at the small-population end (0.75); that exceeds the 55% cap. B has 10 people on 6,000.
+        double perCapita = 0.35 + 0.65 * 6000 / 11000.0;
+        double bArmy = 10 * 0.35 * 0.015 * perCapita * 2000 * (0.75 + 0.6 * (10 / 750_000_000.0));
+        Assert(Math.Abs(N("a").ImportedAnnualArmyBudget - 0.55 * 3000) < 1e-6, $"a capped army: {N("a").ImportedAnnualArmyBudget}");
+        Assert(Math.Abs(N("b").ImportedAnnualArmyBudget - bArmy) < 1e-6 * bArmy, $"b's army: {N("b").ImportedAnnualArmyBudget} vs {bArmy}");
+        double share = N("a").ImportedNavalShareEstimate!.Value;
+        double monthly = EconomyEngine.ComputeMonthlyBreakdown(N("a"), data.Params).MonthlyBudget;
+        Assert(Math.Abs(monthly - (3000 - 1650) / 12.0 * share) < 1e-6, $"the human's monthly budget nets out the army: {monthly}");
+
+        // An imported save whose nation records carry no economy inputs keeps the plain share and no army estimate.
+        var fields = new object?[35];
+        fields[9] = new List<object?> { new List<object?> { null, "p", "a", null, null, 0f, 0f, 0f, 0f } };
+        var shortRow = Enumerable.Repeat<object?>(null, 8).ToList();
+        shortRow[1] = "a";
+        fields[6] = new List<object?> { shortRow };
+        var imported = CampaignFactory.FromSave(CampaignSave.Read(new CampaignSaveSummary("none", fields.Length, 53, null, 1890,
+            null, 0, false, false, 0, null, fields)), data, humanPlayerId: "a").Nations.Single(n => n.Id == "a");
+        Assert(imported.ImportedNavalShareEstimate is null && imported.ImportedAnnualArmyBudget == 0,
+            "an import without economy inputs does not take the new-game estimates");
+        Assert(Math.Abs(imported.StateBudget - 2 * 1000) < 1e-6, $"nor the new-game government's income: {imported.StateBudget}");
+        Assert(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(imported, data.Params).MonthlyBudget - 2000 / 12.0 * 0.04) < 1e-6,
+            "its monthly budget is the plain share of the neutral budget");
+
+        // The budget settings are drawn from the campaign seed in table order.
+        var draw = new Random(42);
+        var expected = new[] { "a", "b", "c" }.ToDictionary(id => id, _ => draw.Next(-3, 4));
+        var seeded = CampaignFactory.CreateFromData(data, 1890, "a", seed: 42);
+        foreach (var (id, government) in new[] { ("a", 2.0), ("b", 0.5), ("c", 1.0) })
+        {
+            double seededShare = seeded.Nations.Single(n => n.Id == id).ImportedNavalShareEstimate!.Value;
+            Assert(Math.Abs(seededShare - (1 + expected[id] * 0.1) * 0.04 * government) < 1e-7, $"{id}: share {seededShare} for budget setting {expected[id]}");
+        }
+
+        var bases = new HashSet<long>();
+        for (int seed = 0; seed < 60; seed++)
+        {
+            var n = CampaignFactory.CreateFromData(data, 1890, "a", seed: seed).Nations.Single(x => x.Id == "c");
+            bases.Add((long)Math.Round((n.ImportedNavalShareEstimate!.Value / 0.04 - 1) / 0.1));
+        }
+        Assert(bases.SetEquals(new long[] { -3, -2, -1, 0, 1, 2, 3 }), $"budget bases span -3 to 3: {string.Join(",", bases.OrderBy(b => b))}");
     }
 
     private static void MinorAllyIncome()
