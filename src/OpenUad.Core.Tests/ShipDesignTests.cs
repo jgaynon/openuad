@@ -185,7 +185,7 @@ internal static class ShipDesignTests
     {
         const string csv = "@name,type,year,effect,component\n"
             + "default,,,,\n"
-            + "r1,gun_mech,1890,\"cost(gun;-30), cost(hull;-20), shell_cost(-50), he_cost(-20), armor_c(-10), fuel_c(-100), anti_torp_weight(-40), tech_gun_length_limit(5), weight(gun;-20), weight(funnel;50), gun(12;3)\"\n"
+            + "r1,gun_mech,1890,\"cost(gun;-30), cost(hull;-20), shell_cost(-50), he_cost(-20), armor_c(-10), fuel_c(-100), anti_torp_weight(-40), tech_gun_length_limit(5), weight(gun;-20), weight(funnel;50), gun(12;3), ammo_amount(20), shell_weight(-10), ap_ratio_main(50), ap_ratio_sec(-50), ap_weight(-20), he_weight(40)\"\n"
             + "r2,gun_mech,1900,\"tech_gun_length_limit(10), cost(funnel;10), gun(12;2), gun(12.0;4)\"\n"
             + "c1,gun_mech,1950,\"cost(gun;-1000)\",comp_a\n"
             + "c2,armor_quality,1890,\"armor_c(-20)\",comp_b\n";
@@ -243,8 +243,12 @@ internal static class ShipDesignTests
         float turretCost = ShipWeightModel.GunCost(12f, false, tech, Shipped);
         Near(turretCost * ShipWeightModel.MaterialPrice(ShipMaterial.Turret, Shipped), PerTon(rich, "turret"), "turret price");
         Near(turretCost * ShipWeightModel.MaterialPrice(ShipMaterial.Barrel, Shipped), PerTon(rich, "turret_barrels"), "barrel price");
-        Near(ShipWeightModel.ShellCost(63, tech, Shipped) * ShipWeightModel.MaterialPrice(ShipMaterial.Ammo, Shipped),
-            PerTon(rich, "ammo"), "ammunition price");
+        // A main calibre: 57 AP rounds (63 x 0.6 x 1.5, rounded up) and 6 HE.
+        Near(1.5f + (57f * 1f + 6f * 1.2f) / 63f, ShipWeightModel.ShellCost(63, tech, Shipped, ShipWeightModel.ApRatioPercent(12f, tech, Shipped)),
+            "shell cost with the main gun AP ratio");
+        Near((1.5f + (57f * 1f + 6f * 1.2f) / 63f) * ShipWeightModel.MaterialPrice(ShipMaterial.Ammo, Shipped), PerTon(rich, "ammo"), "ammunition price");
+        Near(63f * 2.5f * 1.2f * (388f * 1.1f * (57f * 1.25f * 1.2f + 6f * 0.9f * 0.6f) / 63f) / 1000f, Row(rich, "ammo").Weight, "ammunition weight");
+        Near(-50f, ShipWeightModel.ApRatioPercent(4f, tech, Shipped), "a secondary calibre uses the secondary AP ratio");
         Near(turretCost * 1.3f / ShipWeightModel.GunCost(12f, false, new DesignTech(), Shipped), PerTon(rich, "armor_turret") / PerTon(plain, "armor_turret"),
             "turret armour price");
         Near(5_200_000f * 0.9f * 1.9f, rich.Single(r => r.Part == "funnel").Cost, "part price");

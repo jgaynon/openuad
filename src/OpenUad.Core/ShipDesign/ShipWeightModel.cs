@@ -338,21 +338,35 @@ public static class ShipWeightModel
             * (casemate ? p.GetFloat("w_turret_casemate_mod", 0.75f) : 1f);
     }
 
-    /// <summary>AP and HE rounds carried per gun; the AP share is rounded up.</summary>
-    public static (int Ap, int He) AmmoSplit(int ammo, ParamStore p)
+    /// <summary>
+    /// AP and HE rounds carried per gun. The AP share, raised by the main or secondary AP ratio technology percentage,
+    /// is rounded up. Like the game, this works in single precision, so a product that lands just above a whole number
+    /// rounds up.
+    /// </summary>
+    public static (int Ap, int He) AmmoSplit(int ammo, ParamStore p, float apRatioPercent = 0f)
     {
-        int ap = Math.Clamp((int)MathF.Ceiling(Math.Clamp(ammo * p.GetFloat("ap_base_ratio", 0.6f), 0f, ammo)), 0, ammo);
+        int ap = Math.Clamp((int)MathF.Ceiling(Math.Clamp(ammo * p.GetFloat("ap_base_ratio", 0.6f) * (1f + apRatioPercent / 100f), 0f, ammo)), 0, ammo);
         return (ap, ammo - ap);
     }
 
-    /// <summary>Weight of one gun group's ammunition. The game does not multiply this by the number of barrels.</summary>
-    public static float AmmoWeight(GunSpec gun, int grade, ParamStore p)
+    /// <summary>The AP ratio technology percentage for a gun: main calibres use the main gun ratio, smaller ones the secondary.</summary>
+    public static float ApRatioPercent(float caliberInch, DesignTech? tech, ParamStore p) =>
+        tech is null ? 0f
+            : tech.Effects.GetValueOrDefault(caliberInch >= p.GetFloat("w_small_gun_armor_threshold", 8f) ? "ap_ratio_main" : "ap_ratio_sec");
+
+    /// <summary>
+    /// Weight of one gun group's ammunition. The game does not multiply this by the number of barrels. Technology adds
+    /// rounds (<c>ammo_amount</c>) and changes shell weights (<c>shell_weight</c>, <c>ap_weight</c>, <c>he_weight</c>).
+    /// </summary>
+    public static float AmmoWeight(GunSpec gun, int grade, ParamStore p, DesignTech? tech = null)
     {
         if (gun.Ammo <= 0) return 0f;
-        var (ap, he) = AmmoSplit(gun.Ammo, p);
-        float average = gun.Mark(grade).ShellWeightKg
-            * (ap * p.GetFloat("ap_base_weight_modifier", 1.25f) + he * p.GetFloat("he_base_weight_modifier", 0.9f)) / gun.Ammo;
-        return gun.Ammo * 2.5f * average / 1000f;
+        var (ap, he) = AmmoSplit(gun.Ammo, p, ApRatioPercent(gun.CaliberInch, tech, p));
+        float R(string effect) => tech?.Reduce(effect) ?? 1f;
+        float average = gun.Mark(grade).ShellWeightKg * R("shell_weight")
+            * (ap * p.GetFloat("ap_base_weight_modifier", 1.25f) * R("ap_weight") + he * p.GetFloat("he_base_weight_modifier", 0.9f) * R("he_weight")) / gun.Ammo;
+        float amount = 1f + 0.01f * (tech?.Effects.GetValueOrDefault("ammo_amount") ?? 0f);
+        return gun.Ammo * 2.5f * amount * average / 1000f;
     }
 
     public static float MaterialPrice(ShipMaterial material, ParamStore p)
@@ -474,7 +488,7 @@ public static class ShipWeightModel
         float gunCost = GunCost(gun.CaliberInch, casemate, tech, p, placed.Length);
         add("turret", part, ShipMaterial.Turret, turret, gunCost);
         add("turret_barrels", part, ShipMaterial.Barrel, barrels * gun.Mark(placed.Grade).BarrelWeight * placed.WeightModifier * barrelLength, gunCost);
-        add("ammo", part, ShipMaterial.Ammo, AmmoWeight(gun, placed.Grade, p), ShellCost(gun.Ammo, tech, p));
+        add("ammo", part, ShipMaterial.Ammo, AmmoWeight(gun, placed.Grade, p, tech), ShellCost(gun.Ammo, tech, p, ApRatioPercent(gun.CaliberInch, tech, p)));
 
         void Plate(string name, float d, float low, float high, float limit, string param, float fallback, float cost = 1f) =>
             add(name, part, ShipMaterial.Armor, d * Lerp(low, high, d / limit) * p.GetFloat(param, fallback) * turret * tech.ArmorWeight,
@@ -524,11 +538,11 @@ public static class ShipWeightModel
     }
 
     /// <summary>Ammunition price multiplier: the shell cost technology plus the AP and HE costs weighted by the rounds carried.</summary>
-    public static float ShellCost(int ammo, DesignTech tech, ParamStore p)
+    public static float ShellCost(int ammo, DesignTech tech, ParamStore p, float apRatioPercent = 0f)
     {
         float cost = tech.Reduce("shell_cost");
         if (ammo <= 0) return cost;
-        var (ap, he) = AmmoSplit(ammo, p);
+        var (ap, he) = AmmoSplit(ammo, p, apRatioPercent);
         return cost + (ap * tech.Reduce("ap_cost") + he * tech.Reduce("he_cost")) / ammo;
     }
 
