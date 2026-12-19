@@ -24,6 +24,7 @@ public sealed class PartParams
     public IReadOnlySet<string> Tags { get; }
 
     public IEnumerable<string[]> Calls(string name) => _calls.Where(c => c.Name == name).Select(c => c.Args);
+    internal IReadOnlyList<(string Name, string[] Args)> AllCalls => _calls;
     internal string? FirstArgument => _calls.Count == 0 ? null : _calls[0].Args.FirstOrDefault();
 
     /// <summary>The hull class token, such as <c>bb</c>, from <c>type(...)</c>.</summary>

@@ -17,6 +17,7 @@ internal static class ShipDesignTests
         yield return ("ShipCatalog picks gun models by nation, ship type and mark", GunModels);
         yield return ("DesignTech and TorpedoTech take the newest technology of a year", Technologies);
         yield return ("ShipDesignEvaluator does not treat a barbette's capacity as a gun", BarbetteCapacity);
+        yield return ("A ship's technologies set its part, gun, shell, armour, fuel and anti-torpedo prices", TechnologyPrices);
     }
 
     private static readonly ParamStore Shipped = new(new Dictionary<string, string>
@@ -32,6 +33,8 @@ internal static class ShipDesignTests
         ["quarters_weight_expfactor"] = "0.5",
         ["quarters_weight_linearfactor"] = "0.015",
         ["hull_crew_base_factor"] = "1",
+        ["price_fuel"] = "50",
+        ["price_ammo"] = "1000",
     });
 
     private static readonly ShipTypeSpec Battleship = new("bb", "Battleship", 1.1f, 2.6f, 0.00016f, 3.5f, 15f, 39f, 0f);
@@ -176,4 +179,79 @@ internal static class ShipDesignTests
         var result = ShipDesignEvaluator.Evaluate(Design(new PlacedPart("a", "barbette")), Catalog(), Shipped);
         True(result.IsValid, string.Join(", ", result.Issues.Select(i => i.Message)));
     }
+
+    private static void TechnologyPrices()
+    {
+        const string csv = "@name,type,year,effect,component\n"
+            + "default,,,,\n"
+            + "r1,gun_mech,1890,\"cost(gun;-30), cost(hull;-20), shell_cost(-50), he_cost(-20), armor_c(-10), fuel_c(-100), anti_torp_weight(-40), tech_gun_length_limit(5)\"\n"
+            + "r2,gun_mech,1900,\"tech_gun_length_limit(10), cost(funnel;10)\"\n"
+            + "c1,gun_mech,1950,\"cost(gun;-1000)\",comp_a\n"
+            + "c2,armor_quality,1890,\"armor_c(-20)\",comp_b\n";
+        var table = UadCsvParser.ParseVanilla("technologies", System.Text.Encoding.UTF8.GetBytes(csv), "technologies.csv");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["technologies"] = table }, Shipped, Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var tech = DesignTech.FromTechnologies(data, new[] { "r1", "r2", "c1", "c2", "missing" }, new[] { "comp_b" });
+        Near(1.3f, tech.PartCost("gun"), "gun cost, without the component the ship does not carry");
+        Near(1.2f, tech.PartCost("hull"), "hull cost");
+        Near(0.9f, tech.PartCost("funnel"), "funnel cost");
+        Near(1f, tech.PartCost("tower_main"), "no technology for the tower");
+        Near(1.3f, tech.ArmorCost, "armour cost sums the researched and the carried component");
+        Near(10f, tech.Maxima["tech_gun_length_limit"], "longest gun length");
+        True(tech != DesignTech.FromTechnologies(data, new[] { "r1", "r2", "c1", "c2" }, new[] { "comp_a", "comp_b" }), "a different component changes the technology");
+        True(tech == DesignTech.FromTechnologies(data, new[] { "c2", "r2", "r1", "c1" }, new[] { "comp_b" }) &&
+            tech.GetHashCode() == DesignTech.FromTechnologies(data, new[] { "c2", "r2", "r1" }, new[] { "comp_b" }).GetHashCode(), "order does not matter");
+        var year = DesignTech.ForYear(data, 1895);
+        Near(1.3f, year.PartCost("gun"), "a year's technology");
+        Near(1.3f, year.ArmorCost, "a year's armour cost");
+        Near(5f, year.Maxima["tech_gun_length_limit"], "a year's longest gun");
+
+        // Fractional sums do not depend on the order of the list.
+        const string fractions = "@name,type,year,effect,component\n" + "default,,,,\n"
+            + "f1,hull,1890,\"shell_cost(0.1)\"\n" + "f2,hull,1890,\"shell_cost(0.2)\"\n" + "f3,hull,1890,\"shell_cost(1)\"\n";
+        var fractionData = new LoadedGameData(new Dictionary<string, CsvTable>
+            { ["technologies"] = UadCsvParser.ParseVanilla("technologies", System.Text.Encoding.UTF8.GetBytes(fractions), "technologies.csv") },
+            Shipped, Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var forward = DesignTech.FromTechnologies(fractionData, new[] { "f1", "f2", "f3" }, Array.Empty<string>());
+        var backward = DesignTech.FromTechnologies(fractionData, new[] { "f3", "f2", "f1" }, Array.Empty<string>());
+        True(forward == backward && forward.GetHashCode() == backward.GetHashCode(), "fractional sums in any order");
+
+        // A year keeps only the newest component of each kind.
+        const string kinds = "@name,type,year,effect,component\n" + "default,,,,\n"
+            + "a1,armor_quality,1890,\"armor_c(-10)\",armor_a\n" + "a2,armor_quality,1900,\"armor_c(-30)\",armor_b\n"
+            + "a3,armor_quality,1910,\"armor_c(-70)\",armor_c\n";
+        const string componentRows = "@name,type\n" + "default,\n" + "armor_a,armor\n" + "armor_b,armor\n" + "armor_c,armor\n";
+        var kindData = new LoadedGameData(new Dictionary<string, CsvTable>
+            {
+                ["technologies"] = UadCsvParser.ParseVanilla("technologies", System.Text.Encoding.UTF8.GetBytes(kinds), "technologies.csv"),
+                ["components"] = UadCsvParser.ParseVanilla("components", System.Text.Encoding.UTF8.GetBytes(componentRows), "components.csv"),
+            }, Shipped, Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        Near(1.3f, DesignTech.ForYear(kindData, 1905).ArmorCost, "only the newer armour component of 1905 counts");
+        Near(1.1f, DesignTech.ForYear(kindData, 1895).ArmorCost, "the only armour component of 1895");
+
+        // Unclamped length remap from -20 to the longest researched length, 10, onto -0.2..0.3, for a gun of standard length.
+        Near(1.3f + (-0.2f + 20f / 30f * 0.5f), ShipWeightModel.GunCost(12f, false, tech, Shipped), "gun cost with length");
+        Near(1.5f + (38f * 1f + 25f * 1.2f) / 63f, ShipWeightModel.ShellCost(63, tech, Shipped), "shell cost");
+
+        var design = Design(new PlacedPart("a", "gun_12_x2") { IsMainGun = true }, new PlacedPart("b", "funnel")) with { Armor = new ArmorScheme(BeltInches: 10f, DeckInches: 4f, TurretInches: 10f) };
+        var plain = ShipWeightModel.Rows(design, Hull, Catalog(), Shipped);
+        var rich = ShipWeightModel.Rows(design with { Tech = tech }, Hull, Catalog(), Shipped);
+        WeightRow Row(IReadOnlyList<WeightRow> rows, string name) => rows.Single(r => r.Name == name);
+        float PerTon(IReadOnlyList<WeightRow> rows, string name) => Row(rows, name).Cost / Row(rows, name).Weight;
+        Near(1.1f * 1.1f, PerTon(rich, "hull") / PerTon(plain, "hull"), "hull price goes with (C + 1) squared");
+        float turretCost = ShipWeightModel.GunCost(12f, false, tech, Shipped);
+        Near(turretCost * ShipWeightModel.MaterialPrice(ShipMaterial.Turret, Shipped), PerTon(rich, "turret"), "turret price");
+        Near(turretCost * ShipWeightModel.MaterialPrice(ShipMaterial.Barrel, Shipped), PerTon(rich, "turret_barrels"), "barrel price");
+        Near(ShipWeightModel.ShellCost(63, tech, Shipped) * ShipWeightModel.MaterialPrice(ShipMaterial.Ammo, Shipped),
+            PerTon(rich, "ammo"), "ammunition price");
+        Near(turretCost * 1.3f / ShipWeightModel.GunCost(12f, false, new DesignTech(), Shipped), PerTon(rich, "armor_turret") / PerTon(plain, "armor_turret"),
+            "turret armour price");
+        Near(5_200_000f * 0.9f * 1.9f, rich.Single(r => r.Part == "funnel").Cost, "part price");
+        Near(2f, PerTon(rich, "op_range") / PerTon(plain, "op_range"), "fuel price");
+        True(plain.All(r => r.Name != "antitorpedo"), "no anti-torpedo weight without its technology");
+        Near(0.05882353f * 60000f * 0.4f, Row(rich, "antitorpedo").Weight, "anti-torpedo weight");
+        Near(Lerp(8f, 16f, 0.6f), Row(rich, "antitorpedo").Cost / (Row(rich, "antitorpedo").Weight * ShipWeightModel.MaterialPrice(ShipMaterial.AntiTorp, Shipped) * Hull.CostMod),
+            "anti-torpedo price");
+    }
+
+    private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 }

@@ -190,7 +190,7 @@ public static class CampaignFleet
         var blueprint = new ShipBlueprint(saved.Name, saved.HullDesign, displacement, speed / 0.514444f,
             fleetShip.Spec.Armor, inputs.Components.Values.ToArray(), fittings)
         {
-            Tech = DesignTech.ForYear(data, saved.YearBuilt),
+            Tech = inputs.Technologies.Count > 0 ? DesignTech.FromTechnologies(data, inputs.Technologies, inputs.Components.Values) : DesignTech.ForYear(data, saved.YearBuilt),
             CitadelLength = saved.Length * 0.6f,
             OperatingRange = range,
             Survivability = survivability,

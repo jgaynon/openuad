@@ -35,6 +35,18 @@ public sealed record DesignTech
     public float GunDamageReceived { get; init; } = 1f;
     /// <summary>Percentages technology adds to ship stats, by stat name, from effects such as <c>stat(vis;10)</c>.</summary>
     public IReadOnlyDictionary<string, float> StatPercents { get; init; } = new Dictionary<string, float>();
+    /// <summary>
+    /// Summed technology effects, keyed <c>name</c> for one-value effects such as <c>shell_cost(-25)</c> and
+    /// <c>name;target</c> for targeted ones such as <c>cost(gun;-10)</c>.
+    /// </summary>
+    public IReadOnlyDictionary<string, float> Effects { get; init; } = new Dictionary<string, float>();
+
+    /// <summary>A "reduce" multiplier: one minus a hundredth of the summed effect, never below zero.</summary>
+    public float Reduce(string effect) => Math.Max(0f, 1f - 0.01f * Effects.GetValueOrDefault(effect));
+    /// <summary>The largest single value of an effect (the game's <c>TechMax</c>).</summary>
+    public IReadOnlyDictionary<string, float> Maxima { get; init; } = new Dictionary<string, float>();
+    /// <summary>The price multiplier for parts of a type, from <c>cost(type;percent)</c>.</summary>
+    public float PartCost(string partType) => 1f - 0.01f * Effects.GetValueOrDefault("cost;" + partType);
 
     // Value equality, including the stat percentages by content rather than by dictionary reference.
     public bool Equals(DesignTech? other) =>
@@ -42,15 +54,23 @@ public sealed record DesignTech
         BoilerWeight.Equals(other.BoilerWeight) && EngineCost.Equals(other.EngineCost) && HullWeight.Equals(other.HullWeight) &&
         ArmorWeight.Equals(other.ArmorWeight) && ArmorCost.Equals(other.ArmorCost) && FuelWeight.Equals(other.FuelWeight) &&
         WeaponDamageBonus.Equals(other.WeaponDamageBonus) && GunDamageReceived.Equals(other.GunDamageReceived) &&
-        StatPercents.Count == other.StatPercents.Count &&
-        StatPercents.All(p => other.StatPercents.TryGetValue(p.Key, out float v) && v.Equals(p.Value));
+        SameContent(StatPercents, other.StatPercents) && SameContent(Effects, other.Effects) && SameContent(Maxima, other.Maxima);
+
+    private static bool SameContent(IReadOnlyDictionary<string, float> a, IReadOnlyDictionary<string, float> b) =>
+        a.Count == b.Count && a.OrderBy(p => p.Key, StringComparer.Ordinal).SequenceEqual(b.OrderBy(p => p.Key, StringComparer.Ordinal),
+            EqualityComparer<KeyValuePair<string, float>>.Create((x, y) => string.Equals(x.Key, y.Key, StringComparison.Ordinal) && x.Value.Equals(y.Value),
+                p => p.GetHashCode()));
 
     public override int GetHashCode()
     {
         var hash = new HashCode();
         foreach (float v in new[] { HpPerTon, EngineWeight, BoilerWeight, EngineCost, HullWeight, ArmorWeight, ArmorCost,
             FuelWeight, WeaponDamageBonus, GunDamageReceived }) hash.Add(v);
-        foreach (var p in StatPercents.OrderBy(p => p.Key, StringComparer.Ordinal)) { hash.Add(p.Key); hash.Add(p.Value); }
+        foreach (var map in new[] { StatPercents, Effects, Maxima })
+        {
+            hash.Add(map.Count);
+            foreach (var p in map.OrderBy(p => p.Key, StringComparer.Ordinal)) { hash.Add(p.Key); hash.Add(p.Value); }
+        }
         return hash.ToHashCode();
     }
 
@@ -73,19 +93,90 @@ public sealed record DesignTech
         }
         float weaponBonus = WeaponDamageBonusForYear(data, year);
         var statPercents = StatPercentsForYear(data, year);
-        if (best is null) return new DesignTech { WeaponDamageBonus = weaponBonus, StatPercents = statPercents };
+        var (sums, maxima) = Sum(data, TechnologiesForYear(data, year));
+        var tech = new DesignTech { WeaponDamageBonus = weaponBonus, StatPercents = statPercents, Effects = sums, Maxima = maxima };
+        tech = tech with { EngineCost = tech.Reduce("engine_c"), ArmorCost = tech.Reduce("armor_c") };
+        if (best is null) return tech;
         // These effects merge as "reduce": a positive value lowers the multiplier, which never goes below zero.
         float Reduce(string name) => Math.Max(0f, 1f - 0.01f * best.Effects.GetValueOrDefault(name));
-        return new DesignTech
+        return tech with
         {
             HpPerTon = best.Effects["hp"],
             EngineWeight = Reduce("engine"),
             BoilerWeight = Reduce("boiler"),
-            EngineCost = Reduce("engine_c"),
             FuelWeight = Reduce("fuel"),
-            WeaponDamageBonus = weaponBonus,
-            StatPercents = statPercents,
         };
+    }
+
+    /// <summary>
+    /// The technology of a ship whose own list of technologies is known, as a campaign save stores it. The game sums
+    /// each effect over the researched technologies, keeping a component technology only when the ship carries that component.
+    /// </summary>
+    public static DesignTech FromTechnologies(LoadedGameData data, IEnumerable<string> technologies, IEnumerable<string> components)
+    {
+        var chosen = new HashSet<string>(components, StringComparer.Ordinal);
+        var table = data.GetTable("technologies");
+        var names = technologies.Where(id => table is null || !table.Rows.TryGetValue(id, out var r) ||
+            r.GetValueOrDefault("component", "").Trim() is not { Length: > 0 } component || chosen.Contains(component)).ToArray();
+        var (effects, maxima) = Sum(data, names);
+        var tech = new DesignTech { Effects = effects, Maxima = maxima };
+        return tech with
+        {
+            HpPerTon = maxima.TryGetValue("hp", out float hp) && hp > 0f ? hp : tech.HpPerTon,
+            EngineWeight = tech.Reduce("engine"),
+            BoilerWeight = tech.Reduce("boiler"),
+            EngineCost = tech.Reduce("engine_c"),
+            HullWeight = tech.Reduce("hull"),
+            ArmorWeight = tech.Reduce("armor"),
+            ArmorCost = tech.Reduce("armor_c"),
+            FuelWeight = tech.Reduce("fuel"),
+            StatPercents = effects.Where(p => p.Key.StartsWith("stat;", StringComparison.Ordinal))
+                .ToDictionary(p => p.Key[5..], p => p.Value, StringComparer.Ordinal),
+            WeaponDamageBonus = 1f + 0.01f * (effects.GetValueOrDefault("shell_damage") + effects.GetValueOrDefault("gun_damage")),
+        };
+    }
+
+    /// <summary>
+    /// The technologies a design of <paramref name="year"/> would carry: every non-component technology of that year
+    /// or earlier plus the newest component of each kind.
+    /// </summary>
+    private static IEnumerable<string> TechnologiesForYear(LoadedGameData data, int year)
+    {
+        if (data.GetTable("technologies") is not { } table) yield break;
+        var components = data.GetTable("components");
+        var newest = new Dictionary<string, (int Year, string Id)>(StringComparer.Ordinal);
+        foreach (string id in table.Order)
+        {
+            var r = table.Rows[id];
+            if (!int.TryParse(r.GetValueOrDefault("year", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out int y) || y > year) continue;
+            string component = r.GetValueOrDefault("component", "").Trim();
+            if (component.Length == 0) { yield return id; continue; }
+            string kind = components is not null && components.Rows.TryGetValue(component, out var cr) &&
+                cr.GetValueOrDefault("type", "").Trim() is { Length: > 0 } t ? t : component;
+            if (!newest.TryGetValue(kind, out var cur) || y >= cur.Year) newest[kind] = (y, id);
+        }
+        foreach (var (_, id) in newest.Values) yield return id;
+    }
+
+    private static (Dictionary<string, float> Sums, Dictionary<string, float> Maxima) Sum(LoadedGameData data, IEnumerable<string> ids)
+    {
+        var sums = new Dictionary<string, float>(StringComparer.Ordinal);
+        var maxima = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (data.GetTable("technologies") is not { } table) return (sums, maxima);
+        // A fixed order keeps the float sums, and so equality, independent of how the list was given.
+        foreach (string id in ids.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal))
+        {
+            if (!table.Rows.TryGetValue(id, out var r)) continue;
+            foreach (var (name, args) in PartParams.Parse(r.GetValueOrDefault("effect", "")).AllCalls)
+            {
+                if (args.Length is 0 or > 2 ||
+                    !float.TryParse(args[^1], NumberStyles.Float, CultureInfo.InvariantCulture, out float value) || !float.IsFinite(value)) continue;
+                string key = args.Length == 1 ? name : name + ";" + args[0];
+                sums[key] = sums.GetValueOrDefault(key) + value;
+                maxima[key] = maxima.TryGetValue(key, out float max) ? Math.Max(max, value) : value;
+            }
+        }
+        return (sums, maxima);
     }
 
     /// <summary>The summed <c>stat(name;percent)</c> effects of every technology available in <paramref name="year"/>.</summary>
@@ -281,8 +372,9 @@ public static class ShipWeightModel
             if (weight > 0f) rows.Add(new WeightRow(name, part.Name, material, weight, weight * MaterialPrice(material, p) * costMod * part.CostMod));
         }
 
+        float hullCost = tech.PartCost(hull.Type) + 1f;
         Add("hull", hull, ShipMaterial.Hull, HullWeight(hull.HullWeightRatio, t, design.CitadelLength, tech, p),
-            Lerp(1.62f, 26f, t / 150000f) * 0.0675f * 4f); // (C + 1) squared with no hull cost technology
+            Lerp(1.62f, 26f, t / 150000f) * 0.0675f * hullCost * hullCost);
 
         if (catalog.ShipTypes.TryGetValue(cls, out var type))
         {
@@ -307,9 +399,11 @@ public static class ShipWeightModel
         }
 
         float rangePercent = Lerp(p.GetFloat("w_op_range_min", 3f), p.GetFloat("w_op_range_max", 15f), design.OperatingRange / 5f);
-        Add("op_range", hull, ShipMaterial.Fuel, t * tech.FuelWeight * rangePercent / 100f, Lerp(11f, 20f, t / 150000f));
+        Add("op_range", hull, ShipMaterial.Fuel, t * tech.FuelWeight * rangePercent / 100f, tech.Reduce("fuel_c") * Lerp(11f, 20f, t / 150000f));
         float survPercent = Lerp(p.GetFloat("w_survivability_min", 0f), p.GetFloat("w_survivability_max", 10f), design.Survivability / 4f);
         Add("survivability", hull, ShipMaterial.Surv, t * tech.HullWeight * Lerp(1f, 1.33f, t / 90000f) * survPercent / 100f, Lerp(15f, 20f, t / 150000f));
+        Add("antitorpedo", hull, ShipMaterial.AntiTorp,
+            p.GetFloat("w_antitorpedo", 0.05882353f) * t * tech.HullWeight * (tech.Reduce("anti_torp_weight") - 1f), Lerp(8f, 16f, t / 100000f));
 
         float? mainTower = null, otherTower = null;
         foreach (var placed in design.PlacedParts)
@@ -323,7 +417,7 @@ public static class ShipWeightModel
                 case "torpedo":
                     if (catalog.TorpedoTubes.TryGetValue(part.Name, out var tube))
                         Add("torpedo", part, ShipMaterial.Torpedo, tube.BaseWeight * TorpedoTubeRow.At(tube.Weight, placed.Grade),
-                            tube.BaseCost * TorpedoTubeRow.At(tube.Cost, placed.Grade));
+                            tube.BaseCost * TorpedoTubeRow.At(tube.Cost, placed.Grade) * tech.PartCost(part.Type));
                     break;
                 default:
                     if (part.Type == "tower_main") mainTower = part.Weight;
@@ -331,7 +425,7 @@ public static class ShipWeightModel
                     float raw = 1.25f * Math.Max(0f, part.Weight);
                     if (part.Type == "barbette" && placed.CarriesGun)
                         raw += armor.BarbetteInches * 25.4f * p.GetFloat("w_super_barbette", 0.01f) * Math.Max(0f, part.Weight);
-                    rows.Add(new WeightRow("part", part.Name, ShipMaterial.Raw, raw, Math.Max(0f, part.Cost) * 1.9f));
+                    rows.Add(new WeightRow("part", part.Name, ShipMaterial.Raw, raw, Math.Max(0f, part.Cost) * tech.PartCost(part.Type) * 1.9f));
                     break;
             }
         }
@@ -354,12 +448,14 @@ public static class ShipWeightModel
         int barrels = placed.BarrelsOverride ?? part.Barrels;
         bool casemate = part.MountPoints.Contains("casemate");
         float turret = TurretWeight(gun, barrels, casemate, placed.WeightModifier, p);
-        add("turret", part, ShipMaterial.Turret, turret, 1f);
-        add("turret_barrels", part, ShipMaterial.Barrel, barrels * gun.Mark(placed.Grade).BarrelWeight * placed.WeightModifier, 1f);
-        add("ammo", part, ShipMaterial.Ammo, AmmoWeight(gun, placed.Grade, p), 1f);
+        float gunCost = GunCost(gun.CaliberInch, casemate, tech, p);
+        add("turret", part, ShipMaterial.Turret, turret, gunCost);
+        add("turret_barrels", part, ShipMaterial.Barrel, barrels * gun.Mark(placed.Grade).BarrelWeight * placed.WeightModifier, gunCost);
+        add("ammo", part, ShipMaterial.Ammo, AmmoWeight(gun, placed.Grade, p), ShellCost(gun.Ammo, tech, p));
 
         void Plate(string name, float d, float low, float high, float limit, string param, float fallback, float cost = 1f) =>
-            add(name, part, ShipMaterial.Armor, d * Lerp(low, high, d / limit) * p.GetFloat(param, fallback) * turret * tech.ArmorWeight, tech.ArmorCost * cost);
+            add(name, part, ShipMaterial.Armor, d * Lerp(low, high, d / limit) * p.GetFloat(param, fallback) * turret * tech.ArmorWeight,
+                gunCost * tech.ArmorCost * cost);
 
         if (casemate)
         {
@@ -379,6 +475,30 @@ public static class ShipWeightModel
         }
         if (gun.CaliberInch >= p.GetFloat("w_armor_barbette_gun_caliber_threshold", 5f))
             Plate("armor_turret_barbette", armor.BarbetteInches, 1f, 3f, 15f, "w_armor_barbette_turret", 0.03f);
+    }
+
+    /// <summary>
+    /// The price multiplier shared by a gun's turret, barrels and armour: the gun part cost technology plus the extra
+    /// cost of the gun's length, remapped without clamping from the shortest allowed length to the longest researched one.
+    /// OpenUAD guns keep the standard length, zero.
+    /// </summary>
+    public static float GunCost(float caliberInch, bool casemate, DesignTech tech, ParamStore p, float length = 0f)
+    {
+        bool large = caliberInch > 2f;
+        float min = large ? p.GetFloat("min_gun_length_mod", -20f) : p.GetFloat("min_casemate_length_mod", -10f);
+        float max = tech.Maxima.GetValueOrDefault(large ? "tech_gun_length_limit" : casemate ? "tech_gun_length_limit_casemates" : "tech_gun_length_limit_small");
+        float low = p.GetFloat("gun_length_extra_cost_min", -0.2f), high = p.GetFloat("gun_length_extra_cost_max", 0.3f);
+        float extra = max == min ? low : low + (length - min) / (max - min) * (high - low);
+        return tech.PartCost("gun") + extra;
+    }
+
+    /// <summary>Ammunition price multiplier: the shell cost technology plus the AP and HE costs weighted by the rounds carried.</summary>
+    public static float ShellCost(int ammo, DesignTech tech, ParamStore p)
+    {
+        float cost = tech.Reduce("shell_cost");
+        if (ammo <= 0) return cost;
+        var (ap, he) = AmmoSplit(ammo, p);
+        return cost + (ap * tech.Reduce("ap_cost") + he * tech.Reduce("he_cost")) / ammo;
     }
 
     /// <summary>The crew quarters factor: 0 cramped, 1 standard, 2 spacious.</summary>
