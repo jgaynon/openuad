@@ -71,9 +71,13 @@ public static class CampaignFactory
 
     private static readonly SavedEconomyInputs NeutralEconomy = new(0, 0, 0f, 0f, 0f, 1f, 0f, 0f, false);
 
-    /// <summary>A new campaign's starting cash: the state budget times <c>cash_start_part</c> (fallback 0.05).</summary>
-    public static double StartingCash(double stateBudget, ParamStore parameters) =>
-        stateBudget * Math.Max(0f, parameters.GetFloat("cash_start_part", 0.05f));
+    /// <summary>
+    /// A new campaign's starting cash: the state budget times <c>cash_start_part</c> (fallback 0.05), moved by up to
+    /// <c>cash_start_randomness</c> (fallback 0.3) of itself either way. <paramref name="roll"/> runs from -1 to 1.
+    /// </summary>
+    public static double StartingCash(double stateBudget, ParamStore parameters, double roll = 0) =>
+        stateBudget * Math.Max(0f, parameters.GetFloat("cash_start_part", 0.05f)) *
+        Math.Max(0, 1 + Math.Clamp(roll, -1, 1) * parameters.GetFloat("cash_start_randomness", 0.3f));
 
     public static CampaignSimulation CreateFromData(
         LoadedGameData data,
@@ -195,9 +199,10 @@ public static class CampaignFactory
                 data.Params.GetFloat("naval_budget_percent", 5f) * Modifier(nation.Id, "NavalBudgetMod"), 0.1, 100) / 100;
         }
 
+        var cashRandom = new Random(unchecked(seed * 31 + 7));
         foreach (var nation in sim.Nations)
         {
-            nation.Cash = StartingCash(nation.StateBudget, data.Params);
+            nation.Cash = StartingCash(nation.StateBudget, data.Params, cashRandom.NextDouble() * 2 - 1);
         }
 
         // 3. Load technologies for each nation (pre-startYear techs start researched)

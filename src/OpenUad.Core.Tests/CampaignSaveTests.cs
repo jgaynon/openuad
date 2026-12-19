@@ -335,9 +335,15 @@ internal static class CampaignSaveTests
         fields[9] = new List<object?> { new List<object?> { null, "p", "a", null, null, 0f, 0f, 0f, 0f } };
         var shortRow = Enumerable.Repeat<object?>(null, 8).ToList();
         shortRow[1] = "a";
+        shortRow[7] = 12345f;
         fields[6] = new List<object?> { shortRow };
-        var imported = CampaignFactory.FromSave(CampaignSave.Read(new CampaignSaveSummary("none", fields.Length, 53, null, 1890,
-            null, 0, false, false, 0, null, fields)), data, humanPlayerId: "a").Nations.Single(n => n.Id == "a");
+        var importedSim = CampaignFactory.FromSave(CampaignSave.Read(new CampaignSaveSummary("none", fields.Length, 53, null, 1890,
+            null, 0, false, false, 0, null, fields)), data, humanPlayerId: "a");
+        var imported = importedSim.Nations.Single(n => n.Id == "a");
+        Assert(Math.Abs(imported.Cash - 12345) < 1e-3, $"a saved nation keeps its saved cash: {imported.Cash}");
+        var absent = importedSim.Nations.Single(n => n.Id == "b");
+        Assert(absent.Cash > 0 && Math.Abs(absent.Cash - absent.StateBudget * 0.05) <= 0.3 * absent.StateBudget * 0.05 + 1e-6,
+            $"a nation missing from the save keeps a generated starting cash: {absent.Cash}");
         Assert(imported.ImportedNavalShareEstimate is null && imported.ImportedAnnualArmyBudget == 0,
             "an import without economy inputs does not take the new-game estimates");
         Assert(Math.Abs(imported.StateBudget - 2 * 1000) < 1e-6, $"nor the new-game government's income: {imported.StateBudget}");

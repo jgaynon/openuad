@@ -127,6 +127,15 @@ internal static class Program
         Assert(Math.Abs(bd.TotalExpenses - manualSum) < 1e-6, "TotalExpenses must match sum of breakdown items exactly");
         Assert(Math.Abs(bd.NetMonthlyIncome - (bd.MonthlyBudget - bd.TotalExpenses)) < 1e-6, "NetMonthlyIncome mismatch");
         Assert(Math.Abs(CampaignFactory.StartingCash(1e9, new ParamStore(new Dictionary<string, string>())) - 5e7) < 1, "starting cash falls back to 5% of the state budget");
+        var none = new ParamStore(new Dictionary<string, string>());
+        Assert(Math.Abs(CampaignFactory.StartingCash(1e9, none, 1) - 5e7 * 1.3) < 10 && Math.Abs(CampaignFactory.StartingCash(1e9, none, -1) - 5e7 * 0.7) < 10,
+            "the roll moves starting cash by up to the 30% fallback either way");
+        Assert(CampaignFactory.StartingCash(1e9, none, 2) == CampaignFactory.StartingCash(1e9, none, 1) &&
+            CampaignFactory.StartingCash(1e9, none, -2) == CampaignFactory.StartingCash(1e9, none, -1), "rolls beyond -1 to 1 are clamped");
+        Assert(CampaignFactory.StartingCash(1e9, new ParamStore(new Dictionary<string, string> { ["cash_start_randomness"] = "1.5" }), -1) == 0,
+            "starting cash never goes below zero");
+        Assert(Math.Abs(CampaignFactory.StartingCash(1e9, new ParamStore(new Dictionary<string, string> { ["cash_start_randomness"] = "0.5" }), 0.5) - 5e7 * 1.25) < 10,
+            "cash_start_randomness replaces the fallback");
         Assert(Math.Abs(CampaignFactory.StartingCash(1e9, new ParamStore(new Dictionary<string, string> { ["cash_start_part"] = "0.02" })) - 2e7) < 1, "a share below the fallback is honoured");
     }
 
@@ -388,7 +397,17 @@ internal static class Program
             double decadeFactor = new[] { 1.0, 2.0, 3.0 }[Math.Clamp((1900 - UadCalendar.CampaignLifecycle.MinStartYear) / 10, 0, 2)];
             double britain = (1_000_000 * decadeFactor + 5 * 1000 * scale) * scale;
             Assert(Math.Abs(sim.Nations[0].StateBudget - britain) < 1e-3 * britain, $"britain state budget {sim.Nations[0].StateBudget} vs {britain}");
-            Assert(Math.Abs(sim.Nations[0].Cash - 0.5 * britain) < 1e-3 * britain, "starting cash is the cash share of the state budget");
+            Assert(Math.Abs(sim.Nations[0].Cash - 0.5 * britain) <= 0.3 * 0.5 * britain + 1e-6, "starting cash is the cash share of the state budget, within the randomness");
+            foreach (int seed in new[] { 1900, 77 })
+            {
+                var seeded = seed == 1900 ? sim : CampaignFactory.CreateFromData(data, 1900, "britain", seed: seed);
+                var cashRoll = new Random(unchecked(seed * 31 + 7));
+                foreach (var nation in seeded.Nations)
+                {
+                    double roll = cashRoll.NextDouble() * 2 - 1;
+                    Assert(Math.Abs(nation.Cash - nation.StateBudget * 0.5 * (1 + 0.3 * roll)) < 1e-6 * Math.Max(1, nation.Cash), $"seed {seed}, {nation.Id}: cash follows the seeded roll");
+                }
+            }
             double germany = (900_000 + 5 * 1000 * scale) * scale;
             Assert(Math.Abs(sim.Nations[1].StateBudget - germany) < 1e-3 * germany, $"without a decade series the base income counts once: {sim.Nations[1].StateBudget} vs {germany}");
             Assert(sim.Relations.Count == 1 && Math.Abs(sim.Relations[0].Tension - (-60f)) < 1e-4f, "the 1900 relation score is -60, as the save stores it");
