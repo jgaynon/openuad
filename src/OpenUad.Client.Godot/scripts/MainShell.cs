@@ -67,7 +67,9 @@ public partial class MainShell : Control
     private static readonly string[] QuarterNames = { "Cramped", "Standard", "Spacious" };
     private Node3D _shipRoot = null!;
     private Camera3D _previewCamera = null!;
-    private float _cameraAngle = 0.6f;
+    // Side-on from starboard with the bow to the right, as the original's designer shows a ship.
+    private float _cameraAngle = MathF.PI;
+    private bool _orbiting;
     private float _cameraRadius = 26f;
     private float _cameraHeight = 9f;
     private Vector3 _cameraTarget = Vector3.Zero;
@@ -145,10 +147,6 @@ public partial class MainShell : Control
     {
         if (_previewCamera is not null)
         {
-            if (string.IsNullOrEmpty(_screenshotPath))
-            {
-                _cameraAngle += (float)delta * 0.25f;
-            }
             _previewCamera.Position = _cameraTarget + new Vector3(
                 MathF.Cos(_cameraAngle) * _cameraRadius,
                 _cameraHeight,
@@ -656,6 +654,26 @@ public partial class MainShell : Control
         };
         var vp = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
         vpContainer.AddChild(vp);
+        // Drag to look round the ship, scroll to move in or out.
+        vpContainer.GuiInput += input =>
+        {
+            switch (input)
+            {
+                case InputEventMouseButton { ButtonIndex: MouseButton.Left } button:
+                    _orbiting = button.Pressed;
+                    break;
+                case InputEventMouseButton { ButtonIndex: MouseButton.WheelUp, Pressed: true }:
+                    _cameraRadius *= 0.9f; _cameraHeight *= 0.9f;
+                    break;
+                case InputEventMouseButton { ButtonIndex: MouseButton.WheelDown, Pressed: true }:
+                    _cameraRadius *= 1.1f; _cameraHeight *= 1.1f;
+                    break;
+                case InputEventMouseMotion motion when _orbiting:
+                    _cameraAngle += motion.Relative.X * 0.005f;
+                    _cameraHeight = Math.Clamp(_cameraHeight + motion.Relative.Y * 0.2f, 2f, _cameraRadius * 1.5f);
+                    break;
+            }
+        };
         // Weight and cost over the view, as the game's designer shows them.
         _designHeader = new Label
         {
@@ -751,9 +769,10 @@ public partial class MainShell : Control
                 _hullInfoLabel.Text = $"{size.Z:F0} m x {size.X:F0} m, {ShipModelBuilder.MiddleSectionCount(hull, _ship.Tonnage)} midsections, " +
                     $"{guns} main turrets, {_ship.Fittings.Count - guns} other parts";
                 GD.Print($"[OpenUAD] {hull.Name}: {_hullInfoLabel.Text} ({watch.ElapsedMilliseconds} ms)");
-                _cameraRadius = size.Z * 0.62f;
-                _cameraHeight = size.Z * 0.2f;
-                _cameraTarget = new Vector3(0f, _ship.HullModel.Max.Y * 0.35f, 0f);
+                _shipRoot.AddChild(Dockyard.Build(size.Z, size.X));
+                _cameraRadius = size.Z * 0.5f;
+                _cameraHeight = size.Z * 0.3f;
+                _cameraTarget = new Vector3(0f, _ship.HullModel.Max.Y * 0.35f, (_ship.HullModel.Min.Z + _ship.HullModel.Max.Z) * 0.5f);
                 return;
             }
             catch (Exception ex)
