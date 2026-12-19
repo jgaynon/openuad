@@ -18,6 +18,7 @@ internal static class CampaignSaveTests
 {
     public static IEnumerable<(string Name, Action Body)> All()
     {
+        yield return ("Saved integers keep their value whatever width they were packed with", SavedIntegers);
         yield return ("Vanilla relation decoding distinguishes alliances and war", RelationFlags);
         yield return ("Vanilla ship decoding retains construction state and assignment", VesselState);
         yield return ("Saved technology year offsets change the research date modifier", TechnologyYears);
@@ -25,6 +26,16 @@ internal static class CampaignSaveTests
         yield return ("Imported research starts the earliest eligible project after the monthly update", ImportedResearchQueue);
         yield return ("Vanilla province import uses the table base and saved growth and losses", ProvincePopulation);
         yield return ("A real campaign save decodes into campaign state and ranks like ours", RealSave);
+    }
+
+    private static void SavedIntegers()
+    {
+        // A crew pool above 65,535 arrives wider than a small one; both are the same field.
+        Assert(CampaignSave.Integer(81_100L) == 81_100 && CampaignSave.Integer(7_997) == 7_997, "widths");
+        Assert(CampaignSave.Integer(5UL) == 5 && CampaignSave.Integer(-1) == -1, "unsigned and negative");
+        Assert(CampaignSave.Integer(null) is null && CampaignSave.Integer(1.5f) is null && CampaignSave.Integer("7") is null,
+            "only integers");
+        Assert(CampaignSave.Integer(long.MaxValue) is null, "out of range");
     }
 
     private static void ImportedResearchQueue()

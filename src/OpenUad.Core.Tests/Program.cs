@@ -19,6 +19,7 @@ internal static class Program
     {
         Run("ResearchEngine computes 5-factor speed and fixes level >= 10 lexicographical prereq bug", TestResearchEngine);
         Run("EconomyEngine keeps single-source-of-truth expenses and applies AI difficulty multipliers", TestEconomyEngine);
+        Run("Imported crew training charges the active fleet complement and the crew pool", TestImportedCrewTraining);
         Run("DiplomacyEngine reads literal-space peace_enemy_vp_ratio and clamps 0-turn cooldown when enabled", TestDiplomacyEngine);
         Run("CampaignSimulation runs 24 deterministic turns with fixed turn-12 duration and peace triggers", Test24TurnSimulation);
         Run("CampaignFactory bootstraps full synthetic campaign from CSV tables and runs 12 turns", TestCampaignFactorySynthetic);
@@ -117,6 +118,63 @@ internal static class Program
                            bd.AmmunitionExpense + bd.FuelExpense;
         Assert(Math.Abs(bd.TotalExpenses - manualSum) < 1e-6, "TotalExpenses must match sum of breakdown items exactly");
         Assert(Math.Abs(bd.NetMonthlyIncome - (bd.MonthlyBudget - bd.TotalExpenses)) < 1e-6, "NetMonthlyIncome mismatch");
+    }
+
+    private static void TestImportedCrewTraining()
+    {
+        var ps = new ParamStore(new Dictionary<string, string>
+        {
+            ["crew_budget_cost_modifier"] = "10",
+            ["crew_pool_max_ratio"] = "5",
+        });
+        var nation = new NationState("a", "A", isHuman: false, 0, 1e11)
+        {
+            ImportedEconomy = new SavedEconomyInputs(0, 0, 0f, 0f, 0f, 1f, 0f, 0f, false)
+            {
+                TrainingBudgetFraction = 0.5f,
+                CrewPool = 1000,
+            },
+        };
+        OpenUad.Core.Battle.FleetShip Crewed(string name, SavedVesselStatus status, int crew) =>
+            FleetBattleTests.Ship(name, 0, 12f, 1f, 10f) with
+            {
+                ImportedState = new SavedVesselState(status, null, null, null, null, null, null) { CommissioningCrewRequired = crew },
+            };
+        nation.Fleet.Add(Crewed("port", SavedVesselStatus.InPort, 400));
+        nation.Fleet.Add(Crewed("sea", SavedVesselStatus.AtSea, 199));
+        // Ships still building, inactive, mothballed or short of crew are not part of the trained fleet.
+        nation.Fleet.Add(Crewed("building", SavedVesselStatus.Building, 600));
+        nation.Fleet.Add(Crewed("inactive", SavedVesselStatus.Inactive, 300));
+        nation.Fleet.Add(Crewed("mothballed", SavedVesselStatus.Mothballed, 300));
+        nation.Fleet.Add(Crewed("lowcrew", SavedVesselStatus.LowCrew, 300));
+        nation.Fleet.Add(Crewed("sunk", SavedVesselStatus.Sunk, 300) with { IsSunk = true });
+        // Fleet complement 600 with the one extra; pool 1000 is a third of five times that, so the pool counts
+        // at 1 - 0.95 / 3 of its size. The ceiling is ten per man and the state budget scales it by 0.835.
+        double fleet = 1 + 400 + 199, pool = 1000;
+        double ceiling = (pool * (1 - 0.95 * pool / (5 * fleet)) + fleet) * 10;
+        double expected = (0.75 + 4.25 * 1e11 / 5e12) * 0.5 * ceiling;
+        double actual = EconomyEngine.ComputeMonthlyBreakdown(nation, ps).TrainingExpense;
+        Assert(Math.Abs(actual - expected) < 1e-3, $"Expected crew training {expected:F3}, got {actual:F3}");
+
+        var zeroRatio = new ParamStore(new Dictionary<string, string> { ["crew_pool_max_ratio"] = "0" });
+        var empty = new NationState("b", "B", isHuman: false, 0, 1e11)
+        {
+            ImportedEconomy = nation.ImportedEconomy with { CrewPool = 0 },
+        };
+        Assert(double.IsFinite(EconomyEngine.ComputeMonthlyBreakdown(empty, zeroRatio).TrainingExpense), "no pool limit stays finite");
+
+        // A ship whose complement cannot be estimated leaves the fleet uncostable, so the budget share applies.
+        nation.Fleet.Add(Crewed("unknown", SavedVesselStatus.InPort, 0) with
+        {
+            ImportedState = new SavedVesselState(SavedVesselStatus.InPort, null, null, null, null, null, null),
+        });
+        var fallback = EconomyEngine.ComputeMonthlyBreakdown(nation, ps);
+        Assert(Math.Abs(fallback.TrainingExpense - fallback.MonthlyBudget * nation.TrainingBudgetPercent / 100) < 1e-6,
+            "unknown complement falls back to the budget share");
+        nation.Fleet.RemoveAt(nation.Fleet.Count - 1);
+
+        nation.ImportedEconomy = nation.ImportedEconomy with { TrainingBudgetFraction = 0f };
+        Assert(EconomyEngine.ComputeMonthlyBreakdown(nation, ps).TrainingExpense == 0, "no training budget, no charge");
     }
 
     private static void TestDiplomacyEngine()

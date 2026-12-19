@@ -192,9 +192,9 @@ public static class CampaignSave
                     (float)Number(row, 31), (float)Number(row, 27), (float)Number(row, 29),
                     At(row, 49) is true, (float)Number(row, 52), (float)Number(row, 30),
                     (float)Number(row, 20), (int)Number(row, 22), (float)Number(row, 23),
-                    (float)Number(row, 28), At(row, 53) as int? ?? -1, At(row, 54) as int? ?? -1,
+                    (float)Number(row, 28), Integer(At(row, 53)) ?? -1, Integer(At(row, 54)) ?? -1,
                     (float)Number(row, 55), At(row, 59) as float? ?? 100f, At(row, 50) is true,
-                    At(row, 26) as float?, At(row, 32) as int?, At(row, 33) as int?, At(row, 51) as float?,
+                    At(row, 26) as float?, Integer(At(row, 32)), Integer(At(row, 33)), At(row, 51) as float?,
                     At(row, 56) is float capacityFactor && capacityFactor != 0f ? capacityFactor : 1f) : null
             });
         }
@@ -248,7 +248,7 @@ public static class CampaignSave
                 {
                     foreach (var a in armorRows)
                     {
-                        if (a is List<object?> pair && pair.Count >= 2 && pair[0] is int zone)
+                        if (a is List<object?> pair && pair.Count >= 2 && Integer(pair[0]) is int zone)
                             armor[ArmorZone(zone)] = (float)Number(pair, 1);
                     }
                 }
@@ -278,8 +278,8 @@ public static class CampaignSave
                         ReadComponentSelections(At(row, 4)),
                         At(row, 5) is List<object?> technologies ? technologies.OfType<string>().ToArray() : Array.Empty<string>(),
                         At(row, 16) as float?, At(row, 17) as float?, At(row, 75) as float?,
-                        At(row, 76) as int?, At(row, 28) as int?, At(row, 30) as int?),
-                    VesselState = At(row, 66) is int status
+                        Integer(At(row, 76)), Integer(At(row, 28)), Integer(At(row, 30))),
+                    VesselState = Integer(At(row, 66)) is int status
                         ? new SavedVesselState((SavedVesselStatus)status, At(row, 61) as string,
                             At(row, 71) as string, At(row, 72) as string, At(row, 74) as string,
                             At(row, 67) as float?, At(row, 69) as float?)
@@ -373,7 +373,7 @@ public static class CampaignSave
         var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
         if (At(root, 7) is List<object?> rows)
             foreach (var entry in rows)
-                if (entry is List<object?> row && At(row, 0) is string id && At(row, 1) is int offset)
+                if (entry is List<object?> row && At(row, 0) is string id && Integer(At(row, 1)) is int offset)
                     offsets[id] = offset;
         return offsets;
     }
@@ -418,6 +418,15 @@ public static class CampaignSave
     private static float Quat(IReadOnlyList<object?> q, int index) => (float)Number(q, index);
 
     private static object? At(IReadOnlyList<object?> row, int index) => index < row.Count ? row[index] : null;
+
+    /// <summary>A saved integer, which the save packs in the narrowest width that holds it.</summary>
+    internal static int? Integer(object? value) => value switch
+    {
+        int i => i,
+        long l when l is >= int.MinValue and <= int.MaxValue => (int)l,
+        ulong u when u <= int.MaxValue => (int)u,
+        _ => null,
+    };
 
     private static double Number(IReadOnlyList<object?> row, int index) => At(row, index) switch
     {

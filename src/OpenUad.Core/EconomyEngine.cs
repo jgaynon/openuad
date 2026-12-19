@@ -85,7 +85,10 @@ public static class EconomyEngine
         double techExp = effectiveBudget * (nation.TechBudgetPercent / 100.0) * techIncomeFactor;
         double intelExp = nation.ImportedAnnualIncomeEstimate.HasValue
             ? 0 : effectiveBudget * (nation.IntelBudgetPercent / 100.0);
-        double trainExp = effectiveBudget * (nation.TrainingBudgetPercent / 100.0);
+        double trainExp = nation.ImportedEconomy is { TrainingBudgetFraction: float trainingFraction, CrewPool: int crewPool } &&
+            CrewTrainingCeiling(nation, crewPool, parameters) is double ceiling
+            ? Lerp(0.75, 5, nation.StateBudget / 5e12) * trainingFraction * ceiling
+            : effectiveBudget * (nation.TrainingBudgetPercent / 100.0);
         double yardExp = effectiveBudget * (nation.ShipyardBudgetPercent / 100.0);
 
         float trCost = parameters.GetFloat("tr_capacity_cost", 0.01f);
@@ -121,6 +124,29 @@ public static class EconomyEngine
             AmmunitionExpense: nation.AmmunitionExpense,
             FuelExpense: nation.FuelExpense);
     }
+
+    /// <summary>
+    /// The most an imported nation can spend on crew training in a month: a fixed cost per man for the complement of
+    /// its active fleet, plus its reserve pool, which counts for less the larger it is relative to that fleet.
+    /// Null when an active ship's complement is unknown, so the fleet cannot be costed.
+    /// </summary>
+    private static double? CrewTrainingCeiling(NationState nation, int crewPool, ParamStore parameters)
+    {
+        double fleetCrew = 1;
+        foreach (var ship in nation.Fleet)
+        {
+            if (ship.IsSunk || ship.ImportedState is not { } state || !IsTrainedFleet(state.Status)) continue;
+            if (state.CommissioningCrewRequired is not int crew) return null;
+            fleetCrew += crew;
+        }
+        double poolLimit = parameters.GetFloat("crew_pool_max_ratio", 5f) * fleetCrew;
+        double poolShare = poolLimit > 0 ? Math.Clamp(crewPool / poolLimit, 0, 1) : crewPool > 0 ? 1 : 0;
+        return (crewPool * Lerp(1, 0.05, poolShare) + fleetCrew) * parameters.GetFloat("crew_budget_cost_modifier", 10f);
+    }
+
+    private static bool IsTrainedFleet(SavedVesselStatus status) => status is not (SavedVesselStatus.Building or
+        SavedVesselStatus.Inactive or SavedVesselStatus.Sunk or SavedVesselStatus.Scrapped or SavedVesselStatus.Removed or
+        SavedVesselStatus.Mothballed or SavedVesselStatus.LowCrew);
 
     private static double Lerp(double from, double to, double fraction) =>
         from + (to - from) * Math.Clamp(fraction, 0, 1);
