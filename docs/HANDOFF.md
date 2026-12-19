@@ -35,6 +35,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | c56bf48 | Mines, minesweeping gear and depth charges add tons and price; component choice weights no longer count as tons; campaign ships pay no crew training cost |
 | a7b8cfa | Imported torpedo tubes use the technology's torpedo mark |
 | c1be767 | Technology shortens the smoke cooldown |
+| 65c4346 | Battle divisions: ships of one type sail in columns of three or four behind a leader, each division lays its own smoke; new campaigns pay only the naval share of the state budget into naval cash |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -42,7 +43,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 143 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 149 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -55,6 +56,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-battle-sections.png`, `openuad-battle-guns.png`: the new damage map and gun list.
 - `campaign-battle-result-2.png`: a six-against-six campaign battle with smoke, resolved and written back to the fleet (19 December re-check).
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
+- `openuad-battle-divisions.png`: a campaign battle with ships following in column.
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
 
 ## Decisions
@@ -71,6 +73,8 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Default designs for a year carry no optional mines, minesweeping gear or depth charges.
 - Commissioning port choice already follows the original's rule (uniform draw among fitting ports); remaining differences are its random draw.
 - Design technology: a saved ship's technology list is used when present, minus components it does not carry. Otherwise a year-based list is used: every non-component technology of that year plus the newest component of each kind.
+
+- Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station. Line formation is not modelled.
 
 ## Blockers
 
