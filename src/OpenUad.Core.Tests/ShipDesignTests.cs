@@ -545,6 +545,31 @@ internal static class ShipDesignTests
         True(fittings.Where(f => f.PartName.StartsWith("gun_12", StringComparison.Ordinal)).All(f => f.BoreInches == 0.3f), "widened bore");
         True(fittings.Single(f => f.PartName == "casemate_12").BoreInches == -0.2f, "narrowed casemate bore");
         True(fittings.Single(f => f.PartName == "gun_3_x1").BoreInches == 0f, "no saved calibre, no bore");
+        True(new DesignTech().TorpedoGrade == 1 && new DesignTech { Maxima = new Dictionary<string, float> { ["torp_mark"] = 7f } }.TorpedoGrade == 5,
+            "torpedo mark defaults to 1 and stops at 5");
+        var tube = new PartSpec("torpedo_x2", "torpedo", "", 0f, 0f, 5f, 0f, 2, 0f, 0f, 0f);
+        var withTube = new ShipCatalog(catalog.Parts.Values.Append(tube).ToDictionary(p => p.Name), catalog.Guns,
+            new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>()) { ShipTypes = catalog.ShipTypes };
+        var torpedoed = CampaignFleet.ImportedFittings(saved with { Parts = saved.Parts.Append(new SavedShipPart(tube.Name, 0f, 0f, 0f, 0f)).ToArray() },
+            inputs, tech with { Maxima = new Dictionary<string, float>(tech.Maxima) { ["torp_mark"] = 3f } }, withTube);
+        True(torpedoed.Single(f => f.PartName == tube.Name).Grade == 3, "imported torpedo tubes take the technology's torpedo mark");
+        // From technologies: the highest mark wins and a fractional mark is truncated; the sheet uses that mark's multipliers.
+        var marks = UadCsvParser.ParseVanilla("technologies",
+            "@name,effect\nmk2,torp_mark(2)\nmk3,torp_mark(3.7)\nmk1,\"start, torp_mark(1)\"\n"u8.ToArray(), "torpedo marks");
+        var marked = DesignTech.FromTechnologies(new LoadedGameData(new Dictionary<string, CsvTable> { ["technologies"] = marks },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>()), new[] { "mk1", "mk2", "mk3" }, Array.Empty<string>());
+        True(marked.TorpedoGrade == 3, $"highest torpedo mark, truncated: {marked.TorpedoGrade}");
+        var tubeCatalog = new ShipCatalog(new[] { Hull, tube }.ToDictionary(p => p.Name), new Dictionary<string, GunSpec>(),
+            new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+        {
+            ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship },
+            TorpedoTubes = new Dictionary<string, TorpedoTubeRow> { [tube.Name] = new(2f, 3f, new[] { 1f, 1.1f, 1.2f, 1.3f, 1.4f }, new[] { 1f, 2f, 3f, 4f, 5f }) },
+        };
+        var priced = new ParamStore(new Dictionary<string, string> { ["price_torpedoes"] = "2000" });
+        var tubeRow = ShipWeightModel.Rows(Design(new PlacedPart("t", tube.Name) { Grade = marked.TorpedoGrade }), Hull, tubeCatalog, priced)
+            .Single(r => r.Name == "torpedo");
+        Near(2f * 1.2f, tubeRow.Weight, "mark three tube weight");
+        Near(3f * 3f, tubeRow.Cost / tubeRow.Weight / 2000f, "mark three tube price");
         foreach (var gun in fittings.Where(f => f.PartName.StartsWith("gun_12", StringComparison.Ordinal)))
         {
             True(gun.Grade == 3 && gun.Length == 3f, $"{gun.PartName}: calibre choice from the other mount of that calibre, {gun}");

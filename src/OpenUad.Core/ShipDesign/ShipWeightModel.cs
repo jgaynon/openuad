@@ -70,6 +70,9 @@ public sealed record DesignTech
         return best < 0f ? 1 : Math.Clamp((int)best, 1, 5);
     }
 
+    /// <summary>The torpedo mark: the highest <c>torp_mark(mark)</c> among the technologies, 1 to 5, or 1 when none.</summary>
+    public int TorpedoGrade => Maxima.TryGetValue("torp_mark", out float mark) ? Math.Clamp((int)mark, 1, 5) : 1;
+
     /// <summary>
     /// The weight multiplier for parts of a type, from <c>weight(type;percent)</c>. Barbette thickness technologies count
     /// only for parts of at least <see cref="BarbetteMinCaliber"/> inches.

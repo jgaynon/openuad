@@ -265,6 +265,7 @@ public static class CampaignFleet
         PlacedPart Fitting(int index, PartSpec part)
         {
             var placed = new PlacedPart(index.ToString(CultureInfo.InvariantCulture), part.Name);
+            if (part.Type == "torpedo") return placed with { Grade = tech.TorpedoGrade };
             if (part.Type != "gun") return placed;
             int grade = tech.GunGrade(part.CaliberInches);
             var caliber = inputs.TurretCalibers.FirstOrDefault(c => SameGunChoice(c.PartName, c.Casemate, part, catalog));
