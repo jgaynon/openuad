@@ -420,31 +420,50 @@ public sealed class BattleSimulation
     public float HitChance(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance) =>
         HitChanceForFiring(ship, _rules.TuneBarrel(gun), target, distance);
 
-    private float HitChanceForFiring(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance)
+    /// <summary>
+    /// Why <see cref="HitChance"/> comes out as it does: the base chance at this range, then each multiplier that is not 1,
+    /// in the order they apply. Their product, capped to 0 to 1, is the hit chance.
+    /// </summary>
+    public IReadOnlyList<HitChanceFactor> HitChanceBreakdown(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance)
+    {
+        var factors = new List<HitChanceFactor>();
+        HitChanceForFiring(ship, _rules.TuneBarrel(gun), target, distance, factors);
+        return factors;
+    }
+
+    private float HitChanceForFiring(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance, List<HitChanceFactor>? factors = null)
     {
         float chance = _rules.BaseHitChance(gun.Gun, gun.Mark, distance);
+        factors?.Add(new HitChanceFactor(HitChanceFactor.BaseLabel, chance));
         if (chance <= 0f) return 0f;
+        // Each step multiplies by one already-computed value, so recording the steps cannot change the result.
+        void Apply(string label, float multiplier)
+        {
+            chance *= multiplier;
+            if (factors is not null && multiplier != 1f) factors.Add(new HitChanceFactor(label, multiplier));
+        }
         float InverseLerp(float a, float b, float v) => a == b ? 0f : Math.Clamp((v - a) / (b - a), 0f, 1f);
-        chance *= gun.Gun.Mark(gun.Mark).Accuracy * ship.Spec.Accuracy * ship.Spec.CrewTraining * BattleRules.TargetSizeFactor(target.Spec.Tonnage);
+        Apply("Gun, ship, crew training and target size",
+            gun.Gun.Mark(gun.Mark).Accuracy * ship.Spec.Accuracy * ship.Spec.CrewTraining * BattleRules.TargetSizeFactor(target.Spec.Tonnage));
         if (target.Spec.HitSize > 0f)
-            chance *= 1f + 0.2f * Math.Clamp(target.Spec.HitSize / 3f, 0f, 1f);
+            Apply("Target's hit size", 1f + 0.2f * Math.Clamp(target.Spec.HitSize / 3f, 0f, 1f));
         // Aim: "Range finding" penalty while converging, "Range Found" (target-locked) bonus once locked.
         float lowest = _rules.Param("accuracy_aim_lowest", 0.4f);
-        chance *= ship.AimProgress >= 1f
+        Apply(ship.AimProgress >= 1f ? "Range found" : "Range finding", ship.AimProgress >= 1f
             ? _rules.Param("target_locked_bonus", 2.4f)                 // observed ≈2.4× (target_locked_base/exp)
-            : lowest + (1f - lowest) * ship.AimProgress;
+            : lowest + (1f - lowest) * ship.AimProgress);
         float speed = target.SpeedMps;
-        chance *= 1f + _rules.Param("acc_speed_target_fast_mod", -0.3f)
-            * InverseLerp(_rules.Param("acc_speed_target_fast_from", 15f), _rules.Param("acc_speed_target_fast_to", 35f), speed);
-        chance *= 1f + _rules.Param("acc_speed_target_slow_mod", 0.3f)
-            * (1f - InverseLerp(_rules.Param("acc_speed_target_slow_from", -0.1f), _rules.Param("acc_speed_target_slow_to", 10f), speed));
+        Apply("Target's high speed", 1f + _rules.Param("acc_speed_target_fast_mod", -0.3f)
+            * InverseLerp(_rules.Param("acc_speed_target_fast_from", 15f), _rules.Param("acc_speed_target_fast_to", 35f), speed));
+        Apply("Target's slow speed", 1f + _rules.Param("acc_speed_target_slow_mod", 0.3f)
+            * (1f - InverseLerp(_rules.Param("acc_speed_target_slow_from", -0.1f), _rules.Param("acc_speed_target_slow_to", 10f), speed)));
         float turn = MathF.Max(0.01f, _rules.Param("rotation_speed_for_accuracy", 1f));
-        chance *= 1f + _rules.Param("acc_turning_self", -0.15f) * Math.Clamp(MathF.Abs(ship.TurnRate) / turn, 0f, 1f);
-        chance *= 1f + _rules.Param("acc_turning_target", -0.15f) * Math.Clamp(MathF.Abs(target.TurnRate) / turn, 0f, 1f);
-        chance *= 1f + _rules.Param("acc_instab_damage", -30f) / 100f * ship.StructureRatio;
-        chance *= 1f + _rules.Param("acc_instab_flooding", -30f) / 100f * ship.FloodingRatio;
-        chance *= _environmentAccuracy * _rules.CrewAccuracy(ship, gun.IsMain);
-        chance *= _rules.CruiseAccuracy(ship) * _rules.MachineryAccuracy(ship);
+        Apply("Own turning", 1f + _rules.Param("acc_turning_self", -0.15f) * Math.Clamp(MathF.Abs(ship.TurnRate) / turn, 0f, 1f));
+        Apply("Target's turning", 1f + _rules.Param("acc_turning_target", -0.15f) * Math.Clamp(MathF.Abs(target.TurnRate) / turn, 0f, 1f));
+        Apply("Damage instability", 1f + _rules.Param("acc_instab_damage", -30f) / 100f * ship.StructureRatio);
+        Apply("Flooding instability", 1f + _rules.Param("acc_instab_flooding", -30f) / 100f * ship.FloodingRatio);
+        Apply("Conditions and crew", _environmentAccuracy * _rules.CrewAccuracy(ship, gun.IsMain));
+        Apply("Cruise speed and engine vibrations", _rules.CruiseAccuracy(ship) * _rules.MachineryAccuracy(ship));
         float flagshipDistance = float.PositiveInfinity;
         foreach (var ally in _ships)
         {
@@ -452,13 +471,13 @@ public sealed class BattleSimulation
                 flagshipDistance = MathF.Min(flagshipDistance, Distance(ship, ally));
         }
         if (float.IsFinite(flagshipDistance))
-            chance *= MathF.Max(0f, _rules.FlagshipAccuracy(flagshipDistance, ship.Spec.FlagshipBonus));
+            Apply("Flagship communications", MathF.Max(0f, _rules.FlagshipAccuracy(flagshipDistance, ship.Spec.FlagshipBonus)));
         if (ship.ConningTowerDamaged)
-            chance *= Math.Clamp(_rules.Param("conning_tower_damage_acc_loss", 1f), 0f, 1f);
+            Apply("Conning tower damaged", Math.Clamp(_rules.Param("conning_tower_damage_acc_loss", 1f), 0f, 1f));
         if (ship.FireControlDamaged)
-            chance *= Math.Clamp(_rules.Param("fire_control_damage_acc_loss", 1f), 0f, 1f);
-        if (ShootingThroughSmoke(ship)) chance *= 1f + _rules.Param("smoke_accuracy_outgoing", 0f) / 100f;
-        if (TargetBehindSmoke(ship, target)) chance *= 1f + _rules.Param("smoke_accuracy_incoming", 0f) / 100f;
+            Apply("Fire control damaged", Math.Clamp(_rules.Param("fire_control_damage_acc_loss", 1f), 0f, 1f));
+        if (ShootingThroughSmoke(ship)) Apply("Shooting through smoke", 1f + _rules.Param("smoke_accuracy_outgoing", 0f) / 100f);
+        if (TargetBehindSmoke(ship, target)) Apply("Target behind smoke", 1f + _rules.Param("smoke_accuracy_incoming", 0f) / 100f);
         return Math.Clamp(chance, 0f, 1f);
     }
 

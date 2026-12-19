@@ -221,6 +221,7 @@ internal static class BattleTests
         yield return ("Smoke screens last, cool down and follow the ships that lay them", TestSmokeScreenLifetime);
         yield return ("A target is behind smoke when the line of fire passes near a smoke ship", TestTargetBehindSmoke);
         yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
+        yield return ("The hit chance breakdown lists the factors that make up the hit chance", TestHitChanceBreakdown);
         yield return ("Ship types with the smoke param can lay smoke", TestSmokeShipTypes);
         yield return ("The computer lays smoke when both sides are in sight, but not for the player", TestAiSmoke);
         yield return ("BattleRules.TorpedoDamage", TestTorpedoDamage);
@@ -1112,6 +1113,40 @@ internal static class BattleTests
         Assert(types["big"].CanLaySmoke && types["small"].CanLaySmoke, "the smoke param marks a type that can lay smoke");
         Assert(!types["plain"].CanLaySmoke, "other params do not");
         Close(types["big"].GunDamageTaken, 0.5, msg: "other params still read");
+    }
+
+    private static void TestHitChanceBreakdown()
+    {
+        var gun = BattleGun("fixture", Gun("fixture", 5f, hitChanceMult: 0.1f), 0f, 0f, 180f);
+        var rules = RulesWith(("smoke_range", "700"), ("smoke_accuracy_incoming", "-20"), ("conning_tower_damage_acc_loss", "0.6"),
+            ("openuad_barrel_accuracy_max", "0.3"), ("gun_length_range_max", "0.5"));
+        var sim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var a = sim.AddShip(SmokeShip("A", 0, false) with { Guns = new[] { gun } }, 0f, 0f, 0f, 0f);
+        var b = sim.AddShip(SmokeShip("B", 1, true) with { Guns = new[] { gun } }, 0f, 4000f, 0f, 12f);
+        a.ConningTowerDamaged = true;
+        sim.LaySmoke(1);
+        var factors = sim.HitChanceBreakdown(a, gun, b, 4000f);
+        Assert(factors.Count > 2 && factors[0].IsBase && factors.Skip(1).All(f => !f.IsBase), "the base chance comes first");
+        Assert(factors.Skip(1).All(f => f.Multiplier != 1f), "multipliers of 1 are left out");
+        // Multiplying the factors in order repeats the simulation's own steps, so the result is bit-for-bit the same.
+        float product = factors.Aggregate(1f, (p, f) => p * f.Multiplier);
+        Assert(Math.Clamp(product, 0f, 1f) == sim.HitChance(a, gun, b, 4000f), "the factors multiply exactly to the hit chance");
+        Assert(factors.Select(f => f.Label).SequenceEqual(new[] { HitChanceFactor.BaseLabel, "Gun, ship, crew training and target size",
+            "Range finding", "Target's slow speed", "Conning tower damaged", "Target behind smoke" }),
+            "factors are listed in the order they apply: " + string.Join(", ", factors.Select(f => f.Label)));
+        // A long barrel is tuned for both: its breakdown must use the tuned gun too.
+        var longGun = gun with { BarrelLengthRatio = 1.5f };
+        foreach (float range in new[] { 2000f, 4000f, 9000f })
+        {
+            float tuned = sim.HitChanceBreakdown(a, longGun, b, range).Aggregate(1f, (p, f) => p * f.Multiplier);
+            Assert(Math.Clamp(tuned, 0f, 1f) == sim.HitChance(a, longGun, b, range), $"a tuned barrel's breakdown matches at {range} m");
+        }
+        Assert(sim.HitChance(a, longGun, b, 4000f) != sim.HitChance(a, gun, b, 4000f), "fixture: barrel tuning changes the hit chance");
+        Assert(factors.Any(f => f.Label == "Target behind smoke" && MathF.Abs(f.Multiplier - 0.8f) < 1e-6f), "smoke is listed");
+        Assert(factors.Any(f => f.Label == "Conning tower damaged" && MathF.Abs(f.Multiplier - 0.6f) < 1e-6f), "damage is listed");
+        Assert(factors.Any(f => f.Label == "Range finding"), "aim is listed");
+        var none = sim.HitChanceBreakdown(a, gun, b, 1e9f);
+        Assert(none.Count == 1 && none[0].IsBase && none[0].Multiplier <= 0f, "out of range there is only a zero base");
     }
 
     private static void TestTorpedoDamage()

@@ -1155,6 +1155,20 @@ public sealed partial class BattleView : HSplitContainer
             float ends = _sim.SmokeEndsAt(side);
             if (!float.IsNaN(ends)) lines.Add($"{(side == 0 ? "Your" : "Enemy")} smoke screen: {MathF.Max(0f, ends - _sim.Time):F0} s left");
         }
+        // Shoot info, as in the original: why the commanded ship's main guns hit as often as they do.
+        if (Commanded() is { Target: { IsSunk: false, Spotted: true } target } shooter &&
+            shooter.Guns.Where(g => !g.IsDestroyed).OrderByDescending(g => g.Spec.IsMain).ThenByDescending(g => g.Spec.Gun.CaliberInch)
+                .FirstOrDefault() is { } shown)
+        {
+            float distance = BattleSimulation.Distance(shooter, target);
+            lines.Add("");
+            lines.Add($"Shoot info: {_sim.HitChance(shooter, shown.Spec, target, distance):P1} hit chance, " +
+                $"{shown.Spec.Gun.CaliberInch:0.#}\" at {distance / 1000f:F1} km");
+            foreach (var factor in _sim.HitChanceBreakdown(shooter, shown.Spec, target, distance))
+                lines.Add(factor.IsBase
+                    ? $"  Base {factor.Multiplier:P1}"
+                    : $"  {(factor.Multiplier >= 1f ? "+" : "")}{(factor.Multiplier - 1f) * 100f:F1}% {factor.Label}");
+        }
         foreach (var v in _ships)
         {
             var s = v.Ship;

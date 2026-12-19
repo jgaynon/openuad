@@ -319,3 +319,10 @@ internal static class Angles
     public static float Approach(float value, float target, float step) =>
         value < target ? MathF.Min(target, value + step) : MathF.Max(target, value - step);
 }
+
+/// <summary>One step of a hit chance: the base chance at the range, or a multiplier applied to it.</summary>
+public sealed record HitChanceFactor(string Label, float Multiplier)
+{
+    public const string BaseLabel = "Base";
+    public bool IsBase => Label == BaseLabel;
+}
