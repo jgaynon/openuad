@@ -190,7 +190,7 @@ internal static class CampaignSaveTests
             "@name,type,beamCoef,draughtCoef\nhull,hull,1,2\n"u8.ToArray(), "synthetic parts");
         var types = UadCsvParser.ParseVanilla("shipTypes", "@name\nca\n"u8.ToArray(), "synthetic types");
         var technologies = UadCsvParser.ParseVanilla("technologies",
-            "@name,effect,component\ntrial-tech,build(10),trial-engine\nother,build(50),unused-engine\n"u8.ToArray(), "synthetic technologies");
+            "@name,effect,component\ntrial-tech,\"build(10), smoke_duration(30)\",trial-engine\nother,\"build(50), smoke_duration(500)\",unused-engine\n"u8.ToArray(), "synthetic technologies");
         var data = new LoadedGameData(new Dictionary<string, CsvTable>
             { ["parts"] = parts, ["shipTypes"] = types, ["technologies"] = technologies },
             new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
@@ -213,6 +213,28 @@ internal static class CampaignSaveTests
         Assert(owner.ImportedSurfaceShipyardLoad is null, "missing displacement leaves active demand unknown");
         Assert(MathF.Abs(CampaignFleet.ConstructionTechnologyMultiplier(fleetShip, data).GetValueOrDefault() - 0.95f) < 0.00001f,
             "only fitted component technology contributes, alongside the signed ship flaw");
+        var withData = CampaignFleet.ToFleetShip(ship with { HullDesign = "hull", Tonnage = 1_000f }, ShipCatalog.FromGameData(data), data: data)!;
+        Assert(MathF.Abs(withData.Spec.SmokeDurationMod - 1.3f) < 1e-5f,
+            $"smoke lasts longer by the fitted technology's percentage ({withData.Spec.SmokeDurationMod})");
+        Assert(fleetShip.Spec.SmokeDurationMod == 1f, "without game data smoke keeps its base duration");
+
+        // Without a saved technology list, the build year's technologies count, and later ones do not.
+        var dated = UadCsvParser.ParseVanilla("technologies",
+            ("@name,type,year,effect\nearly,a,1900,smoke_duration(20)\nlater,b,1910,smoke_duration(40)\n" +
+             "future,c,1930,smoke_duration(400)\n").Select(c => (byte)c).ToArray(), "dated technologies");
+        LoadedGameData With(params (string Name, CsvTable Table)[] tables) => new(
+            tables.Concat(new (string Name, CsvTable Table)[] { ("parts", parts), ("shipTypes", types) }).ToDictionary(t => t.Name, t => t.Table),
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        float Smoke(SavedShip s, LoadedGameData d) => CampaignFleet.ToFleetShip(s, ShipCatalog.FromGameData(d), data: d)!.Spec.SmokeDurationMod;
+        var yearData = With(("technologies", dated));
+        var noInputs = ship with { HullDesign = "hull", Tonnage = 1_000f, YearBuilt = 1915, DesignInputs = null };
+        Assert(MathF.Abs(Smoke(noInputs, yearData) - 1.6f) < 1e-5f, $"no saved inputs: the build year's technologies ({Smoke(noInputs, yearData)})");
+        var noTechs = noInputs with { DesignInputs = ship.DesignInputs! with { Technologies = Array.Empty<string>() } };
+        Assert(MathF.Abs(Smoke(noTechs, yearData) - 1.6f) < 1e-5f, "an empty technology list also falls back to the build year");
+        Assert(Smoke(noInputs, With()) == 1f, "a missing technology table leaves smoke at its base duration");
+        var harmful = UadCsvParser.ParseVanilla("technologies",
+            "@name,type,year,effect\nbad,a,1900,smoke_duration(-250)\n"u8.ToArray(), "harmful technology");
+        Assert(Smoke(noInputs, With(("technologies", harmful))) == 0f, "the multiplier never goes below zero");
     }
 
     private static void ProvincePopulation()

@@ -41,6 +41,8 @@ public sealed record DesignTech
     /// </summary>
     public IReadOnlyDictionary<string, float> Effects { get; init; } = new Dictionary<string, float>();
 
+    /// <summary>An "add" multiplier: one plus a hundredth of the summed effect, never below zero.</summary>
+    public float Add(string effect) => Math.Max(0f, 1f + 0.01f * Effects.GetValueOrDefault(effect));
     /// <summary>A "reduce" multiplier: one minus a hundredth of the summed effect, never below zero.</summary>
     public float Reduce(string effect) => Math.Max(0f, 1f - 0.01f * Effects.GetValueOrDefault(effect));
     /// <summary>The largest single value of an effect (the game's <c>TechMax</c>).</summary>

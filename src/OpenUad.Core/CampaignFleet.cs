@@ -91,11 +91,15 @@ public static class CampaignFleet
         float? TowerPosition(string typeName) => saved.Parts.FirstOrDefault(part =>
             catalog.Parts.TryGetValue(part.Name, out var spec) && spec.Type == typeName)?.Z;
 
+        // Worked out once: the smoke multiplier and the design price both read it.
+        var technology = data is null ? null : DesignTechnology(saved, data);
         var battle = new BattleShipSpec(saved.Name, 0, type, saved.Tonnage, length, beam, 20f, scheme,
             -0.3f * length, 0.3f * length, gunSpecs.Select(g => g.Spec).ToArray())
         {
             Survivability = 0.5f,
             Torpedoes = torpedoes,
+            // Smoke duration merges as an "add" technology effect.
+            SmokeDurationMod = technology?.Add("smoke_duration") ?? 1f,
             ConningTowerZ = TowerPosition("tower_main"),
             FireControlZ = TowerPosition("tower_sec"),
         };
@@ -113,7 +117,7 @@ public static class CampaignFleet
                     ConstructionTechnologyFactor = ConstructionTechnologyMultiplier(ship, data),
                     CommissioningCrewRequired = EstimateCommissioningCrew(saved, state, catalog, data.Params),
                     MaintenanceTechFactor = MaintenanceTechnologyMultiplier(ship, data),
-                    DesignCost = EvaluateDesign(saved, ship, catalog, data)?.TotalCost is > 0f and var cost && float.IsFinite(cost)
+                    DesignCost = EvaluateDesign(saved, ship, catalog, data, technology)?.TotalCost is > 0f and var cost && float.IsFinite(cost)
                         ? cost : null,
                 } }
             : ship;
@@ -180,8 +184,15 @@ public static class CampaignFleet
     public static float? EstimateDesignWeight(SavedShip saved, FleetShip fleetShip, ShipCatalog catalog, LoadedGameData data) =>
         EvaluateDesign(saved, fleetShip, catalog, data)?.TotalWeightTons is > 0f and var weight && float.IsFinite(weight) ? weight : null;
 
+    /// <summary>The ship's own saved technologies, less components it does not carry; otherwise those of its build year.</summary>
+    private static DesignTech DesignTechnology(SavedShip saved, LoadedGameData data) =>
+        saved.DesignInputs is { Technologies.Count: > 0 } inputs
+            ? DesignTech.FromTechnologies(data, inputs.Technologies, inputs.Components.Values)
+            : DesignTech.ForYear(data, saved.YearBuilt);
+
     /// <summary>The saved design run through the designer's weight and price sheet, when its inputs were all saved.</summary>
-    private static ShipEvaluationResult? EvaluateDesign(SavedShip saved, FleetShip fleetShip, ShipCatalog catalog, LoadedGameData data)
+    private static ShipEvaluationResult? EvaluateDesign(SavedShip saved, FleetShip fleetShip, ShipCatalog catalog, LoadedGameData data,
+        DesignTech? technology = null)
     {
         if (saved.DesignInputs is not
             { SpeedMetersPerSecond: > 0f and var speed, OperatingRange: int range, Survivability: int survivability,
@@ -191,9 +202,7 @@ public static class CampaignFleet
             saved.Parts.Any(part => !catalog.Parts.ContainsKey(part.Name)))
             return null;
 
-        var tech = inputs.Technologies.Count > 0
-            ? DesignTech.FromTechnologies(data, inputs.Technologies, inputs.Components.Values)
-            : DesignTech.ForYear(data, saved.YearBuilt);
+        var tech = technology ?? DesignTechnology(saved, data);
         var fittings = ImportedFittings(saved, inputs, tech, catalog);
         var blueprint = new ShipBlueprint(saved.Name, saved.HullDesign, displacement, speed / 0.514444f,
             fleetShip.Spec.Armor, inputs.Components.Values.ToArray(), fittings)

@@ -122,6 +122,7 @@ public static class OutfittedDesign
         {
             Survivability = design.Survivability / 4f,
             GunDamageReceived = design.Tech.GunDamageReceived,
+            SmokeDurationMod = design.Tech.Add("smoke_duration"),
             ConningTowerZ = ship.Fittings.FirstOrDefault(f => f.Role == FittingRole.MainTower)?.Position.Z,
             FireControlZ = ship.Fittings.FirstOrDefault(f => f.Role == FittingRole.SecondaryTower)?.Position.Z,
             Torpedoes = ship.Fittings.Where(f => f.Role == FittingRole.Torpedo).Select(f => Launcher(f, torpedo)).ToArray(),
