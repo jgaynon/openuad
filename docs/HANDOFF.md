@@ -26,6 +26,8 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 1f920fc | Shoot Info: the battle view lists every hit-chance factor for the commanded ship |
 | 83c7c50 | The original's time compression steps (up to 30x) and softer wakes |
 | 04bc5f0 | Technology lengthens smoke screens |
+| 87de7a6 | Damage section map with structure and float figures for the commanded ship |
+| c15aa0b | Gun list by calibre with ammunition left and guns ready |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -43,6 +45,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `campaign-battle-midfight.png`, `campaign-battle-result.png`: a six-against-six campaign battle played from the campaign and written back.
 - `openuad-campaign-map.png` against `vanilla-campaign-map.png`: the political map.
 - `vanilla-battle.png` (new reference), `openuad-battle-smoke.png`, `openuad-battle-sea.png`, `openuad-battle-shootinfo.png`, `openuad-battle-wakes.png`.
+- `openuad-battle-sections.png`, `openuad-battle-guns.png`: the new damage map and gun list.
 - `campaign-battle-result-2.png`: a six-against-six campaign battle with smoke, resolved and written back to the fleet (19 December re-check).
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
@@ -69,4 +72,4 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 1. Divisions in battle (formations, and smoke per division), the largest remaining battle gap in the research repo's parity backlog (`ROADMAP.md`).
 2. Model the saved bore change (calibre interpolation) to close the last gun weight and price gap, then trace the armour price gap.
-3. Battle UI parity: a damage silhouette (structure and floatability by section) and per-calibre gun cards with ammunition counts; then the constructor's dockyard backdrop.
+3. Constructor dockyard backdrop and side-on camera; then trace the armour price gap (0.84 of the original).
