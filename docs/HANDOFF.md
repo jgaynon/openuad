@@ -39,6 +39,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 7cdd3dc | Imported ships at sea low on fuel pay more upkeep |
 | 2c05fac | New campaigns take the original's yearly income formula (base income by start decade plus province development); 1900 Britain starts with 1.21 billion against the original's 1.29 |
 | 4027558 | New campaigns take each nation's starting government and main party into income and naval share, net out the army's allocation, and draw the original's random budget setting; yearly income matches the original's 1900 start exactly, cash within 6% |
+| 19abc66 | New campaigns' starting cash varies by up to the original's randomness, seeded from the campaign |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
