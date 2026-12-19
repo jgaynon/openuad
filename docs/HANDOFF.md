@@ -38,6 +38,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 65c4346 | Battle divisions: ships of one type sail in columns of three or four behind a leader, each division lays its own smoke; new campaigns pay only the naval share of the state budget into naval cash |
 | 7cdd3dc | Imported ships at sea low on fuel pay more upkeep |
 | 2c05fac | New campaigns take the original's yearly income formula (base income by start decade plus province development); 1900 Britain starts with 1.21 billion against the original's 1.29 |
+| 4027558 | New campaigns take each nation's starting government and main party into income and naval share, net out the army's allocation, and draw the original's random budget setting; yearly income matches the original's 1900 start exactly, cash within 6% |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -45,7 +46,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 149 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 150 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -78,6 +79,8 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Design technology: a saved ship's technology list is used when present, minus components it does not carry. Otherwise a year-based list is used: every non-component technology of that year plus the newest component of each kind.
 
 - Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station. Line formation is not modelled.
+
+- The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
 
