@@ -19,8 +19,11 @@ public partial class CampaignChart : Control
     private static readonly Color Port = new("#e3c281");
     private static readonly Color Rival = new("#e59481");
     private static readonly Color Ink = new("#edf6fa");
+    private static readonly Color Border = new(0.1f, 0.14f, 0.16f, 0.55f);
     private static readonly Lazy<Vector2[][]> Coastline = new(ReadLand);
     private readonly List<Vector2[]> _visibleLand = new();
+    private readonly List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
+    private IReadOnlyList<Territory> _territories = Array.Empty<Territory>();
     private CampaignMap? _map;
     private FleetTheatre? _theatre;
     private string? _playerId;
@@ -33,6 +36,18 @@ public partial class CampaignChart : Control
     private Rect2 _chart;
 
     public event Action<string>? PlaceSelected;
+
+    /// <summary>A province's position and the colour of the nation that holds it.</summary>
+    public readonly record struct Territory(float Longitude, float Latitude, Color Color);
+
+    /// <summary>Shades the land by the nearest province's holder. Redraws only when something changed.</summary>
+    public void SetTerritories(IReadOnlyList<Territory> territories)
+    {
+        if (territories.SequenceEqual(_territories)) return;
+        _territories = territories;
+        _landDirty = true;
+        QueueRedraw();
+    }
 
     public override void _Ready()
     {
@@ -76,11 +91,13 @@ public partial class CampaignChart : Control
         if (_landDirty) PrepareChart();
         if (_chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
         DrawGrid();
-        foreach (var land in _visibleLand)
+        foreach (var land in _visibleLand) DrawColoredPolygon(land, Land);
+        foreach (var (shape, color) in _visibleTerritory)
         {
-            DrawColoredPolygon(land, Land);
-            DrawPolyline(land.Append(land[0]).ToArray(), Coast, 1f, true);
+            DrawColoredPolygon(shape, color);
+            DrawPolyline(shape.Append(shape[0]).ToArray(), Border, 0.8f, true);
         }
+        foreach (var land in _visibleLand) DrawPolyline(land.Append(land[0]).ToArray(), Coast, 1f, true);
         if (_map is { } map)
         {
             foreach (var link in map.Passages)
@@ -120,6 +137,44 @@ public partial class CampaignChart : Control
                 var projected = polygon.Select(p => Project(p + shift)).ToArray();
                 foreach (var clipped in Geometry2D.IntersectPolygons(projected, clip))
                     if (clipped.Length >= 3) _visibleLand.Add(clipped);
+            }
+        }
+        PrepareTerritory();
+    }
+
+    /// <summary>Splits the visible land into each province's nearest-point cell, tinted by its holder.</summary>
+    private void PrepareTerritory()
+    {
+        _visibleTerritory.Clear();
+        if (_territories.Count == 0 || _visibleLand.Count == 0) return;
+        // Every province takes part, with copies a world to either side, so the nearest holder always wins,
+        // even across the edge of the view or the antimeridian.
+        var points = new List<System.Numerics.Vector2>();
+        var colors = new List<Color>();
+        foreach (var territory in _territories)
+        {
+            float longitude = LongitudeNear(territory.Longitude, _geography.GetCenter().X);
+            for (int copy = -1; copy <= 1; copy++)
+            {
+                var projected = Project(new Vector2(longitude + copy * 360f, territory.Latitude));
+                points.Add(new System.Numerics.Vector2(projected.X, projected.Y));
+                colors.Add(territory.Color);
+            }
+        }
+        var cells = CampaignTerritory.VoronoiCells(points, new System.Numerics.Vector2(_chart.Position.X, _chart.Position.Y),
+            new System.Numerics.Vector2(_chart.End.X, _chart.End.Y));
+        var landBounds = _visibleLand.Select(land => Bounds(land)).ToArray();
+        for (int i = 0; i < cells.Count; i++)
+        {
+            if (cells[i].Length < 3) continue;
+            var cell = cells[i].Select(v => new Vector2(v.X, v.Y)).ToArray();
+            var cellBounds = Bounds(cell);
+            var tint = Land.Lerp(colors[i], 0.6f);
+            for (int k = 0; k < _visibleLand.Count; k++)
+            {
+                if (!landBounds[k].Intersects(cellBounds)) continue;
+                foreach (var piece in Geometry2D.IntersectPolygons(_visibleLand[k], cell))
+                    if (piece.Length >= 3) _visibleTerritory.Add((piece, tint));
             }
         }
     }

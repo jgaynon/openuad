@@ -136,6 +136,7 @@ public partial class MainShell
             _mapBlockades.Hide();
             _worldChart.Disabled = true;
             _worldChart.Text = "World overview";
+            _campaignChart.SetTerritories(Territories());
             _campaignChart.SetState(null, null, null, null, world: true);
             return;
         }
@@ -223,8 +224,35 @@ public partial class MainShell
         }).Where(detail => detail.Length > 0);
         _mapBlockades.Text = string.Join("\n", details);
         _mapBlockades.Visible = _sim.IsAtTurnBoundary && _mapBlockades.Text.Length > 0;
+        _campaignChart.SetTerritories(Territories());
         _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station),
             _worldChart.ButtonPressed, nationsWithShips);
+    }
+
+    /// <summary>
+    /// Every province with a position in the game's province table, coloured by the nation that holds it now
+    /// (the player's colour from the players table, or neutral land for a holder without one).
+    /// </summary>
+    private CampaignChart.Territory[] Territories()
+    {
+        if (_gameData?.GetTable("provinces") is not { } provinces) return Array.Empty<CampaignChart.Territory>();
+        var players = _gameData.GetTable("players");
+        var holders = _sim.Provinces.ToDictionary(p => p.Id, p => p.ControllerId, StringComparer.Ordinal);
+        var territories = new List<CampaignChart.Territory>();
+        foreach (string id in provinces.Order)
+        {
+            var row = provinces.Rows[id];
+            if (!float.TryParse(row.GetValueOrDefault("latitude", ""), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out float latitude) ||
+                !float.TryParse(row.GetValueOrDefault("longitude", ""), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out float longitude) ||
+                !float.IsFinite(latitude) || !float.IsFinite(longitude)) continue;
+            string holder = holders.GetValueOrDefault(id) ?? row.GetValueOrDefault("controller", "").Trim();
+            string hex = players?.GetCell(holder, "color")?.Trim() ?? "";
+            var color = hex.Length == 6 && Color.HtmlIsValid(hex) ? Color.FromHtml(hex) : new Color("#364d53");
+            territories.Add(new CampaignChart.Territory(longitude, latitude, color));
+        }
+        return territories.ToArray();
     }
 
     private string BlockadeText(string attackerId, string defenderId)
