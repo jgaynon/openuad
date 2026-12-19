@@ -162,6 +162,7 @@ public static class OutfittedDesign
             {
                 WeaponDamageBonus = weaponDamageBonus,
                 BarrelLengthRatio = f.GunModel?.LengthModifier ?? 1f,
+                IsCasemate = f.Role == FittingRole.Casemate,
             }, f));
         }
         return guns;

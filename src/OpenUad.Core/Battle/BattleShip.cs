@@ -16,6 +16,12 @@ public sealed record BattleGunSpec(string Name, GunSpec Gun, int Mark, int Barre
     public float ReloadSeconds { get; init; }
     /// <summary>Barrel length relative to the standard model. Missing or invalid measurements use 1.</summary>
     public float BarrelLengthRatio { get; init; } = 1f;
+    /// <summary>A casemate gun, which stands on no barbette.</summary>
+    public bool IsCasemate { get; init; }
+    /// <summary>This gun's own turret side, roof and barbette armour in inches; null uses the ship's turret armour.</summary>
+    public float? SideArmorInches { get; init; }
+    public float? TopArmorInches { get; init; }
+    public float? BarbetteArmorInches { get; init; }
 }
 
 public sealed record TorpedoTubeSpec(string Name, float X, float Z, float RestBearing, float ArcHalfAngle, int Tubes, float SpeedKnots, float RangeMeters)

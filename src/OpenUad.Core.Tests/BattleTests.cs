@@ -606,6 +606,41 @@ internal static class BattleTests
         Assert(Hit(90f, true) == HitResult.Penetration, "bow hit does not cross citadel armour");
         Assert(Hit(-10f, false) == HitResult.Partial, "barbette stops a shell that passes through the inner deck");
         Assert(Hit(-10f, false, turretHit: true) == HitResult.Penetration, "direct turret hit uses its own plates");
+
+        HitResult Under(BattleGunSpec mount)
+        {
+            var other = new BattleSimulation(rules, 3);
+            var target = other.AddShip(Battleship("target", 1, ShipType(), 30000f, armor, new[] { mount })
+                with { CitadelMinZ = -50f, CitadelMaxZ = 50f }, 0f, 0f, 0f, 0f);
+            return other.ClassifyGunHit(target, target.Sections[target.SectionAt(-10f, 3)], false, false, ShellType.AP, 200f, 90f, 30f);
+        }
+        Assert(Under(gun with { BarbetteArmorInches = 0f }) == HitResult.Penetration, "a gun's own saved barbette replaces the ship's");
+        Assert(Under(gun with { BarbetteArmorInches = 3f }) == HitResult.Partial, "a gun's own barbette protects like the ship's");
+        Assert(Under(gun with { IsCasemate = true }) == HitResult.Penetration, "a casemate stands on no barbette");
+        Assert(Under(gun with { Gun = Gun("small", 2f) }) == HitResult.Penetration, "a small calibre carries no barbette");
+
+        HitResult UnderPair(BattleGunSpec first, BattleGunSpec second, ArmorScheme scheme)
+        {
+            var other = new BattleSimulation(rules, 3);
+            var target = other.AddShip(Battleship("target", 1, ShipType(), 30000f, scheme, new[] { first, second })
+                with { CitadelMinZ = -50f, CitadelMaxZ = 50f }, 0f, 0f, 0f, 0f);
+            return other.ClassifyGunHit(target, target.Sections[target.SectionAt(-10f, 3)], false, false, ShellType.AP, 200f, 90f, 30f);
+        }
+        var thin = gun with { BarbetteArmorInches = 0f };
+        var thick = gun with { Name = "second", BarbetteArmorInches = 3f };
+        var noBarbette = armor with { BarbetteInches = 0f };
+        Assert(UnderPair(thin, thick, noBarbette) == HitResult.Partial && UnderPair(thick, thin, noBarbette) == HitResult.Partial,
+            "the thickest barbette in the section counts, in either order, even when the ship has none");
+
+        var plates = new BattleSimulation(RulesWith(("w_small_gun_armor_threshold", "8")), 3);
+        var scheme = new ArmorScheme(TurretInches: 9f, TurretTopInches: 4f, SecondaryTurretInches: 2f);
+        var big = BattleGun("big", Gun("big", 12f), 0f, 0f, 180f);
+        var light = BattleGun("light", Gun("light", 4f), 0f, 0f, 180f);
+        Assert(plates.TurretPlate(big, scheme, true) == 9f && plates.TurretPlate(big, scheme, false) == 4f, "main calibre uses the main turret plates");
+        Assert(plates.TurretPlate(light, scheme, true) == 2f && plates.TurretPlate(light, scheme, false) == 1f, "small calibre uses secondary plates, half on the roof");
+        var own = big with { SideArmorInches = 7f, TopArmorInches = 3f };
+        Assert(plates.TurretPlate(own, scheme, true) == 7f && plates.TurretPlate(own, scheme, false) == 3f, "a gun's own side and roof replace the ship's");
+        Assert(plates.TurretPlate(light with { SideArmorInches = 0f }, scheme, true) == 0f, "an explicit zero is kept");
     }
 
     private static void TestProtectedMagazines()

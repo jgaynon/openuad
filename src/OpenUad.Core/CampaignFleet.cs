@@ -47,8 +47,14 @@ public static class CampaignFleet
                 if (!catalog.Guns.TryGetValue(key, out var baseGun)) continue;
                 bool main = inches >= maxCaliber - 0.05f;
                 var gun = catalog.ResolveGun(baseGun, inches);
+                bool casemate = spec.MountPoints.Contains("casemate");
+                var own = saved.DesignInputs is { } design ? SavedArmorFor(design, catalog, spec) : null;
                 gunSpecs.Add((new BattleGunSpec(part.Name, gun, 1, Math.Max(1, spec.Barrels), main,
-                    part.X, part.Z, part.Yaw, spec.Type == "gun" && !main ? SideGunArc : MainGunArc), inches));
+                    part.X, part.Z, part.Yaw, spec.Type == "gun" && !main ? SideGunArc : MainGunArc)
+                {
+                    IsCasemate = casemate,
+                    SideArmorInches = own?.SideMm / 25.4f, TopArmorInches = own?.TopMm / 25.4f, BarbetteArmorInches = own?.BarbetteMm / 25.4f,
+                }, inches));
             }
             else if (spec.Type == "torpedo" && torpedo is not null)
             {
@@ -201,6 +207,15 @@ public static class CampaignFleet
         return ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params);
     }
 
+    // The designer keeps one choice per calibre and mount kind, stored on whichever turret part it was made for.
+    private static bool SameGunChoice(string partName, bool casemate, PartSpec gun, ShipCatalog catalog) =>
+        casemate == gun.MountPoints.Contains("casemate") &&
+        catalog.Parts.TryGetValue(partName, out var chosen) && chosen.CaliberInches == gun.CaliberInches;
+
+    /// <summary>The turret armour a design saved for a gun's calibre and mount kind.</summary>
+    internal static SavedTurretArmor? SavedArmorFor(SavedShipDesignInputs inputs, ShipCatalog catalog, PartSpec gun) =>
+        inputs.TurretArmors.FirstOrDefault(c => SameGunChoice(c.PartName, c.Casemate, gun, catalog));
+
     /// <summary>
     /// An imported design's fittings. Guns take their mark from the technology, their gun model's weight modifier, and
     /// the length and armour the designer saved for their calibre and mount kind.
@@ -219,12 +234,8 @@ public static class CampaignFleet
             var placed = new PlacedPart(index.ToString(CultureInfo.InvariantCulture), part.Name);
             if (part.Type != "gun") return placed;
             int grade = tech.GunGrade(part.CaliberInches);
-            bool casemate = part.MountPoints.Contains("casemate");
-            bool Matches(string partName, bool entryCasemate) => entryCasemate == casemate &&
-                catalog.Parts.TryGetValue(partName, out var chosen) && chosen.CaliberInches == part.CaliberInches;
-            // The designer keeps one choice per calibre and mount kind, stored on whichever turret part it was made for.
-            var caliber = inputs.TurretCalibers.FirstOrDefault(c => Matches(c.PartName, c.Casemate));
-            var armor = inputs.TurretArmors.FirstOrDefault(c => Matches(c.PartName, c.Casemate));
+            var caliber = inputs.TurretCalibers.FirstOrDefault(c => SameGunChoice(c.PartName, c.Casemate, part, catalog));
+            var armor = SavedArmorFor(inputs, catalog, part);
             float modifier = catalog.FindGunModel(part.Name, saved.Nation, shipType, grade)?.WeightModifier ?? 1f;
             return placed with
             {

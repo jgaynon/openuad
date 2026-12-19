@@ -388,8 +388,7 @@ public sealed class BattleSimulation
         float plate = turret is null
             ? side ? (section.IsEnd ? armor.BeltExtendedInches : armor.BeltInches) : section.IsEnd ? armor.DeckExtendedInches : armor.DeckInches
             // Turret armour follows the gun's calibre, as the designer priced it; the firing role is separate.
-            : turret.Spec.Gun.CaliberInch >= _rules.Param("w_small_gun_armor_threshold", 8f)
-                ? (side ? armor.TurretInches : armor.TurretTopInches) : armor.SecondaryTurretInches * (side ? 1f : 0.5f);
+            : TurretPlate(turret.Spec, armor, side);
         float sloped = turret is null
             ? BattleRules.SlopedArmor(plate * 25.4f, side, slope, oblique, section.Sloping, section.Damage)
             : BattleRules.SlopedArmor(plate * 25.4f, side, slope, oblique);
@@ -442,13 +441,25 @@ public sealed class BattleSimulation
             section.CenterZ >= spec.CitadelMinZ && section.CenterZ <= spec.CitadelMaxZ;
         var layers = inCitadel ? (side ? spec.Armor.InnerBelt : spec.Armor.InnerDeck) : default;
 
-        float barbette = spec.Armor.BarbetteInches > 0f &&
-            ship.Guns.Any(gun => gun.Spec.Gun.CaliberInch >= _rules.Param("w_armor_barbette_gun_caliber_threshold", 5f) &&
-                ship.SectionAt(gun.Spec.Z, section.Row) == section.Index)
-            ? spec.Armor.BarbetteInches : 0f;
+        // The thickest barbette under a gun in this section: casemates have none, and small calibres carry none.
+        float barbetteCaliber = _rules.Param("w_armor_barbette_gun_caliber_threshold", 5f), barbette = 0f;
+        foreach (var gun in ship.Guns)
+        {
+            if (gun.Spec.IsCasemate || gun.Spec.Gun.CaliberInch < barbetteCaliber || ship.SectionAt(gun.Spec.Z, section.Row) != section.Index) continue;
+            barbette = MathF.Max(barbette, gun.Spec.BarbetteArmorInches ?? spec.Armor.BarbetteInches);
+        }
 
         return _rules.ClassifyProtectedHit(shell, penetrationMm, outerMm, obliquity, sizeRatio, layers, barbette);
     }
+
+    /// <summary>
+    /// The plate a hit on a gun meets: the gun's own saved side or roof armour, otherwise the ship's main turret armour
+    /// for main calibres or its secondary turret armour (half on the roof) for smaller ones.
+    /// </summary>
+    internal float TurretPlate(BattleGunSpec gun, ArmorScheme armor, bool side) =>
+        (side ? gun.SideArmorInches : gun.TopArmorInches)
+            ?? (gun.Gun.CaliberInch >= _rules.Param("w_small_gun_armor_threshold", 8f)
+                ? (side ? armor.TurretInches : armor.TurretTopInches) : armor.SecondaryTurretInches * (side ? 1f : 0.5f));
 
     /// <summary>The gun this hit lands on, or null for the hull.</summary>
     private BattleGunState? PickTurret(BattleShip ship)

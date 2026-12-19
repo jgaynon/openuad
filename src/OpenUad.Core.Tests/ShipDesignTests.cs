@@ -318,5 +318,16 @@ internal static class ShipDesignTests
         var light = fittings.Single(f => f.PartName == "gun_3_x1");
         True(light.Grade == 1 && light.Length is null && light.SideArmorInches is null, $"no saved choice for the calibre: {light}");
         True(fittings.Single(f => f.PartName == "funnel") is { Length: null, Grade: 1 }, "non-gun parts unchanged");
+
+        // The same saved armour reaches the battle specification.
+        var fleet = CampaignFleet.ToFleetShip(saved with { DesignInputs = inputs }, catalog);
+        True(fleet is not null, "imported ship");
+        foreach (var battleGun in fleet!.Spec.Guns.Where(g => g.Name.StartsWith("gun_12", StringComparison.Ordinal)))
+            True(!battleGun.IsCasemate && MathF.Abs(battleGun.SideArmorInches!.Value - 10f) < 1e-4f && MathF.Abs(battleGun.TopArmorInches!.Value - 2f) < 1e-4f &&
+                MathF.Abs(battleGun.BarbetteArmorInches!.Value - 5f) < 1e-4f, $"battle turret armour: {battleGun}");
+        var battleCasemate = fleet.Spec.Guns.Single(g => g.Name == "casemate_12");
+        True(battleCasemate.IsCasemate && MathF.Abs(battleCasemate.SideArmorInches!.Value - 3f) < 1e-4f && battleCasemate.BarbetteArmorInches == 0f,
+            $"battle casemate armour: {battleCasemate}");
+        True(fleet.Spec.Guns.Count(g => g.Name.StartsWith("gun_12", StringComparison.Ordinal)) == 2, "both turrets of the calibre");
     }
 }
