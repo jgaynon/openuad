@@ -22,6 +22,7 @@ public partial class MainShell : Control
     private CampaignSimulation _sim = null!;
     private ShipCatalog _shipCatalog = null!;
     private LoadedGameData? _gameData;
+    private ShipStatTable? _shipStats;
     private BattleView? _battle;
     private UnityAssetsReader? _assetsReader;
     private ShipModelBuilder? _modelBuilder;
@@ -89,7 +90,8 @@ public partial class MainShell : Control
         }
         StartBattleFromCli();
         PrepareFleets();
-        if (!string.IsNullOrEmpty(_screenshotPath) && CliValue("--tab") is { } tab)
+        StartCampaignBattleFromCli();
+        if (!string.IsNullOrEmpty(_screenshotPath) && !_sim.HasPendingFleetBattle && CliValue("--tab") is { } tab)
         {
             for (int i = 0; i < _tabs.GetChildCount(); i++)
             {
@@ -173,6 +175,7 @@ public partial class MainShell : Control
             _sim = CampaignFactory.CreateFromData(gameData, 1900, "britain", CampaignDifficulty.Normal,
                 new OpenUadRuleset(FleetPositionBlockades: true));
             _gameData = gameData;
+            _shipStats = ShipStatTable.FromGameData(gameData);
             _shipCatalog = ShipCatalog.FromGameData(gameData);
             _assetsReader = UnityAssetsReader.Open(resPath);
             _modelBuilder = new ShipModelBuilder(_assetsReader);
@@ -331,12 +334,33 @@ public partial class MainShell : Control
         _enemyNation = FindFleetRival(_sim);
         if (_enemyNation is null) return;
 
-        var hulls = _hulls.Where(h => h.Params.ShipType is "bb" or "bc" or "ca" or "cl" or "dd").ToList();
-        if (hulls.Count == 0) return;
-        AddFleetShips(human, hulls, 0, 2, side: 0);
-        AddFleetShips(_enemyNation, hulls, 2, 2, side: 1);
+        var humanHulls = StartingSquadron(human.Id, offset: 0);
+        var enemyHulls = StartingSquadron(_enemyNation.Id, offset: 1);
+        if (humanHulls.Count == 0 || enemyHulls.Count == 0) return;
+        AddFleetShips(human, humanHulls, 0, humanHulls.Count, side: 0);
+        AddFleetShips(_enemyNation, enemyHulls, 0, enemyHulls.Count, side: 1);
         ConfigureDefaultFleetTheatre(_sim);
         RefreshFleetView();
+    }
+
+    /// <summary>
+    /// A mixed starting squadron: two capital ships, two cruisers and two destroyers, each the earliest hull of that
+    /// type the nation may build, or the earliest of any nation when it has none.
+    /// </summary>
+    private List<PartSpec> StartingSquadron(string nationId, int offset)
+    {
+        var squadron = new List<PartSpec>();
+        foreach (var types in new[] { new[] { "bb", "bc" }, new[] { "bb", "bc" }, new[] { "ca" }, new[] { "cl" }, new[] { "dd" }, new[] { "dd" } })
+        {
+            var candidates = _hulls.Where(h => types.Contains(h.Params.ShipType)).ToList();
+            var own = candidates.Where(h => h.Countries.Count == 0 || h.Countries.Contains(nationId)).ToList();
+            if (own.Count > 0) candidates = own;
+            if (candidates.Count == 0) continue;
+            int earliest = candidates.Min(h => h.Params.Generation);
+            var pool = candidates.Where(h => h.Params.Generation == earliest).OrderBy(h => h.Name, StringComparer.Ordinal).ToList();
+            squadron.Add(pool[(offset + squadron.Count) % pool.Count]);
+        }
+        return squadron;
     }
 
     private void AddFleetShips(NationState nation, List<PartSpec> hulls, int offset, int count, int side)
@@ -352,9 +376,9 @@ public partial class MainShell : Control
                 int year = OutfittedDesign.YearOf(hull);
                 var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _shipCatalog),
                     DesignTech.ForYear(_gameData!, year), _shipCatalog, _sim.Params);
-                string name = $"{nation.DisplayName} {hull.DisplayName}";
+                string name = NextShipName(nation, $"{nation.DisplayName} {hull.DisplayName}");
                 var spec = OutfittedDesign.ToBattleSpec(outfit, design, _shipCatalog,
-                    TorpedoTech.ForYear(_gameData!, year), side, name);
+                    TorpedoTech.ForYear(_gameData!, year), side, name, _shipStats);
                 nation.Fleet.Add(new FleetShip(name, hull.Params.ShipType, spec)
                 {
                     Blueprint = design with { Name = name },
@@ -479,7 +503,7 @@ public partial class MainShell : Control
         string name = NextShipName(player, design.Name);
         design = design with { Name = name };
         var torpedoTech = TorpedoTech.ForYear(data, OutfittedDesign.YearOf(ship.Hull));
-        var spec = OutfittedDesign.ToBattleSpec(ship, design, _shipCatalog, torpedoTech, side: 0, name: name)
+        var spec = OutfittedDesign.ToBattleSpec(ship, design, _shipCatalog, torpedoTech, side: 0, name: name, stats: _shipStats)
             with { TotalCrew = evaluation.TotalCrew };
         if (!_sim.TryOrderShip(player, new FleetShip(name, ship.Hull.Params.ShipType, spec) { Blueprint = design }, evaluation.TotalCost))
         {

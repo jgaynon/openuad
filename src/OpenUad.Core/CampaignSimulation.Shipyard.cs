@@ -15,6 +15,13 @@ public sealed partial class CampaignSimulation
         IsAtTurnBoundary && nation.IsHuman && Nations.Contains(nation) && double.IsFinite(nation.Cash) &&
         double.IsFinite(cost) && cost > 0d && cost <= nation.Cash && FleetCanReceiveShips(nation);
 
+    /// <summary>
+    /// Replaces one of <paramref name="nation"/>'s ships, afloat or under construction, with a copy carrying
+    /// <paramref name="spec"/>. Only between turns, so no battle holds the old ship. Returns the replacement, or null.
+    /// </summary>
+    public FleetShip? ReplaceShipSpec(NationState nation, FleetShip ship, BattleShipSpec spec) =>
+        IsAtTurnBoundary && !HasPendingFleetBattle && Nations.Contains(nation) ? nation.ReplaceShipSpec(ship, spec) : null;
+
     public bool TryOrderShip(NationState nation, FleetShip ship, double cost)
     {
         int months = ConstructionMonths(ship.Spec.Tonnage);

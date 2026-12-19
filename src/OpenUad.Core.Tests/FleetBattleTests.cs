@@ -13,6 +13,7 @@ internal static class FleetBattleTests
     public static IEnumerable<(string Name, Action Body)> All()
     {
         yield return ("BattleResolver is deterministic and reports every ship", Deterministic);
+        yield return ("A ship's battle spec can be replaced in the fleet or the shipyard", ReplacesSpecs);
         yield return ("ResolveFleetBattle removes sunk ships and wears down survivors", AppliesLosses);
         yield return ("A campaign turn fights and applies fleet battles", CampaignTurnFightsBattles);
         yield return ("A tactical engagement commits once to the exact ships and awards wartime points", TacticalCampaignHandoff);
@@ -239,6 +240,36 @@ internal static class FleetBattleTests
         var a = new NationState("a", "A", true, 0, 0);
         var b = new NationState("b", "B", false, 0, 0);
         Assert(sim.ResolveFleetBattle(a, b, Rules(), 5000f, 1) is null, "no fleet, no battle");
+    }
+
+    private static void ReplacesSpecs()
+    {
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var nation = new NationState("a", "A", true, 1e12, 1e12);
+        campaign.Nations.Add(nation);
+        var afloat = Ship("Afloat", 0, 12f, 1f, 8f);
+        var building = Ship("Building", 0, 12f, 1f, 8f);
+        nation.Fleet.Add(afloat);
+        Assert(campaign.TryOrderShip(nation, building, 1000), "the order is placed");
+        var seen = afloat.Spec with { VisibilityMeters = 9000f };
+        var replaced = campaign.ReplaceShipSpec(nation, afloat, seen);
+        Assert(replaced is not null && ReferenceEquals(nation.Fleet.Single(), replaced) && ReferenceEquals(replaced.Spec, seen) &&
+            replaced.Name == "Afloat", "a fleet ship keeps its place and gains the new spec");
+        var replacedOrder = campaign.ReplaceShipSpec(nation, building, building.Spec with { VisibilityMeters = 7000f });
+        Assert(replacedOrder is not null && ReferenceEquals(nation.Shipyard.Single().Ship, replacedOrder) &&
+            nation.Shipyard.Single().Ship.Spec.VisibilityMeters == 7000f, "a ship under construction keeps its order");
+        Assert(campaign.ReplaceShipSpec(nation, afloat, seen) is null, "a ship no longer in the nation is not replaced");
+        var stranger = new NationState("b", "B", false, 0, 0);
+        stranger.Fleet.Add(afloat);
+        Assert(campaign.ReplaceShipSpec(stranger, afloat, seen) is null, "only the campaign's own nations");
+        var rival = new NationState("r", "R", false, 1e12, 1e12);
+        rival.Fleet.Add(Ship("Rival", 1, 12f, 1f, 8f));
+        campaign.Nations.Add(rival);
+        campaign.Relations.Add(new DiplomaticRelation(nation.Id, rival.Id) { AtWar = true });
+        campaign.BattleRules = Rules();
+        var engagement = campaign.BeginFleetBattle(nation, rival, campaign.BattleRules, 3000f, 1);
+        Assert(engagement is not null && campaign.ReplaceShipSpec(nation, replaced!, seen) is null,
+            "not while a battle holds the ship");
     }
 
     private static void Assert(bool condition, string message)

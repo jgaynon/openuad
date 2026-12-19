@@ -57,6 +57,10 @@ internal static class ShipAssemblyTests
                 $"{hull.Name}: visibility {spec.VisibilityMeters} m is implausible");
             True(float.IsFinite(spec.SpottingMeters) && spec.SpottingMeters >= 0f && spec.SpottingMeters < 40000f,
                 $"{hull.Name}: spotting {spec.SpottingMeters} m is implausible");
+            var campaignSpec = OutfittedDesign.ToBattleSpec(ship, design, game.Catalog,
+                TorpedoTech.ForYear(game.Data, OutfittedDesign.YearOf(ship.Hull)), 0, stats: stats);
+            True(campaignSpec.VisibilityMeters == spec.VisibilityMeters && campaignSpec.SpottingMeters == spec.SpottingMeters,
+                $"{hull.Name}: a battle spec built with the stat table carries the detection ranges");
             seen[hull.Name] = spec;
         }
         // A battleship stands out further than a destroyer.

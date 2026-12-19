@@ -135,6 +135,25 @@ public sealed class NationState
     internal List<ShipyardOrder> ShipyardQueue { get; } = new();
     public IReadOnlyList<ShipyardOrder> Shipyard => ShipyardQueue;
 
+    /// <summary>
+    /// Replaces a ship afloat or under construction with a copy carrying <paramref name="spec"/>, in the same place.
+    /// Returns the replacement, or null when the ship is in neither list.
+    /// </summary>
+    internal OpenUad.Core.Battle.FleetShip? ReplaceShipSpec(OpenUad.Core.Battle.FleetShip ship, OpenUad.Core.Battle.BattleShipSpec spec)
+    {
+        var replacement = ship with { Spec = spec };
+        int afloat = Fleet.FindIndex(s => ReferenceEquals(s, ship));
+        if (afloat >= 0)
+        {
+            Fleet[afloat] = replacement;
+            return replacement;
+        }
+        int building = ShipyardQueue.FindIndex(order => ReferenceEquals(order.Ship, ship));
+        if (building < 0) return null;
+        ShipyardQueue[building] = ShipyardQueue[building] with { Ship = replacement };
+        return replacement;
+    }
+
     public NationState(string id, string displayName, bool isHuman, double initialCash, double stateBudget)
     {
         Id = id;

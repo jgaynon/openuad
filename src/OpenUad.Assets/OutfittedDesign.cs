@@ -93,7 +93,19 @@ public static class OutfittedDesign
         return Design(0f, lowest);
     }
 
-    public static BattleShipSpec ToBattleSpec(OutfittedShip ship, ShipBlueprint design, ShipCatalog catalog, TorpedoTech torpedo, int side, string? name = null)
+    /// <summary>
+    /// The battle ship for an outfitted design. With <paramref name="stats"/>, it also carries how far it is seen and sees
+    /// (<see cref="WithDetection"/>), so campaign fleets spot each other like skirmish ships.
+    /// </summary>
+    public static BattleShipSpec ToBattleSpec(OutfittedShip ship, ShipBlueprint design, ShipCatalog catalog, TorpedoTech torpedo, int side,
+        string? name = null, ShipStatTable? stats = null)
+    {
+        var spec = ToBattleSpecWithoutDetection(ship, design, catalog, torpedo, side, name);
+        return stats is null ? spec : WithDetection(spec, ship, design, stats);
+    }
+
+    private static BattleShipSpec ToBattleSpecWithoutDetection(OutfittedShip ship, ShipBlueprint design, ShipCatalog catalog,
+        TorpedoTech torpedo, int side, string? name)
     {
         if (!catalog.ShipTypes.TryGetValue(ship.Hull.Params.ShipType, out var type))
             throw new ArgumentException($"Hull '{ship.Hull.Name}' has no known ship type.", nameof(ship));
@@ -121,7 +133,8 @@ public static class OutfittedDesign
         foreach (var fitting in ship.Fittings) parts.Add(fitting.Part.Stats);
         return spec with
         {
-            VisibilityMeters = stats.Visibility(parts, design.TargetDisplacementTons, ship.Hull.TonnageMin, ship.Hull.TonnageMax),
+            VisibilityMeters = stats.Visibility(parts, design.TargetDisplacementTons, ship.Hull.TonnageMin, ship.Hull.TonnageMax,
+                HullShape.Neutral(ship.Hull)),
             SpottingMeters = stats.Spotting(parts),
         };
     }

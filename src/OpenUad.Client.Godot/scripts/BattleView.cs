@@ -390,6 +390,26 @@ public sealed partial class BattleView : HSplitContainer
         UpdateStatus();
     }
 
+    /// <summary>Runs the open campaign battle to <paramref name="seconds"/> of battle time, or to its end, without effects.</summary>
+    public void AdvanceFleetBattle(float seconds)
+    {
+        if (_sim is null || _fleetBattle is null) return;
+        _skipEffects = true;
+        while (_fleetBattle.Result is null && _sim.Time < Math.Min(seconds, MaxSkipSeconds)) Step();
+        _skipEffects = false;
+        UpdateStatus();
+    }
+
+    /// <summary>Resolves the open campaign battle and returns to the fleet, as Resolve then Return would.</summary>
+    public void FinishFleetBattle()
+    {
+        if (_fleetBattle is not { } encounter) return;
+        _skipEffects = true;
+        while (encounter.Result is null) Step();
+        _skipEffects = false;
+        FleetBattleFinished?.Invoke(encounter);
+    }
+
     public void LeaveFleetBattle()
     {
         ResetBattle();
@@ -431,8 +451,7 @@ public sealed partial class BattleView : HSplitContainer
         var outfit = _outfitter.Outfit(hull, tonnage) ?? throw new System.IO.InvalidDataException($"Prefab '{hull.Model}' has no hull sections.");
         int year = OutfittedDesign.YearOf(hull);
         var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _catalog), DesignTech.ForYear(_data, year), _catalog, _params);
-        var spec = OutfittedDesign.WithDetection(OutfittedDesign.ToBattleSpec(outfit, design, _catalog, TorpedoTech.ForYear(_data, year), side),
-            outfit, design, _stats);
+        var spec = OutfittedDesign.ToBattleSpec(outfit, design, _catalog, TorpedoTech.ForYear(_data, year), side, stats: _stats);
         var ship = sim.AddShip(spec, x, z, 0f, design.DesignSpeedKnots * 0.6f);
         AddVisual(ship, outfit);
     }

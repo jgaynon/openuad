@@ -206,14 +206,20 @@ public partial class MainShell
     private Dictionary<BattleShipSpec, OutfittedShip> RestoreFleetOutfits(CampaignSimulation campaign)
     {
         var outfits = new Dictionary<BattleShipSpec, OutfittedShip>(ReferenceEqualityComparer.Instance);
-        foreach (var ship in campaign.Nations.SelectMany(n => n.Fleet.Concat(n.Shipyard.Select(order => order.Ship))).Where(s => !s.IsSunk))
+        foreach (var (nation, saved) in campaign.Nations.SelectMany(n => n.Fleet.Concat(n.Shipyard.Select(order => order.Ship))
+            .Where(s => !s.IsSunk).Select(s => (n, s))).ToArray())
         {
+            var ship = saved;
             if (ship.Blueprint is not { } design || _outfitter is null ||
                 !_shipCatalog.Parts.TryGetValue(design.HullPartName, out var hull) || hull.Type != "hull" ||
                 _outfitter.Outfit(hull, design.TargetDisplacementTons) is not { } outfit ||
                 !outfit.Fittings.Select(f => (f.MountKey, f.Part.Name))
                     .SequenceEqual(design.PlacedParts.Select(p => (p.MountKey, p.PartName))))
                 throw new InvalidDataException($"Cannot rebuild the tactical outfit for {ship.Name} with the current game assets.");
+            // Campaigns saved before ships carried detection ranges get them now, so every ship is spotted alike.
+            if (ship.Spec.VisibilityMeters <= 0f && _shipStats is not null &&
+                campaign.ReplaceShipSpec(nation, ship, OutfittedDesign.WithDetection(ship.Spec, outfit, design, _shipStats)) is { } updated)
+                ship = updated;
             outfits.Add(ship.Spec, outfit);
         }
         return outfits;

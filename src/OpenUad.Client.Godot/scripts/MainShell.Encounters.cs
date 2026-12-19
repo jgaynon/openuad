@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -115,6 +116,38 @@ public partial class MainShell
         return _sim.Relations.Find(r => !r.AtWar &&
             ((r.NationA == player.Id && r.NationB == _enemyNation.Id) ||
              (r.NationB == player.Id && r.NationA == _enemyNation.Id)));
+    }
+
+    /// <summary>
+    /// <c>--campaign-battle SECONDS</c> declares war on the rival, sends the fleet on patrol, plays turns until the fleets meet, deploys every ready
+    /// ship and opens the tactical battle at that battle time. With <c>--campaign-battle-finish</c> it then resolves the
+    /// battle and returns to the fleet tab, so the result written back to the campaign can be captured.
+    /// </summary>
+    private void StartCampaignBattleFromCli()
+    {
+        if (CliValue("--campaign-battle") is not { } value || _battle is null) return;
+        float seconds = float.TryParse(value, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out float s) && float.IsFinite(s) ? s : 0f;
+        if (PeacefulRival() is { } relation) _sim.TryDeclareWar(relation);
+        for (int turn = 0; turn < 24 && _sim.PendingWartimeEncounter is null && _sim.IsAtTurnBoundary; turn++)
+        {
+            // Send the fleet out on patrol whenever it can go, as the player would with the Patrol button.
+            SetFleetOrder(FleetOrder.Patrol);
+            RefreshTurnProgress(_sim.BeginInteractiveTurn());
+        }
+        if (_sim.PendingWartimeEncounter is not { } offer)
+        {
+            GD.PushWarning("--campaign-battle: the fleets did not meet within two years.");
+            return;
+        }
+        GD.Print($"[OpenUAD] Campaign battle on turn {_sim.CurrentTurn}: {offer.AvailableShips.Count} ships against " +
+            $"{offer.OpposingShips.Count} of {offer.Opponent.DisplayName}");
+        RefreshEncounterControls();
+        OnTacticalBattlePressed();
+        _battle.AdvanceFleetBattle(seconds);
+        if (!OS.GetCmdlineUserArgs().Contains("--campaign-battle-finish")) return;
+        _battle.FinishFleetBattle();
+        GD.Print($"[OpenUAD] {_battleLog.Text.Replace('\n', ' ')}");
     }
 
     private void RefreshEncounterControls()
