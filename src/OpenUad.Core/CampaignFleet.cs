@@ -104,6 +104,7 @@ public static class CampaignFleet
             Torpedoes = torpedoes,
             // Smoke duration merges as an "add" technology effect.
             SmokeDurationMod = technology?.Add("smoke_duration") ?? 1f,
+            SmokeCooldownMod = technology?.Reduce("smoke_cooldown") ?? 1f,
             ConningTowerZ = TowerPosition("tower_main"),
             FireControlZ = TowerPosition("tower_sec"),
         };

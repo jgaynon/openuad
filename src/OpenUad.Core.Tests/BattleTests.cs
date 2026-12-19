@@ -991,7 +991,7 @@ internal static class BattleTests
         var sim = new BattleSimulation(RulesWith(("smoke_duration", "10"), ("smoke_cooldown", "5")), 1ul) { AutoOrders = false };
         // Armed ships holding fire keep the battle from ending.
         var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
-        var layer = sim.AddShip(SmokeShip("A", 0, true) with { SmokeDurationMod = 2f, Guns = armed }, 0f, 0f, 0f, 10f);
+        var layer = sim.AddShip(SmokeShip("A", 0, true) with { SmokeDurationMod = 2f, SmokeCooldownMod = 0.6f, Guns = armed }, 0f, 0f, 0f, 10f);
         var plain = sim.AddShip(SmokeShip("B", 0, false), 500f, 0f, 0f, 0f);
         sim.AddShip(SmokeShip("C", 1, true) with { Guns = armed }, 0f, 30000f, 0f, 0f);
         layer.HoldFire = true; sim.Ships[2].HoldFire = true;
@@ -1016,8 +1016,10 @@ internal static class BattleTests
         sim.NextTick();
         Assert(sim.SmokePoints.Count == 0, "smoke clears when its time is up");
         Assert(!sim.CanLaySmoke(0), "the side cools down after smoke clears");
-        while (sim.Time < 25f + 1e-3f) sim.NextTick();
-        Assert(sim.CanLaySmoke(0), "smoke can be laid again after the cooldown");
+        // The cooldown is the parameter times the laying leader's technology multiplier: 5 s * 0.6.
+        while (sim.Time < 23f - BattleSimulation.TickSeconds - 1e-3f) { sim.NextTick(); Assert(!sim.CanLaySmoke(0), "still cooling down"); }
+        while (sim.Time < 23f + 1e-3f) sim.NextTick();
+        Assert(sim.CanLaySmoke(0), "smoke can be laid again after the shortened cooldown");
 
         var sunk = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
         var s = sunk.AddShip(SmokeShip("E", 0, true), 0f, 0f, 0f, 0f);
@@ -1025,6 +1027,19 @@ internal static class BattleTests
         sunk.LaySmoke(0);
         s.SinkReason = "structure";
         Assert(sunk.SmokePoints.Count == 1, "a sunk ship makes no smoke");
+
+        // The leader's cooldown multiplier still applies after it sinks.
+        var led = new BattleSimulation(RulesWith(("smoke_duration", "2"), ("smoke_cooldown", "10")), 1ul) { AutoOrders = false };
+        var leader = led.AddShip(SmokeShip("L", 0, true) with { SmokeCooldownMod = 0.5f, Guns = armed }, 0f, 0f, 0f, 0f);
+        var follower = led.AddShip(SmokeShip("M", 0, true) with { Guns = armed }, 100f, 0f, 0f, 0f);
+        var foe = led.AddShip(SmokeShip("N", 1, true) with { Guns = armed }, 0f, 30000f, 0f, 0f);
+        leader.HoldFire = follower.HoldFire = foe.HoldFire = true;
+        led.LaySmoke(0);
+        leader.SinkReason = "structure";
+        while (led.Time < 2f + 5f - BattleSimulation.TickSeconds - 1e-3f) led.NextTick();
+        Assert(!led.CanLaySmoke(0), "still cooling down just before the leader's cooldown ends");
+        while (led.Time < 7f + 1e-3f) led.NextTick();
+        Assert(led.CanLaySmoke(0), "the sunk leader's halved cooldown, not the follower's, applies");
 
         var over = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
         over.AddShip(SmokeShip("G", 0, true), 0f, 0f, 0f, 0f);

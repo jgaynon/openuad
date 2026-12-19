@@ -54,7 +54,7 @@ public sealed class BattleSimulation
     // until the screen's time is up, then the side waits out a cooldown before it can lay another.
     private sealed class SmokeScreen
     {
-        public float EndsAt = float.NaN, CooldownEndsAt = float.NaN;
+        public float EndsAt = float.NaN, CooldownEndsAt = float.NaN, CooldownMod = 1f;
         public readonly List<BattleShip> Layers = new();
         public bool Active => !float.IsNaN(EndsAt);
         public bool CoolingDown => !float.IsNaN(CooldownEndsAt);
@@ -80,6 +80,7 @@ public sealed class BattleSimulation
         screen.Layers.AddRange(_ships.Where(s => s.Spec.Side == side && !s.IsSunk && s.Spec.Type.CanLaySmoke));
         // The side's technology sets the duration; ships of one side share it, so the first layer's multiplier is used.
         screen.EndsAt = Time + _rules.Param("smoke_duration", 300f) * screen.Layers[0].Spec.SmokeDurationMod;
+        screen.CooldownMod = screen.Layers[0].Spec.SmokeCooldownMod;
         return true;
     }
 
@@ -120,7 +121,7 @@ public sealed class BattleSimulation
             {
                 screen.EndsAt = float.NaN;
                 screen.Layers.Clear();
-                screen.CooldownEndsAt = Time + _rules.Param("smoke_cooldown", 0f);
+                screen.CooldownEndsAt = Time + _rules.Param("smoke_cooldown", 0f) * screen.CooldownMod;
             }
             if (screen.CoolingDown && Time >= screen.CooldownEndsAt) screen.CooldownEndsAt = float.NaN;
         }

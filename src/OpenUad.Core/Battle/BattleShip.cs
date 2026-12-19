@@ -78,6 +78,8 @@ public sealed record BattleShipSpec(
     public float FlagshipBonus { get; init; } = 1f;
     /// <summary>Technology's multiplier on how long this ship's smoke screen lasts.</summary>
     public float SmokeDurationMod { get; init; } = 1f;
+    /// <summary>Technology's multiplier on how long the side waits after this ship's smoke screen before laying another.</summary>
+    public float SmokeCooldownMod { get; init; } = 1f;
     /// <summary>Cruising speed in knots. Zero uses the simulation's standard fraction of top speed.</summary>
     public float CruiseSpeedKnots { get; init; }
     /// <summary>Longitudinal position in metres from amidships. Null means that the module has no hit location.</summary>

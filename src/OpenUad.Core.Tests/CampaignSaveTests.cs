@@ -190,7 +190,7 @@ internal static class CampaignSaveTests
             "@name,type,beamCoef,draughtCoef\nhull,hull,1,2\n"u8.ToArray(), "synthetic parts");
         var types = UadCsvParser.ParseVanilla("shipTypes", "@name\nca\n"u8.ToArray(), "synthetic types");
         var technologies = UadCsvParser.ParseVanilla("technologies",
-            "@name,effect,component\ntrial-tech,\"build(10), smoke_duration(30)\",trial-engine\nother,\"build(50), smoke_duration(500)\",unused-engine\n"u8.ToArray(), "synthetic technologies");
+            "@name,effect,component\ntrial-tech,\"build(10), smoke_duration(30), smoke_cooldown(20)\",trial-engine\nother,\"build(50), smoke_duration(500)\",unused-engine\n"u8.ToArray(), "synthetic technologies");
         var data = new LoadedGameData(new Dictionary<string, CsvTable>
             { ["parts"] = parts, ["shipTypes"] = types, ["technologies"] = technologies },
             new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
@@ -217,6 +217,9 @@ internal static class CampaignSaveTests
         Assert(MathF.Abs(withData.Spec.SmokeDurationMod - 1.3f) < 1e-5f,
             $"smoke lasts longer by the fitted technology's percentage ({withData.Spec.SmokeDurationMod})");
         Assert(fleetShip.Spec.SmokeDurationMod == 1f, "without game data smoke keeps its base duration");
+        Assert(MathF.Abs(withData.Spec.SmokeCooldownMod - 0.8f) < 1e-5f,
+            $"smoke cools down faster by the fitted technology's percentage ({withData.Spec.SmokeCooldownMod})");
+        Assert(fleetShip.Spec.SmokeCooldownMod == 1f, "without game data the cooldown is unscaled");
 
         // Without a saved technology list, the build year's technologies count, and later ones do not.
         var dated = UadCsvParser.ParseVanilla("technologies",
