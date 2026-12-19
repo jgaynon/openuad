@@ -55,7 +55,8 @@ public sealed class BattleSimulation
         {
             if (ship.IsSunk) continue;
             // A ship without visibility data is always in sight, as before detection was modelled.
-            bool seen = !(ship.Spec.VisibilityMeters > 0f);
+            // A ship that gave itself away by firing stays in sight until the reveal lapses.
+            bool seen = !(ship.Spec.VisibilityMeters > 0f) || Time < ship.RevealedUntil;
             foreach (var enemy in _ships)
             {
                 if (enemy.IsSunk || enemy.Spec.Side == ship.Spec.Side) continue;
@@ -269,12 +270,26 @@ public sealed class BattleSimulation
                 EndX = target.X + tx * lead + dx * over + dz * across,
                 EndZ = target.Z + tz * lead + dz * over - dx * across,
             });
+            MaybeReveal(ship);
         }
         _lastShot = _tick;
         gun.Ammo -= shots;
         gun.ReloadLeft = gun.ReloadInterval;
         _events.Add(new BattleEvent(BattleEventKind.GunFired, Time, ship, gx, 8f, gz) { Index = gun.Index, CaliberInch = spec.Gun.CaliberInch, Shots = shots });
         return shots;
+    }
+
+    /// <summary>
+    /// Each shell a hidden ship fires may give its position away: for 15 s, up to twice that for the heaviest ships,
+    /// varied by a fifth either way. A ship already in sight is unaffected.
+    /// </summary>
+    private void MaybeReveal(BattleShip ship)
+    {
+        float chance = _rules.RevealChancePercent;
+        if (ship.Spotted || !(chance > 0f) || !_random.Chance(chance)) return;
+        float weight = 1f + Math.Clamp(ship.Spec.Tonnage / 150000f, 0f, 1f);
+        ship.RevealedUntil = Time + _random.Range(0.8f, 1.2f) * weight * 15f;
+        ship.Spotted = true;
     }
 
     /// <summary>A shell that misses lands at least <paramref name="clear"/> metres short or over.</summary>
@@ -806,6 +821,7 @@ public sealed class BattleSimulation
             Add((ulong)((s.OrderedTarget?.Id ?? -1) + 1));
             Add(s.IsSunk ? 1UL : 0UL);
             Add(s.Spotted ? 1UL : 0UL);
+            AddFloat(s.RevealedUntil);
             Add(s.ConningTowerDamaged ? 1UL : 0UL);
             Add(s.FireControlDamaged ? 1UL : 0UL);
             AddFloat(s.Recoil);

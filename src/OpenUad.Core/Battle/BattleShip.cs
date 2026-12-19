@@ -216,6 +216,8 @@ public sealed class BattleShip
     public bool HoldTorpedoes { get; set; }
     /// <summary>Whether the other side has the ship in sight, rechecked every few seconds. Only spotted ships can be targeted.</summary>
     public bool Spotted { get; internal set; } = true;
+    /// <summary>Battle time in seconds until which firing has given the ship's position away.</summary>
+    public float RevealedUntil { get; internal set; }
     /// <summary>0 to 1: how well the guns have found the target's range.</summary>
     public float AimProgress { get; internal set; }
     public IReadOnlyList<BattleSection> Sections { get; }

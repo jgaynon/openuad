@@ -217,6 +217,7 @@ internal static class BattleTests
         yield return ("BattleShip reports the reach of its working weapons", TestWeaponRanges);
         yield return ("ShipStatTable combines part stats and maps them to effect multipliers", TestShipStatTable);
         yield return ("BattleSimulation only targets ships it has spotted", TestDetection);
+        yield return ("A hidden ship that fires may reveal itself for a while", TestFiringReveals);
         yield return ("BattleRules.TorpedoDamage", TestTorpedoDamage);
         yield return ("BattleRules.TorpedoArmorFactor", TestTorpedoArmorFactor);
         yield return ("BattleRules.TorpedoExplodeChance", TestTorpedoExplodeChance);
@@ -883,6 +884,49 @@ internal static class BattleTests
         Assert(far.Spotted, "ships without visibility data are always seen");
     }
 
+    private static void TestFiringReveals()
+    {
+        var gun = Gun("g", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
+            ammo: 1000, muzzleVelocity: 400f, rangeMeters: 20000f, fireRate: 6f);
+        var hidden = Battleship("A", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 1) })
+            with { VisibilityMeters = 4000f, SpottingMeters = 1000f };
+        var visible = Battleship("B", 1, ShipType(), 30000f, new ArmorScheme(), Array.Empty<BattleGunSpec>())
+            with { VisibilityMeters = 9000f, SpottingMeters = 1000f };
+        // 6 km apart: A sees B (9 + 1 km) but B cannot see A (4 + 1 km) until A gives itself away by firing.
+        (BattleSimulation Sim, BattleShip A, float FiredAt) FirstShot(string chance)
+        {
+            var sim = new BattleSimulation(RulesWith(("reveal_position", chance)), 3ul) { AutoOrders = false };
+            var a = sim.AddShip(hidden, 0f, 0f, 0f, 0f);
+            sim.AddShip(visible, 0f, 6000f, 180f, 0f);
+            Assert(!a.Spotted, "the smaller ship starts hidden");
+            for (int i = 0; i < 2000; i++)
+            {
+                if (sim.NextTick().Any(e => e.Kind == BattleEventKind.GunFired && e.Ship == a))
+                {
+                    a.HoldFire = true;
+                    return (sim, a, sim.Time);
+                }
+            }
+            throw new Exception("the hidden ship never fired");
+        }
+
+        var (_, quiet, _) = FirstShot("0");
+        Assert(!quiet.Spotted, "with no reveal chance, firing keeps a hidden ship hidden");
+
+        var (sim, a, firedAt) = FirstShot("100");
+        Assert(a.Spotted, "a hidden ship that fires is revealed at once");
+        // 30,000 t lies a fifth of the way to 150,000 t, so the reveal lasts 15 × 1.2 × (0.8 to 1.2) = 14.4 to 21.6 s.
+        Assert(a.RevealedUntil >= firedAt + 14.4f - 1e-3f && a.RevealedUntil <= firedAt + 21.6f + 1e-3f,
+            $"the reveal lasts by tonnage and chance ({a.RevealedUntil - firedAt:F1} s)");
+        while (sim.Time < a.RevealedUntil - BattleSimulation.TickSeconds)
+        {
+            sim.NextTick();
+            Assert(a.Spotted, "the ship stays revealed while the reveal lasts, through sight checks");
+        }
+        while (sim.Time < a.RevealedUntil + BattleSimulation.DetectionSeconds + 1f) sim.NextTick();
+        Assert(!a.Spotted, "once the reveal lapses the next sight check hides the ship again");
+    }
+
     private static void TestTorpedoDamage()
     {
         var rules = Rules();
@@ -1444,7 +1488,10 @@ internal static class BattleTests
         ulong held = sim.Checksum();
         Assert(held != ordered, "the checksum must cover HoldFire");
         ship.HoldTorpedoes = true;
-        Assert(sim.Checksum() != held, "the checksum must cover HoldTorpedoes");
+        ulong torpedoes = sim.Checksum();
+        Assert(torpedoes != held, "the checksum must cover HoldTorpedoes");
+        ship.RevealedUntil = 30f;
+        Assert(sim.Checksum() != torpedoes, "the checksum must cover RevealedUntil");
     }
 
     // ---------------------------------------------------------------------------------------------

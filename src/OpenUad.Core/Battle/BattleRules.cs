@@ -192,6 +192,8 @@ public sealed class BattleRules
 
     /// <summary>For guns of standard length without barrel technology.</summary>
     public float DeckHitRatio => Param("gun_length_deck_hit_ratio_max", 0.8f);
+    /// <summary>Percent chance that a shell fired by a ship the enemy cannot see gives its position away.</summary>
+    public float RevealChancePercent => Param("reveal_position", 0f);
 
     /// <summary>Fraction of shells that hit before the target, movement and aiming factors. 0 beyond the gun's range.</summary>
     public float BaseHitChance(GunSpec gun, int mark, float distanceMeters)
