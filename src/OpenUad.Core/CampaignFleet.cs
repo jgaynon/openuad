@@ -69,6 +69,7 @@ public static class CampaignFleet
 
         var armor = saved.Armor;
         float Inches(string zone) => armor.TryGetValue(zone, out float mm) ? mm / 25.4f : 0f;
+        float? SavedInches(string zone) => armor.TryGetValue(zone, out float mm) ? mm / 25.4f : null;
         var scheme = new ArmorScheme(
             BeltInches: Inches("Belt"),
             BeltExtendedInches: (Inches("BeltBow") + Inches("BeltStern")) * 0.5f,
@@ -83,6 +84,9 @@ public static class CampaignFleet
         {
             InnerBelt = ReadLayers("InnerBelt"),
             InnerDeck = ReadLayers("InnerDeck"),
+            // An end the save does not mention falls back to the shared end thickness; an explicit zero stays zero.
+            BeltBowInches = SavedInches("BeltBow"), BeltSternInches = SavedInches("BeltStern"),
+            DeckBowInches = SavedInches("DeckBow"), DeckSternInches = SavedInches("DeckStern"),
         };
 
         InnerArmor ReadLayers(string zone) =>

@@ -701,6 +701,11 @@ internal static class BattleTests
         Assert(armor.InnerBelt == new InnerArmor(1f, 0f, 2f), "saved belt plates retain their slots");
         Assert(armor.InnerDeck == new InnerArmor(0f, 0.5f, 0f), "saved deck plates convert to inches");
         Close(armor.BarbetteInches, 2f, msg: "saved barbette armour");
+        Assert(armor.BeltBowInches is null && armor.DeckSternInches is null, "ends the save leaves out fall back to the shared thickness");
+        var ends = CampaignFleet.ToFleetShip(saved with { Armor = new Dictionary<string, float> { ["BeltBow"] = 50.8f, ["DeckStern"] = 0f } },
+            catalog)!.Spec.Armor;
+        Assert(ends.BeltBowInches == 2f && ends.BeltSternInches is null && ends.DeckSternInches == 0f && ends.DeckBowInches is null,
+            "saved ends are kept, an explicit zero included");
     }
 
     private static void TestGunDamage()

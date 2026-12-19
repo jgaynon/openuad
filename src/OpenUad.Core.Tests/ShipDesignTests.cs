@@ -18,6 +18,7 @@ internal static class ShipDesignTests
         yield return ("DesignTech and TorpedoTech take the newest technology of a year", Technologies);
         yield return ("ShipDesignEvaluator does not treat a barbette's capacity as a gun", BarbetteCapacity);
         yield return ("A ship's technologies set its part, gun, shell, armour, fuel and anti-torpedo prices", TechnologyPrices);
+        yield return ("Belt and deck rows follow their own technologies, end thicknesses and inner layers", HullArmourRows);
         yield return ("Imported guns take their calibre's saved length and armour and their technology's mark", ImportedFittings);
     }
 
@@ -179,6 +180,50 @@ internal static class ShipDesignTests
     {
         var result = ShipDesignEvaluator.Evaluate(Design(new PlacedPart("a", "barbette")), Catalog(), Shipped);
         True(result.IsValid, string.Join(", ", result.Issues.Select(i => i.Message)));
+    }
+
+    private static void HullArmourRows()
+    {
+        var tech = new DesignTech
+        {
+            Effects = new Dictionary<string, float> { ["belt"] = 10f, ["deck"] = -20f, ["belt_c"] = -30f, ["deck_c"] = -50f },
+        };
+        var armor = new ArmorScheme(BeltInches: 10f, BeltExtendedInches: 2f, DeckInches: 4f, DeckExtendedInches: 1f)
+        {
+            InnerBelt = new InnerArmor(1f, 0f, 2f),
+            InnerDeck = new InnerArmor(0f, 0.5f, 0f),
+        };
+        var design = Design() with { Armor = armor, CitadelShare = 0.6f };
+        var plain = ShipWeightModel.Rows(design, Hull, Catalog(), Shipped);
+        var rich = ShipWeightModel.Rows(design with { Tech = tech }, Hull, Catalog(), Shipped);
+        WeightRow Row(IReadOnlyList<WeightRow> rows, string name) => rows.Single(r => r.Name == name);
+        float PerTon(IReadOnlyList<WeightRow> rows, string name) => Row(rows, name).Cost / Row(rows, name).Weight;
+        foreach (var (row, weight, cost) in new[]
+                 {
+                     ("armor_belt", 0.9f, 1.3f), ("armor_belt_bow", 0.9f, 1.3f), ("armor_inner_belt_1st", 0.9f, 1.3f),
+                     ("armor_deck", 1.2f, 1.5f), ("armor_deck_stern", 1.2f, 1.5f), ("armor_inner_deck_2nd", 1.2f, 1.5f),
+                 })
+        {
+            Near(weight, Row(rich, row).Weight / Row(plain, row).Weight, row + " weight technology");
+            Near(cost, PerTon(rich, row) / PerTon(plain, row), row + " price technology");
+        }
+
+        // Inner layers: d x L(1, high, d/7) x coefficient x T x citadel share, priced at L(5, 12, T/200000).
+        float t = design.TargetDisplacementTons;
+        Near(2f * ShipWeightModel.Lerp(1f, 5f, 2f / 7f) * Shipped.GetFloat("w_3rd_belt", 0.0001f) * t * 0.6f * ShipWeightModel.Lerp(20f, 1f, t / 5000f),
+            Row(plain, "armor_inner_belt_3rd").Weight, "third inner belt weight");
+        Near(ShipWeightModel.Lerp(5f, 12f, t / 200000f) / ShipWeightModel.Lerp(5f, 11f, t / 200000f),
+            PerTon(plain, "armor_inner_belt_1st") / PerTon(plain, "armor_belt"), "inner plates cost more per ton than outer ones");
+        True(!plain.Any(r => r.Name is "armor_inner_belt_2nd" or "armor_inner_deck_1st" or "armor_inner_deck_3rd"), "empty layers add no row");
+
+        // Bow and stern take their own thicknesses when known, otherwise the shared end thickness.
+        True(Row(plain, "armor_belt_bow").Weight == Row(plain, "armor_belt_stern").Weight, "a shared end thickness weighs the same at both ends");
+        var ends = ShipWeightModel.Rows(design with { Armor = armor with { BeltBowInches = 3f, BeltSternInches = 1f, DeckBowInches = 0f } },
+            Hull, Catalog(), Shipped);
+        Near(3f * ShipWeightModel.Lerp(1.3f, 6f, 0.75f) / ShipWeightModel.Lerp(1.3f, 6f, 0.25f),
+            Row(ends, "armor_belt_bow").Weight / Row(ends, "armor_belt_stern").Weight, "bow and stern belts by their own thickness");
+        True(!ends.Any(r => r.Name == "armor_deck_bow") && Row(ends, "armor_deck_stern").Weight == Row(plain, "armor_deck_stern").Weight,
+            "an unarmoured bow deck adds no row; the stern keeps the shared thickness");
     }
 
     private static void TechnologyPrices()

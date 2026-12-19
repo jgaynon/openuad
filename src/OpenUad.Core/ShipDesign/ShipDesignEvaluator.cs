@@ -22,6 +22,11 @@ public sealed record ArmorScheme(
 {
     public InnerArmor InnerBelt { get; init; }
     public InnerArmor InnerDeck { get; init; }
+    /// <summary>Each end's own plate, when known; otherwise both ends use the shared extended thickness.</summary>
+    public float? BeltBowInches { get; init; }
+    public float? BeltSternInches { get; init; }
+    public float? DeckBowInches { get; init; }
+    public float? DeckSternInches { get; init; }
 }
 
 public sealed record PlacedPart(

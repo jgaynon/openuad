@@ -318,11 +318,11 @@ public static class ShipWeightModel
 
     public static float BeltWeight(float inches, float tonnage, float citadelShare, string shipType, DesignTech tech, ParamStore p) =>
         CitadelPlate(inches, 18f, p.GetFloat("w_armor_belt", 0.007490637f), tonnage, citadelShare,
-            shipType is "dd" or "cl" ? 2f : shipType == "ca" ? 1.8f : 1f, tech);
+            shipType is "dd" or "cl" ? 2f : shipType == "ca" ? 1.8f : 1f, tech) * tech.Reduce("belt");
 
     public static float DeckWeight(float inches, float tonnage, float citadelShare, string shipType, DesignTech tech, ParamStore p) =>
         CitadelPlate(inches, 21f, p.GetFloat("w_armor_deck", 0.011235955f), tonnage, citadelShare,
-            shipType is "dd" or "cl" ? 2f : shipType == "ca" ? 1.4f : 1f, tech);
+            shipType is "dd" or "cl" ? 2f : shipType == "ca" ? 1.4f : 1f, tech) * tech.Reduce("deck");
 
     private static float CitadelPlate(float d, float limit, float coefficient, float t, float share, float classFactor, DesignTech tech) =>
         d * Lerp(1.3f, 6f, d / limit) * coefficient * MathF.Pow(t, 0.9f) * share * tech.ArmorWeight * classFactor
@@ -419,18 +419,39 @@ public static class ShipWeightModel
                     * Lerp(1f, 0.22f, 0.5f * design.DesignSpeedKnots * KnotsToMetersPerSecond / limiter));
         }
 
-        float plateCost = tech.ArmorCost * Lerp(5f, 11f, t / 200000f);
+        // Belt and deck plates each carry their own technology on top of armour in general.
+        float beltCost = tech.ArmorCost * tech.Reduce("belt_c"), deckCost = tech.ArmorCost * tech.Reduce("deck_c");
+        float outerPrice = Lerp(5f, 11f, t / 200000f), innerPrice = Lerp(5f, 12f, t / 200000f);
+        float beltWeight = tech.Reduce("belt"), deckWeight = tech.Reduce("deck");
         // The game counts a share that is not positive as the whole length.
         static float Share(float ratio) => ratio <= 0f ? 1f : ratio;
         float rest = (1f - design.CitadelShare) * 0.5f, central = Share(design.CitadelShare);
         float beltEnd = p.GetFloat("w_armor_belt_extended", 0.0032467532f), deckEnd = p.GetFloat("w_armor_deck_extended", 0.0048076925f);
-        Add("armor_belt", hull, ShipMaterial.Armor, BeltWeight(armor.BeltInches, t, central, cls, tech, p), plateCost);
-        Add("armor_deck", hull, ShipMaterial.Armor, DeckWeight(armor.DeckInches, t, central, cls, tech, p), plateCost);
-        foreach (var (side, end) in new[] { ("bow", Share(design.BowShare ?? rest)), ("stern", Share(design.SternShare ?? rest)) })
+        Add("armor_belt", hull, ShipMaterial.Armor, BeltWeight(armor.BeltInches, t, central, cls, tech, p), beltCost * outerPrice);
+        Add("armor_deck", hull, ShipMaterial.Armor, DeckWeight(armor.DeckInches, t, central, cls, tech, p), deckCost * outerPrice);
+        foreach (var (side, end, belt, deck) in new[]
+                 {
+                     ("bow", Share(design.BowShare ?? rest), armor.BeltBowInches, armor.DeckBowInches),
+                     ("stern", Share(design.SternShare ?? rest), armor.BeltSternInches, armor.DeckSternInches),
+                 })
         {
-            Add("armor_belt_" + side, hull, ShipMaterial.Armor, EndPlate(armor.BeltExtendedInches, beltEnd, t, end, cls, tech), plateCost);
-            Add("armor_deck_" + side, hull, ShipMaterial.Armor, EndPlate(armor.DeckExtendedInches, deckEnd, t, end, cls, tech), plateCost);
+            Add("armor_belt_" + side, hull, ShipMaterial.Armor,
+                EndPlate(belt ?? armor.BeltExtendedInches, beltEnd, t, end, cls, tech) * beltWeight, beltCost * outerPrice);
+            Add("armor_deck_" + side, hull, ShipMaterial.Armor,
+                EndPlate(deck ?? armor.DeckExtendedInches, deckEnd, t, end, cls, tech) * deckWeight, deckCost * outerPrice);
         }
+        // Inner layers behind the belt and under the deck, within the citadel.
+        void Inner(string zone, string coefficientKey, float fallback, float high, float d, float weightTech, float costTech) =>
+            Add("armor_inner_" + zone, hull, ShipMaterial.Armor,
+                d * Lerp(1f, high, d / 7f) * p.GetFloat(coefficientKey, fallback) * t * central * tech.ArmorWeight * weightTech
+                    * Lerp(20f, 1f, t / 5000f),
+                costTech * innerPrice);
+        Inner("deck_1st", "w_1st_deck", 0.0004f, 4f, armor.InnerDeck.FirstInches, deckWeight, deckCost);
+        Inner("deck_2nd", "w_2nd_deck", 0.0003f, 4.5f, armor.InnerDeck.SecondInches, deckWeight, deckCost);
+        Inner("deck_3rd", "w_3rd_deck", 0.0002f, 5f, armor.InnerDeck.ThirdInches, deckWeight, deckCost);
+        Inner("belt_1st", "w_1st_belt", 0.0003f, 4f, armor.InnerBelt.FirstInches, beltWeight, beltCost);
+        Inner("belt_2nd", "w_2nd_belt", 0.0002f, 4.5f, armor.InnerBelt.SecondInches, beltWeight, beltCost);
+        Inner("belt_3rd", "w_3rd_belt", 0.0001f, 5f, armor.InnerBelt.ThirdInches, beltWeight, beltCost);
 
         float rangePercent = Lerp(p.GetFloat("w_op_range_min", 3f), p.GetFloat("w_op_range_max", 15f), design.OperatingRange / 5f);
         Add("op_range", hull, ShipMaterial.Fuel, t * tech.FuelWeight * rangePercent / 100f, tech.Reduce("fuel_c") * Lerp(11f, 20f, t / 150000f));
