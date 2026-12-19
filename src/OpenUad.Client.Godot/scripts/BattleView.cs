@@ -1161,6 +1161,19 @@ public sealed partial class BattleView : HSplitContainer
             float ends = _sim.SmokeEndsAt(side);
             if (!float.IsNaN(ends)) lines.Add($"{(side == 0 ? "Your" : "Enemy")} smoke screen: {MathF.Max(0f, ends - _sim.Time):F0} s left");
         }
+        // Gun cards, as in the original: each calibre's working mounts, ammunition left and whether it is loaded.
+        if (Commanded() is { } armed && armed.Guns.Count > 0)
+        {
+            lines.Add("");
+            lines.Add("Guns:");
+            foreach (var group in armed.Guns.GroupBy(g => (g.Spec.Gun.CaliberInch, g.Spec.Barrels, g.Spec.IsMain))
+                         .OrderByDescending(g => g.Key.IsMain).ThenByDescending(g => g.Key.CaliberInch))
+            {
+                int working = group.Count(g => !g.IsDestroyed), loaded = group.Count(g => !g.IsDestroyed && g.ReloadLeft <= 0f);
+                lines.Add($"  {group.Count()}x{group.Key.Barrels} {group.Key.CaliberInch:0.#}\" {(group.Key.IsMain ? "main" : "sec")}: " +
+                    $"{working} up, {group.Sum(g => g.Ammo):N0} rds, {loaded} ready");
+            }
+        }
         // Shoot info, as in the original: why the commanded ship's main guns hit as often as they do.
         if (Commanded() is { Target: { IsSunk: false, Spotted: true } target } shooter &&
             shooter.Guns.Where(g => !g.IsDestroyed).OrderByDescending(g => g.Spec.IsMain).ThenByDescending(g => g.Spec.Gun.CaliberInch)
