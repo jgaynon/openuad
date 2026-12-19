@@ -45,6 +45,10 @@ public sealed record PlacedPart(
     /// length adjustment at all.
     /// </summary>
     public float? Length { get; init; }
+    /// <summary>
+    /// How far, in inches to one decimal, the designer widened this calibre's bore. Weights move toward the next calibre's.
+    /// </summary>
+    public float BoreInches { get; init; }
     /// <summary>This gun's own turret side, top and barbette armour in inches, when the design sets it per calibre.</summary>
     public float? SideArmorInches { get; init; }
     public float? TopArmorInches { get; init; }

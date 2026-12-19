@@ -40,6 +40,13 @@ public sealed record DesignTech
     /// <c>name;target</c> for targeted ones such as <c>cost(gun;-10)</c>.
     /// </summary>
     public IReadOnlyDictionary<string, float> Effects { get; init; } = new Dictionary<string, float>();
+    /// <summary>
+    /// The part of <see cref="Effects"/> that comes from barbette thickness technologies. Their part weight effects only
+    /// reach parts of at least <see cref="BarbetteMinCaliber"/> inches.
+    /// </summary>
+    public IReadOnlyDictionary<string, float> BarbetteEffects { get; init; } = new Dictionary<string, float>();
+    /// <summary>The smallest calibre any component type needs (<c>needs_caliber</c>), or 0 (no limit) when none does.</summary>
+    public float BarbetteMinCaliber { get; init; }
 
     /// <summary>An "add" multiplier: one plus a hundredth of the summed effect, never below zero.</summary>
     public float Add(string effect) => Math.Max(0f, 1f + 0.01f * Effects.GetValueOrDefault(effect));
@@ -63,8 +70,17 @@ public sealed record DesignTech
         return best < 0f ? 1 : Math.Clamp((int)best, 1, 5);
     }
 
-    /// <summary>The weight multiplier for parts of a type, from <c>weight(type;percent)</c>.</summary>
-    public float PartWeight(string partType) => 1f - 0.01f * Effects.GetValueOrDefault("weight;" + partType);
+    /// <summary>
+    /// The weight multiplier for parts of a type, from <c>weight(type;percent)</c>. Barbette thickness technologies count
+    /// only for parts of at least <see cref="BarbetteMinCaliber"/> inches.
+    /// </summary>
+    public float PartWeight(string partType, float caliberInches = float.PositiveInfinity)
+    {
+        string key = "weight;" + partType;
+        float sum = Effects.GetValueOrDefault(key);
+        if (caliberInches < BarbetteMinCaliber) sum -= BarbetteEffects.GetValueOrDefault(key);
+        return 1f - 0.01f * sum;
+    }
     /// <summary>The price multiplier for parts of a type, from <c>cost(type;percent)</c>.</summary>
     public float PartCost(string partType) => 1f - 0.01f * Effects.GetValueOrDefault("cost;" + partType);
 
@@ -74,7 +90,8 @@ public sealed record DesignTech
         BoilerWeight.Equals(other.BoilerWeight) && EngineCost.Equals(other.EngineCost) && HullWeight.Equals(other.HullWeight) &&
         ArmorWeight.Equals(other.ArmorWeight) && ArmorCost.Equals(other.ArmorCost) && FuelWeight.Equals(other.FuelWeight) &&
         WeaponDamageBonus.Equals(other.WeaponDamageBonus) && GunDamageReceived.Equals(other.GunDamageReceived) &&
-        SameContent(StatPercents, other.StatPercents) && SameContent(Effects, other.Effects) && SameContent(Maxima, other.Maxima);
+        SameContent(StatPercents, other.StatPercents) && SameContent(Effects, other.Effects) && SameContent(Maxima, other.Maxima) &&
+        SameContent(BarbetteEffects, other.BarbetteEffects) && BarbetteMinCaliber.Equals(other.BarbetteMinCaliber);
 
     private static bool SameContent(IReadOnlyDictionary<string, float> a, IReadOnlyDictionary<string, float> b) =>
         a.Count == b.Count && a.OrderBy(p => p.Key, StringComparer.Ordinal).SequenceEqual(b.OrderBy(p => p.Key, StringComparer.Ordinal),
@@ -85,8 +102,8 @@ public sealed record DesignTech
     {
         var hash = new HashCode();
         foreach (float v in new[] { HpPerTon, EngineWeight, BoilerWeight, EngineCost, HullWeight, ArmorWeight, ArmorCost,
-            FuelWeight, WeaponDamageBonus, GunDamageReceived }) hash.Add(v);
-        foreach (var map in new[] { StatPercents, Effects, Maxima })
+            FuelWeight, WeaponDamageBonus, GunDamageReceived, BarbetteMinCaliber }) hash.Add(v);
+        foreach (var map in new[] { StatPercents, Effects, Maxima, BarbetteEffects })
         {
             hash.Add(map.Count);
             foreach (var p in map.OrderBy(p => p.Key, StringComparer.Ordinal)) { hash.Add(p.Key); hash.Add(p.Value); }
@@ -113,8 +130,12 @@ public sealed record DesignTech
         }
         float weaponBonus = WeaponDamageBonusForYear(data, year);
         var statPercents = StatPercentsForYear(data, year);
-        var (sums, maxima) = Sum(data, TechnologiesForYear(data, year));
-        var tech = new DesignTech { WeaponDamageBonus = weaponBonus, StatPercents = statPercents, Effects = sums, Maxima = maxima };
+        var (sums, maxima, barbette) = Sum(data, TechnologiesForYear(data, year));
+        var tech = new DesignTech
+        {
+            WeaponDamageBonus = weaponBonus, StatPercents = statPercents, Effects = sums, Maxima = maxima,
+            BarbetteEffects = barbette, BarbetteMinCaliber = MinNeededCaliber(data),
+        };
         tech = tech with { EngineCost = tech.Reduce("engine_c"), ArmorCost = tech.Reduce("armor_c") };
         if (best is null) return tech;
         // These effects merge as "reduce": a positive value lowers the multiplier, which never goes below zero.
@@ -138,8 +159,8 @@ public sealed record DesignTech
         var table = data.GetTable("technologies");
         var names = technologies.Where(id => table is null || !table.Rows.TryGetValue(id, out var r) ||
             r.GetValueOrDefault("component", "").Trim() is not { Length: > 0 } component || chosen.Contains(component)).ToArray();
-        var (effects, maxima) = Sum(data, names);
-        var tech = new DesignTech { Effects = effects, Maxima = maxima };
+        var (effects, maxima, barbette) = Sum(data, names);
+        var tech = new DesignTech { Effects = effects, Maxima = maxima, BarbetteEffects = barbette, BarbetteMinCaliber = MinNeededCaliber(data) };
         return tech with
         {
             HpPerTon = maxima.TryGetValue("hp", out float hp) && hp > 0f ? hp : tech.HpPerTon,
@@ -178,15 +199,18 @@ public sealed record DesignTech
         foreach (var (_, id) in newest.Values) yield return id;
     }
 
-    private static (Dictionary<string, float> Sums, Dictionary<string, float> Maxima) Sum(LoadedGameData data, IEnumerable<string> ids)
+    private static (Dictionary<string, float> Sums, Dictionary<string, float> Maxima, Dictionary<string, float> Barbette) Sum(
+        LoadedGameData data, IEnumerable<string> ids)
     {
         var sums = new Dictionary<string, float>(StringComparer.Ordinal);
         var maxima = new Dictionary<string, float>(StringComparer.Ordinal);
-        if (data.GetTable("technologies") is not { } table) return (sums, maxima);
+        var barbette = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (data.GetTable("technologies") is not { } table) return (sums, maxima, barbette);
         // A fixed order keeps the float sums, and so equality, independent of how the list was given.
         foreach (string id in ids.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal))
         {
             if (!table.Rows.TryGetValue(id, out var r)) continue;
+            bool isBarbette = r.GetValueOrDefault("component", "").Contains("barbette_thickness", StringComparison.Ordinal);
             foreach (var (name, args) in PartParams.Parse(r.GetValueOrDefault("effect", "")).AllCalls)
             {
                 if (args.Length is 0 or > 2 ||
@@ -194,10 +218,27 @@ public sealed record DesignTech
                 string key = args.Length == 1 ? name : name + ";" + args[0];
                 sums[key] = sums.GetValueOrDefault(key) + value;
                 maxima[key] = maxima.TryGetValue(key, out float max) ? Math.Max(max, value) : value;
+                if (isBarbette) barbette[key] = barbette.GetValueOrDefault(key) + value;
             }
         }
-        return (sums, maxima);
+        return (sums, maxima, barbette);
     }
+
+    /// <summary>The smallest <c>needs_caliber(inches)</c> any component type asks for, or no limit when none does.</summary>
+    private static float MinNeededCaliber(LoadedGameData data)
+    {
+        float min = float.PositiveInfinity;
+        if (data.GetTable("compTypes") is { } table)
+            foreach (string id in table.Order)
+                foreach (string cell in table.Rows[id].Values)
+                    foreach (System.Text.RegularExpressions.Match m in NeedsCaliber.Matches(cell))
+                        if (float.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out float c) && float.IsFinite(c))
+                            min = Math.Min(min, c);
+        return float.IsPositiveInfinity(min) ? 0f : min;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex NeedsCaliber =
+        new(@"\bneeds_caliber\s*\(\s*([^()]*?)\s*\)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>The summed <c>stat(name;percent)</c> effects of every technology available in <paramref name="year"/>.</summary>
     private static IReadOnlyDictionary<string, float> StatPercentsForYear(LoadedGameData data, int year)
@@ -471,11 +512,11 @@ public static class ShipWeightModel
                     break;
                 case "torpedo":
                     if (catalog.TorpedoTubes.TryGetValue(part.Name, out var tube))
-                        Add("torpedo", part, ShipMaterial.Torpedo, tube.BaseWeight * TorpedoTubeRow.At(tube.Weight, placed.Grade) * tech.PartWeight(part.Type),
+                        Add("torpedo", part, ShipMaterial.Torpedo, tube.BaseWeight * TorpedoTubeRow.At(tube.Weight, placed.Grade) * tech.PartWeight(part.Type, part.CaliberInches),
                             tube.BaseCost * TorpedoTubeRow.At(tube.Cost, placed.Grade) * tech.PartCost(part.Type));
                     break;
                 default:
-                    float partWeight = part.Weight * tech.PartWeight(part.Type);
+                    float partWeight = part.Weight * tech.PartWeight(part.Type, part.CaliberInches);
                     if (part.Type == "tower_main") mainTower = partWeight;
                     else if (part.Type == "tower_sec") otherTower = partWeight;
                     float raw = 1.25f * Math.Max(0f, partWeight);
@@ -499,14 +540,26 @@ public static class ShipWeightModel
     private static void AddGun(PartSpec part, PlacedPart placed, ShipCatalog catalog, ParamStore p, ArmorScheme armor, DesignTech tech,
         Action<string, PartSpec, ShipMaterial, float, float> add)
     {
-        string key = ((int)MathF.Round(placed.CaliberOverride ?? part.CaliberInches)).ToString(CultureInfo.InvariantCulture);
-        if (!catalog.Guns.TryGetValue(key, out var gun)) return;
+        int caliber = (int)MathF.Round(placed.CaliberOverride ?? part.CaliberInches);
+        if (!catalog.Guns.TryGetValue(caliber.ToString(CultureInfo.InvariantCulture), out var gun)) return;
+        // The bore counts toward the calibre: a gun narrowed below two inches is weighed from the one-inch gun upward.
+        // Only the weights change; calibre, rounds and everything else stay the gun's own.
+        float bore = placed.BoreInches;
+        var from = gun;
+        if (placed.Length is not null && (int)(caliber + bore) == 1 && catalog.Guns.TryGetValue("1", out var oneInch))
+        {
+            from = oneInch; caliber = 1; bore += 1f;
+        }
+        var next = catalog.Guns.GetValueOrDefault((caliber + 1).ToString(CultureInfo.InvariantCulture));
+        var bored = Bored(from, next, bore, placed.Grade);
+        if (!ReferenceEquals(bored, gun)) gun = gun with { BaseWeight = bored.BaseWeight, Marks = bored.Marks };
         int barrels = placed.BarrelsOverride ?? part.Barrels;
         bool casemate = part.MountPoints.Contains("casemate");
-        float turret = TurretWeight(gun, barrels, casemate, placed.WeightModifier, p) * tech.PartWeight(part.Type)
+        float turret = TurretWeight(gun, barrels, casemate, placed.WeightModifier, p) * tech.PartWeight(part.Type, part.CaliberInches)
             * (placed.Length is { } length ? GunLength(gun.CaliberInch, casemate, tech, p, length,
                 p.GetFloat("gun_length_turret_weight_min", 0.9f), p.GetFloat("gun_length_turret_weight_max", 1.15f)) : 1f);
-        float barrelLength = 1f + (placed.Length is { } barrel ? GunLength(gun.CaliberInch, casemate, tech, p, barrel,
+        // Without a next calibre the game skips the barrel length adjustment along with the bore.
+        float barrelLength = 1f + (placed.Length is { } barrel && next is not null ? GunLength(gun.CaliberInch, casemate, tech, p, barrel,
             p.GetFloat("gun_length_weight_min", -0.2f), p.GetFloat("gun_length_weight_max", 0.2f)) : 0f);
         float gunCost = GunCost(gun.CaliberInch, casemate, tech, p, placed.Length);
         add("turret", part, ShipMaterial.Turret, turret, gunCost);
@@ -537,6 +590,29 @@ public static class ShipWeightModel
         }
         if (gun.CaliberInch >= p.GetFloat("w_armor_barbette_gun_caliber_threshold", 5f))
             Plate("armor_turret_barbette", placed.BarbetteArmorInches ?? armor.BarbetteInches, 1f, 3f, 15f, "w_armor_barbette_turret", 0.03f);
+    }
+
+    /// <summary>
+    /// A gun with a widened bore. Its turret weight moves toward the larger of its own and 97.5% of the next calibre's,
+    /// and its barrel and shell weights for the mark toward 97.5% of the next calibre's, by the widening in inches
+    /// (clamped to 0..1). Without a next calibre nothing changes.
+    /// </summary>
+    public static GunSpec Bored(GunSpec gun, GunSpec? next, float boreInches, int grade)
+    {
+        if (next is null) return gun;
+        float t = Math.Clamp(boreInches, 0f, 1f);
+        if (t == 0f) return gun;
+        const float Scale = 0.975f;
+        var own = gun.Mark(grade);
+        var larger = next.Mark(grade);
+        var mark = own with
+        {
+            BarrelWeight = Lerp(own.BarrelWeight, larger.BarrelWeight * Scale, t),
+            ShellWeightKg = Lerp(own.ShellWeightKg, larger.ShellWeightKg * Scale, t),
+        };
+        var marks = gun.Marks.Count == 0 ? new[] { mark }
+            : gun.Marks.Select((m, i) => i == Math.Clamp(grade, 1, gun.Marks.Count) - 1 ? mark : m).ToArray();
+        return gun with { BaseWeight = Lerp(gun.BaseWeight, MathF.Max(next.BaseWeight * Scale, gun.BaseWeight), t), Marks = marks };
     }
 
     /// <summary>

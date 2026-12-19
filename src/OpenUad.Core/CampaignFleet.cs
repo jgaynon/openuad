@@ -271,7 +271,8 @@ public static class CampaignFleet
             float modifier = catalog.FindGunModel(part.Name, saved.Nation, shipType, grade)?.WeightModifier ?? 1f;
             return placed with
             {
-                Grade = grade, Length = caliber?.Length, WeightModifier = modifier == 0f ? 1f : modifier,
+                Grade = grade, Length = caliber?.Length,
+                BoreInches = caliber is null ? 0f : (float)Math.Round(caliber.DiameterMm / 25.4, 1), WeightModifier = modifier == 0f ? 1f : modifier,
                 SideArmorInches = armor?.SideMm / 25.4f, TopArmorInches = armor?.TopMm / 25.4f, BarbetteArmorInches = armor?.BarbetteMm / 25.4f,
             };
         }

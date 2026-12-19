@@ -20,6 +20,8 @@ internal static class ShipDesignTests
         yield return ("A ship's technologies set its part, gun, shell, armour, fuel and anti-torpedo prices", TechnologyPrices);
         yield return ("Belt and deck rows follow their own technologies, end thicknesses and inner layers", HullArmourRows);
         yield return ("Imported guns take their calibre's saved length and armour and their technology's mark", ImportedFittings);
+        yield return ("A widened bore moves gun weights toward the next calibre's", BoredGuns);
+        yield return ("Barbette thickness technologies lighten only guns of the smallest needed calibre and up", BarbetteTechnology);
         yield return ("The citadel runs between the end funnels and main turrets, padded, with defaults for sparse designs", CitadelExtents);
     }
 
@@ -57,7 +59,8 @@ internal static class ShipDesignTests
     private static readonly PartSpec Barbette = new("barbette", "barbette", "barbette", 100f, 0f, 0f, 508f, 0, 0f, 0f, 0f);
 
     private static ShipCatalog Catalog() => new(
-        new[] { Hull, Turret, Funnel, Barbette }.ToDictionary(p => p.Name), new Dictionary<string, GunSpec> { ["12"] = TwelveInch },
+        new[] { Hull, Turret, Funnel, Barbette }.ToDictionary(p => p.Name),
+        new Dictionary<string, GunSpec> { ["12"] = TwelveInch, ["13"] = TwelveInch with { Name = "13", CaliberInch = 13f } },
         new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
     {
         ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship },
@@ -333,6 +336,94 @@ internal static class ShipDesignTests
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
+    private static void BoredGuns()
+    {
+        var thirteen = new GunSpec("13", 13f, 1f, 0f, 1f)
+        {
+            BaseWeight = 120f, Ammo = 63, Marks = new[] { new GunMark(BarrelWeight: 30f, ShellWeightKg: 500f) },
+        };
+        var bored = ShipWeightModel.Bored(TwelveInch, thirteen, 0.4f, 1);
+        Near(99.7f + (120f * 0.975f - 99.7f) * 0.4f, bored.BaseWeight, "turret weight");
+        Near(21.9f + (30f * 0.975f - 21.9f) * 0.4f, bored.Mark(1).BarrelWeight, "barrel weight");
+        Near(388f + (500f * 0.975f - 388f) * 0.4f, bored.Mark(1).ShellWeightKg, "shell weight");
+        True(ReferenceEquals(ShipWeightModel.Bored(TwelveInch, null, 0.4f, 1), TwelveInch), "no next calibre: unchanged");
+        True(ReferenceEquals(ShipWeightModel.Bored(TwelveInch, thirteen, -0.3f, 1), TwelveInch), "a narrowed bore counts as none");
+        Near(120f * 0.975f, ShipWeightModel.Bored(TwelveInch, thirteen, 1.5f, 1).BaseWeight, "widening clamps at one inch");
+        // A lighter next turret never makes the bored turret lighter; barrels and shells have no such floor.
+        var light = thirteen with { BaseWeight = 50f, Marks = new[] { new GunMark(BarrelWeight: 10f, ShellWeightKg: 100f) } };
+        var down = ShipWeightModel.Bored(TwelveInch, light, 0.5f, 1);
+        Near(99.7f, down.BaseWeight, "turret floor");
+        Near(21.9f + (10f * 0.975f - 21.9f) * 0.5f, down.Mark(1).BarrelWeight, "barrels follow down");
+
+        // Through the weight sheet: barrels skip the length adjustment when no next calibre exists.
+        ShipCatalog Only(params GunSpec[] guns) => new(new[] { Hull, Turret }.ToDictionary(p => p.Name),
+            guns.ToDictionary(g => g.Name), new Dictionary<string, ComponentSpec>(),
+            new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>()) { ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship } };
+        ShipCatalog withNext = Only(TwelveInch, thirteen), alone = Only(TwelveInch);
+        var gun = new PlacedPart("a", Turret.Name) { BoreInches = 0.4f };
+        float Row(ShipCatalog catalog, PlacedPart placed, string name) =>
+            ShipWeightModel.Rows(Design(placed), Hull, catalog, Shipped).Single(r => r.Name == name).Weight;
+        Near(2 * bored.Mark(1).BarrelWeight, Row(withNext, gun, "turret_barrels"), "bored barrels in the sheet");
+        Near(2 * 21.9f, Row(alone, gun, "turret_barrels"), "no next calibre in the sheet");
+        var tech = new DesignTech { Maxima = new Dictionary<string, float> { ["tech_gun_length_limit"] = 20f } };
+        float Barrels(ShipCatalog catalog) => ShipWeightModel.Rows(Design(gun with { Length = 20f }) with { Tech = tech }, Hull, catalog, Shipped)
+            .Single(r => r.Name == "turret_barrels").Weight;
+        True(Barrels(withNext) > 2 * bored.Mark(1).BarrelWeight * 1.1f, "length lengthens barrels with a next calibre");
+        Near(2 * 21.9f, Barrels(alone), "length skipped without a next calibre");
+    }
+
+    private static void BarbetteTechnology()
+    {
+        var technologies = UadCsvParser.ParseVanilla("technologies",
+            ("@name,effect,component\nlayout,\"weight(gun;-20), weight(barbette;-10)\",barbette_thickness_2\n" +
+             "casting,weight(gun;-5),\n").Select(c => (byte)c).ToArray(), "synthetic technologies");
+        var compTypes = UadCsvParser.ParseVanilla("compTypes",
+            "@name,Comp_Needs,#\nbarbette,needs_caliber(5),\nother,,needs_caliber(7)\n"u8.ToArray(), "synthetic component types");
+        LoadedGameData Data(params (string Name, CsvTable Table)[] tables) => new(tables.ToDictionary(t => t.Name, t => t.Table),
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var tech = DesignTech.FromTechnologies(Data(("technologies", technologies), ("compTypes", compTypes)),
+            new[] { "layout", "casting" }, new[] { "barbette_thickness_2" });
+        Near(5f, tech.BarbetteMinCaliber, "smallest needed calibre across component types");
+        Near(1.25f, tech.PartWeight("gun", 5f), "at the threshold every technology counts");
+        Near(1.05f, tech.PartWeight("gun", 4f), "below it barbette technologies do not");
+        Near(1.1f, tech.PartWeight("barbette", 12f), "barbettes of a large calibre");
+        Near(1f, tech.PartWeight("barbette", 0f), "a barbette below the threshold");
+        Near(1.25f, tech.PartWeight("gun"), "no calibre given counts everything");
+        var unlimited = DesignTech.FromTechnologies(Data(("technologies", technologies)), new[] { "layout", "casting" }, new[] { "barbette_thickness_2" });
+        Near(1.25f, unlimited.PartWeight("gun", 2f), "without a calibre need there is no threshold");
+        True(!tech.Equals(unlimited), "the threshold is part of equality");
+        // Through the weight sheet: a four-inch turret and a barbette skip the barbette technology, a five-inch turret takes it.
+        var four = new PartSpec("gun_4_x1", "gun", "", 0f, 0f, 10f, 102f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        var five = new PartSpec("gun_5_x1", "gun", "", 0f, 0f, 10f, 127f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        var gunRow = TwelveInch with { BaseWeight = 10f };
+        var sheet = new ShipCatalog(new[] { Hull, four, five, Barbette }.ToDictionary(p => p.Name),
+            new Dictionary<string, GunSpec> { ["4"] = gunRow with { Name = "4", CaliberInch = 4f }, ["5"] = gunRow with { Name = "5", CaliberInch = 5f } },
+            new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+            { ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship } };
+        var light = Barbette with { Name = "small_barbette", Caliber = 76f, Weight = 100f };
+        var sheetWithBarbette = new ShipCatalog(sheet.Parts.Values.Append(light).ToDictionary(p => p.Name), sheet.Guns,
+            new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+            { ShipTypes = sheet.ShipTypes };
+        var rows = ShipWeightModel.Rows(Design(new PlacedPart("a", four.Name), new PlacedPart("b", five.Name), new PlacedPart("c", light.Name))
+            with { Tech = tech }, Hull, sheetWithBarbette, Shipped);
+        Near(10f * 1.05f, rows.Single(r => r.Name == "turret" && r.Part == four.Name).Weight, "four-inch turret");
+        Near(10f * 1.25f, rows.Single(r => r.Name == "turret" && r.Part == five.Name).Weight, "five-inch turret");
+        Near(1.25f * 100f, rows.Single(r => r.Part == light.Name).Weight, "small barbette: raw rows weigh 1.25 times the part");
+
+        // A two-inch gun narrowed by 0.3 inch is weighed from the one-inch gun toward the two-inch, 0.7 of the way.
+        var one = new GunSpec("1", 1f, 1f, 0f, 1f) { BaseWeight = 1f, Ammo = 10, Marks = new[] { new GunMark(BarrelWeight: 0.2f, ShellWeightKg: 0.5f) } };
+        var two = new GunSpec("2", 2f, 1f, 0f, 1f) { BaseWeight = 3f, Ammo = 10, Marks = new[] { new GunMark(BarrelWeight: 1f, ShellWeightKg: 2f) } };
+        var small = new PartSpec("gun_2_x1", "gun", "", 0f, 0f, 3f, 51f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        var catalog = new ShipCatalog(new[] { Hull, small }.ToDictionary(p => p.Name), new Dictionary<string, GunSpec> { ["1"] = one, ["2"] = two },
+            new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+            { ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship } };
+        float Barrels(PlacedPart placed) => ShipWeightModel.Rows(Design(placed), Hull, catalog, Shipped).Single(r => r.Name == "turret_barrels").Weight;
+        // The shortest length step gives the barrels the low end of the length adjustment (0.8 here).
+        var narrowed = new PlacedPart("a", small.Name) { BoreInches = -0.3f, Length = -10f };
+        Near((0.2f + (1f * 0.975f - 0.2f) * 0.7f) * 0.8f, Barrels(narrowed), "narrowed two-inch barrels");
+        Near(1f, Barrels(narrowed with { Length = null }), "without a saved calibre choice the bore is ignored below two inches");
+    }
+
     private static void CitadelExtents()
     {
         // Two markers: padded by four at each end.
@@ -395,12 +486,16 @@ internal static class ShipDesignTests
         // The turret choice was saved on the single mount; the casemate of the same calibre has its own.
         var inputs = new SavedShipDesignInputs(new Dictionary<string, string>(), Array.Empty<string>(), null, null, null, null, null, null)
         {
-            TurretCalibers = new[] { new SavedTurretCaliber("gun_12_x1", 0f, 3, false), new SavedTurretCaliber("casemate_12", 0f, -2, true) },
+            TurretCalibers = new[] { new SavedTurretCaliber("gun_12_x1", 7.62f, 3, false), new SavedTurretCaliber("casemate_12", -5.08f, -2, true) },
             TurretArmors = new[] { new SavedTurretArmor("gun_12_x1", 50.8f, 254f, 127f, false), new SavedTurretArmor("casemate_12", 25.4f, 76.2f, 0f, true) },
         };
         var tech = new DesignTech { Maxima = new Dictionary<string, float> { ["gun;12"] = 3f } };
         var fittings = CampaignFleet.ImportedFittings(saved, inputs, tech, catalog);
         True(fittings.Length == 5, $"every known part but the hull: {fittings.Length}");
+        // The saved bore offset, in millimetres, becomes inches to one decimal; guns without a saved calibre have none.
+        True(fittings.Where(f => f.PartName.StartsWith("gun_12", StringComparison.Ordinal)).All(f => f.BoreInches == 0.3f), "widened bore");
+        True(fittings.Single(f => f.PartName == "casemate_12").BoreInches == -0.2f, "narrowed casemate bore");
+        True(fittings.Single(f => f.PartName == "gun_3_x1").BoreInches == 0f, "no saved calibre, no bore");
         foreach (var gun in fittings.Where(f => f.PartName.StartsWith("gun_12", StringComparison.Ordinal)))
         {
             True(gun.Grade == 3 && gun.Length == 3f, $"{gun.PartName}: calibre choice from the other mount of that calibre, {gun}");
