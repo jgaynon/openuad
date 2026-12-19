@@ -216,10 +216,18 @@ public partial class MainShell
                 !outfit.Fittings.Select(f => (f.MountKey, f.Part.Name))
                     .SequenceEqual(design.PlacedParts.Select(p => (p.MountKey, p.PartName))))
                 throw new InvalidDataException($"Cannot rebuild the tactical outfit for {ship.Name} with the current game assets.");
-            // Campaigns saved before ships carried detection ranges get them now, so every ship is spotted alike.
-            if (ship.Spec.VisibilityMeters <= 0f && _shipStats is not null &&
-                campaign.ReplaceShipSpec(nation, ship, OutfittedDesign.WithDetection(ship.Spec, outfit, design, _shipStats)) is { } updated)
-                ship = updated;
+            // Detection follows from the parts and technology, so it is worked out again on load. Designs saved before
+            // they recorded technology stat percentages take their design year's.
+            if (_shipStats is not null)
+            {
+                var detected = design.Tech.StatPercents.Count == 0 && _gameData is not null
+                    ? design with { Tech = design.Tech with { StatPercents = TechFor(hull).StatPercents } }
+                    : design;
+                var spec = OutfittedDesign.WithDetection(ship.Spec, outfit, detected, _shipStats);
+                if ((spec.VisibilityMeters != ship.Spec.VisibilityMeters || spec.SpottingMeters != ship.Spec.SpottingMeters) &&
+                    campaign.ReplaceShipSpec(nation, ship, spec) is { } updated)
+                    ship = updated;
+            }
             outfits.Add(ship.Spec, outfit);
         }
         return outfits;

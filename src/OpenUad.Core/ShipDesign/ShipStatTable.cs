@@ -49,10 +49,19 @@ public sealed partial class ShipStatTable
     public bool Has(string stat) => _stats.ContainsKey(stat);
 
     /// <summary>
-    /// The ship's total for a stat over its parts: the largest value for a "max" stat, otherwise the sum.
-    /// Technology contributions are not included.
+    /// The ship's total for a stat over its parts: the largest value for a "max" stat, otherwise the sum. With
+    /// <paramref name="techPercent"/>, technology then adds its percentage of that total for each stat it names.
     /// </summary>
-    public float Total(string stat, IEnumerable<IReadOnlyDictionary<string, float>> parts)
+    public float Total(string stat, IEnumerable<IReadOnlyDictionary<string, float>> parts,
+        IReadOnlyDictionary<string, float>? techPercent = null)
+    {
+        float basic = PartsTotal(stat, parts);
+        return techPercent is not null && techPercent.TryGetValue(stat, out float percent) && float.IsFinite(percent)
+            ? basic + basic * percent / 100f
+            : basic;
+    }
+
+    private float PartsTotal(string stat, IEnumerable<IReadOnlyDictionary<string, float>> parts)
     {
         bool max = _stats.TryGetValue(stat, out var definition) && definition.Operation == "max";
         float total = 0f;
@@ -102,14 +111,15 @@ public sealed partial class ShipStatTable
     /// by its tonnage across the hull's range (0.9 at the lightest to 1.05 at the heaviest).
     /// </summary>
     public float Visibility(IReadOnlyList<IReadOnlyDictionary<string, float>> parts, float tonnage, float tonnageMin, float tonnageMax,
-        HullShape? shape = null)
+        HullShape? shape = null, IReadOnlyDictionary<string, float>? techPercent = null)
     {
         float size = tonnageMax > tonnageMin ? 0.9f + (tonnage - tonnageMin) / (tonnageMax - tonnageMin) * 0.15f : 1f;
-        return Total("vis", parts) * Effect("vis_mod", stat => Total(stat, parts), shape) * size;
+        return Total("vis", parts, techPercent) * Effect("vis_mod", stat => Total(stat, parts, techPercent), shape) * size;
     }
 
     /// <summary>How far beyond a target's own visibility a ship sees, in metres: summed <c>spot</c> plus the best <c>tspot</c>.</summary>
-    public float Spotting(IReadOnlyList<IReadOnlyDictionary<string, float>> parts) => Total("spot", parts) + Total("tspot", parts);
+    public float Spotting(IReadOnlyList<IReadOnlyDictionary<string, float>> parts, IReadOnlyDictionary<string, float>? techPercent = null) =>
+        Total("spot", parts, techPercent) + Total("tspot", parts, techPercent);
 
     /// <summary>Reads an effect list such as <c>"hit_size(0;+60), vis_mod(0;+55)"</c>; malformed entries are skipped.</summary>
     public static IReadOnlyList<ShipStatEffect> ParseEffects(string raw)

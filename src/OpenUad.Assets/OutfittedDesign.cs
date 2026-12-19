@@ -134,8 +134,8 @@ public static class OutfittedDesign
         return spec with
         {
             VisibilityMeters = stats.Visibility(parts, design.TargetDisplacementTons, ship.Hull.TonnageMin, ship.Hull.TonnageMax,
-                HullShape.Neutral(ship.Hull)),
-            SpottingMeters = stats.Spotting(parts),
+                HullShape.Neutral(ship.Hull), design.Tech.StatPercents),
+            SpottingMeters = stats.Spotting(parts, design.Tech.StatPercents),
         };
     }
 

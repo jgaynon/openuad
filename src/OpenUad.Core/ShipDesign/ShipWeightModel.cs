@@ -33,6 +33,26 @@ public sealed record DesignTech
     public float WeaponDamageBonus { get; init; } = 1f;
     /// <summary>The target ship's defensive <c>"gun_damage"</c> stat effect (Gun Damage Received); 1 is neutral.</summary>
     public float GunDamageReceived { get; init; } = 1f;
+    /// <summary>Percentages technology adds to ship stats, by stat name, from effects such as <c>stat(vis;10)</c>.</summary>
+    public IReadOnlyDictionary<string, float> StatPercents { get; init; } = new Dictionary<string, float>();
+
+    // Value equality, including the stat percentages by content rather than by dictionary reference.
+    public bool Equals(DesignTech? other) =>
+        other is not null && HpPerTon.Equals(other.HpPerTon) && EngineWeight.Equals(other.EngineWeight) &&
+        BoilerWeight.Equals(other.BoilerWeight) && EngineCost.Equals(other.EngineCost) && HullWeight.Equals(other.HullWeight) &&
+        ArmorWeight.Equals(other.ArmorWeight) && ArmorCost.Equals(other.ArmorCost) && FuelWeight.Equals(other.FuelWeight) &&
+        WeaponDamageBonus.Equals(other.WeaponDamageBonus) && GunDamageReceived.Equals(other.GunDamageReceived) &&
+        StatPercents.Count == other.StatPercents.Count &&
+        StatPercents.All(p => other.StatPercents.TryGetValue(p.Key, out float v) && v.Equals(p.Value));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (float v in new[] { HpPerTon, EngineWeight, BoilerWeight, EngineCost, HullWeight, ArmorWeight, ArmorCost,
+            FuelWeight, WeaponDamageBonus, GunDamageReceived }) hash.Add(v);
+        foreach (var p in StatPercents.OrderBy(p => p.Key, StringComparer.Ordinal)) { hash.Add(p.Key); hash.Add(p.Value); }
+        return hash.ToHashCode();
+    }
 
     /// <summary>Takes the newest <c>engine_engine</c> technology and weapon-damage component technologies available in <paramref name="year"/>.</summary>
     public static DesignTech ForYear(LoadedGameData data, int year)
@@ -52,7 +72,8 @@ public sealed record DesignTech
             }
         }
         float weaponBonus = WeaponDamageBonusForYear(data, year);
-        if (best is null) return new DesignTech { WeaponDamageBonus = weaponBonus };
+        var statPercents = StatPercentsForYear(data, year);
+        if (best is null) return new DesignTech { WeaponDamageBonus = weaponBonus, StatPercents = statPercents };
         // These effects merge as "reduce": a positive value lowers the multiplier, which never goes below zero.
         float Reduce(string name) => Math.Max(0f, 1f - 0.01f * best.Effects.GetValueOrDefault(name));
         return new DesignTech
@@ -63,8 +84,31 @@ public sealed record DesignTech
             EngineCost = Reduce("engine_c"),
             FuelWeight = Reduce("fuel"),
             WeaponDamageBonus = weaponBonus,
+            StatPercents = statPercents,
         };
     }
+
+    /// <summary>The summed <c>stat(name;percent)</c> effects of every technology available in <paramref name="year"/>.</summary>
+    private static IReadOnlyDictionary<string, float> StatPercentsForYear(LoadedGameData data, int year)
+    {
+        var sums = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (data.GetTable("technologies") is not { } table) return sums;
+        foreach (string id in table.Order)
+        {
+            var r = table.Rows[id];
+            if (!int.TryParse(r.GetValueOrDefault("year", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out int y) || y > year) continue;
+            foreach (System.Text.RegularExpressions.Match m in StatEffect.Matches(r.GetValueOrDefault("effect", "")))
+            {
+                if (!float.TryParse(m.Groups[2].Value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float percent) ||
+                    !float.IsFinite(percent)) continue;
+                sums[m.Groups[1].Value] = sums.GetValueOrDefault(m.Groups[1].Value) + percent;
+            }
+        }
+        return sums;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex StatEffect =
+        new(@"\bstat\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*;([^;()]*)\)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Sums the direct weapon-damage technology effects attached to a ship's selected component ids

@@ -832,6 +832,15 @@ internal static class BattleTests
             "a hull with no slider range is neutral");
         Close(table.Visibility(parts, 30000f, 30000f, 30000f, shape), 8000.0 * 1.25 * 1.03 * 1.1, 1e-2,
             "visibility includes the hull shape");
+        // Technology adds a percentage of the parts' own total to each stat it names.
+        var tech = new Dictionary<string, float> { ["vis"] = -10f, ["smoke"] = 100f, ["tspot"] = 50f };
+        Close(table.Total("vis", parts, tech), 7200.0, msg: "technology scales a sum stat");
+        Close(table.Total("tspot", parts, tech), 9000.0, msg: "technology scales the best part of a max stat");
+        Close(table.Total("crew", parts, tech), 0.0, msg: "technology adds nothing to a stat no part carries");
+        // smoke 30 doubled to 60 -> +6%.
+        Close(table.Visibility(parts, 30000f, 30000f, 30000f, null, tech), 7200.0 * 1.25 * 1.06, 1e-2,
+            "visibility uses technology both in vis and in the stats behind vis_mod");
+        Close(table.Spotting(parts, tech), 500.0 + 9000.0, msg: "spotting uses technology too");
     }
 
     private static void TestDetection()

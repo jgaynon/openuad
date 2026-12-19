@@ -148,12 +148,23 @@ internal static class ShipDesignTests
             + "x1,projectile_explosive,1900,\"torpedo_dud(5)\"\n"
             + "x2,projectile_explosive,1920,\"torpedo_dud(5)\"\n"
             + "s0,torpedo_size,1899,\"torpedo_damage(60), torpedo_dud(-4.5)\",torpedo_diameter_3\n"
-            + "s1,torpedo_size,1909,\"torpedo_damage(120), torpedo_dud(-5.5)\",torpedo_diameter_4\n";
+            + "s1,torpedo_size,1909,\"torpedo_damage(120), torpedo_dud(-5.5)\",torpedo_diameter_4\n"
+            + "v1,hull,1895,\"stat(vis;-10), stat(smoke; 30)\"\n"
+            + "v2,hull,1905,\"stat(vis;4),stat(tspot;25)\"\n"
+            + "v3,hull,1915,\"stat(vis;-50)\"\n"
+            + "v4,hull,1911,\"stat (smoke ; 5), unstat(vis;99)\"\n";
         var table = UadCsvParser.ParseVanilla("technologies", System.Text.Encoding.UTF8.GetBytes(csv), "technologies.csv");
         var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["technologies"] = table }, Shipped, Array.Empty<string>(), Array.Empty<DataDiagnostic>());
         var tech = DesignTech.ForYear(data, 1912);
         True(tech.HpPerTon == 40f && MathF.Abs(tech.EngineWeight - 0.9f) < 1e-6f && MathF.Abs(tech.BoilerWeight - 0.8f) < 1e-6f, $"engine of 1912: {tech}");
         True(DesignTech.ForYear(data, 1800).HpPerTon == new DesignTech().HpPerTon, "no engine yet");
+        var stats = tech.StatPercents;
+        True(stats.Count == 3 && stats["vis"] == -6f && stats["smoke"] == 35f && stats["tspot"] == 25f,
+            $"stat technologies up to 1912 add up per stat: {string.Join(", ", stats)}");
+        True(DesignTech.ForYear(data, 1800).StatPercents.Count == 0, "no stat technologies yet");
+        True(DesignTech.ForYear(data, 1912) == tech && DesignTech.ForYear(data, 1912).GetHashCode() == tech.GetHashCode() &&
+            new DesignTech() == new DesignTech(), "equal technology compares equal, stat percentages by content");
+        True(tech != tech with { StatPercents = new Dictionary<string, float> { ["vis"] = -6f } }, "different stat percentages differ");
         var torpedo = TorpedoTech.ForYear(data, 1912);
         True(torpedo.SpeedKnots == 32f && torpedo.RangeMeters == 6000f && MathF.Abs(torpedo.DamageMod - 2.2f) < 1e-6f, $"torpedo of 1912: {torpedo}");
         // 1 + 2.5 + 5 for the known technologies, -5.5 for the chosen size, nothing for the optional fast propulsion.
