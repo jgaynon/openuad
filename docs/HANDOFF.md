@@ -1,6 +1,6 @@
 # OpenUAD handoff
 
-Latest overnight session: 18–19 December 2026. Evidence and formulas live in the private research repository (`docs/campaign-parity-audit.md`, `docs/research/openuad-battle-formulas.md`, `docs/research/openuad-ship-weight-formulas.md`). This file names behaviour only. It contains no game values.
+Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 December. Evidence and formulas live in the private research repository (`docs/campaign-parity-audit.md`, `docs/research/openuad-battle-formulas.md`, `docs/research/openuad-ship-weight-formulas.md`). This file names behaviour only. It contains no game values.
 
 ## What shipped
 
@@ -21,6 +21,11 @@ Latest overnight session: 18–19 December 2026. Evidence and formulas live in t
 | 3d88672 | Weigh and price ammunition by technology |
 | 5f4aa03 | Add range, bulkheads and quarters to the ship constructor, with a live weight and price header |
 | 27abaa4 | Give battle each gun's own saved turret armour; casemates no longer count for barbette protection |
+| f055e29 | Smoke screens: light cruisers, destroyers and torpedo boats lay a screen per side (Lay smoke order, G key, computer by chance); smoke lowers hit chance and detection |
+| db8a629 | Darker grey-blue sky and sea, matched against a vanilla battle screenshot |
+| 1f920fc | Shoot Info: the battle view lists every hit-chance factor for the commanded ship |
+| 83c7c50 | The original's time compression steps (up to 30x) and softer wakes |
+| 04bc5f0 | Technology lengthens smoke screens |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -28,7 +33,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 132 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 138 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -37,6 +42,8 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 - `campaign-battle-midfight.png`, `campaign-battle-result.png`: a six-against-six campaign battle played from the campaign and written back.
 - `openuad-campaign-map.png` against `vanilla-campaign-map.png`: the political map.
+- `vanilla-battle.png` (new reference), `openuad-battle-smoke.png`, `openuad-battle-sea.png`, `openuad-battle-shootinfo.png`, `openuad-battle-wakes.png`.
+- `campaign-battle-result-2.png`: a six-against-six campaign battle with smoke, resolved and written back to the fleet (19 December re-check).
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
 
@@ -46,18 +53,20 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Starting squadrons fall back to any nation's hull when a nation has none of a type. This was kept deliberately.
 - The firing-reveal chance is 0 when the parameter is missing, so no random draw happens.
 - Beam and draught sliders are neutral (mid-range) for campaign ships until designs save them.
+- Smoke follows the ship-type `smoke` tag, not hull params; the computer lays smoke only when both sides are in sight, with a 10% chance every 10 s.
+- Battle speeds follow the original's steps.
 - Ammunition AP/HE split keeps single precision like the original (a review suggested decimals; not adopted).
 - Per-gun saved armour is used by the designer's weight and price and by battle. Barbette protection follows calibre, not the main/secondary role.
 - Design technology: a saved ship's technology list is used when present, minus components it does not carry. Otherwise a year-based list is used: every non-component technology of that year plus the newest component of each kind.
 
 ## Blockers
 
-- Smoke screens: the mechanics are now recovered and documented in the research repo (launch, duration, cooldown, line-of-sight test, accuracy and detection effects), but OpenUAD does not implement them yet. Time ran out at 10:00.
+- Smoke cooldown technology: the original calls an unresolved helper after reading the cooldown, so OpenUAD leaves the cooldown unscaled.
+- Smoke runs one screen per side; the original works per division, which OpenUAD does not model yet.
 - Design price: the remaining gun gap (turret 0.90, barrels 0.85, ammunition 0.87) is the saved bore change (diameter offset), which needs the original's calibre interpolation. Armour price is 0.84 of the original; the cause is not yet traced (the 121 ships without belt rows are unarmoured torpedo boats, as in the original).
-- Battle graphics parity: no vanilla battle screenshot reference was captured yet.
 
 ## Recommended next three tasks
 
-1. Implement smoke screens clean-room from the documented mechanics: per-side smoke state with duration and cooldown, smoke following smoke-capable ships, the behind-smoke line test, and the accuracy and detection modifiers. Start with failing tests.
+1. Divisions in battle (formations, and smoke per division), the largest remaining battle gap in the research repo's parity backlog (`ROADMAP.md`).
 2. Model the saved bore change (calibre interpolation) to close the last gun weight and price gap, then trace the armour price gap.
-3. Constructor graphics parity: add a dockyard backdrop, a side-on default camera and beam and draught sliders (range, bulkheads and quarters are done).
+3. Battle UI parity: a damage silhouette (structure and floatability by section) and per-calibre gun cards with ammunition counts; then the constructor's dockyard backdrop.
