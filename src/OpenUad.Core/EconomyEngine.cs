@@ -178,7 +178,12 @@ public static class EconomyEngine
                         upkeep *= RoleMaintenance(state.Role, parameters);
                     if (paused) upkeep *= parameters.GetFloat("suspend_cost_multiplier", 0.3f);
                     if (state.Status == SavedVesselStatus.AtSea)
+                    {
+                        // A ship at sea low on fuel costs more to keep up; its running cost at sea is unchanged.
+                        if (state.Fuel <= parameters.GetFloat("low_fuel_threshold", 10f))
+                            upkeep *= parameters.GetFloat("lowfuel_maintenance_multiplier", 1.25f);
                         upkeep += cost * parameters.GetFloat("ship_movement_cost_turn", 0.0025f);
+                    }
                     maintenance += upkeep;
                     break;
                 // As in the shipyard, only a build known to be running is paid for.

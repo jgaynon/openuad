@@ -189,7 +189,7 @@ internal static class Program
 
     private static void TestImportedShipExpenses()
     {
-        var ps = new ParamStore(new Dictionary<string, string>
+        var values = new Dictionary<string, string>
         {
             ["ship_maintenance"] = "0.01",
             ["ship_movement_cost_turn"] = "0.005",
@@ -199,7 +199,8 @@ internal static class Program
             ["suspend_cost_multiplier"] = "0.15",
             ["commissioning_cost_mult"] = "0.7",
             ["ship_construction_time_modifier"] = "1",
-        });
+        };
+        var ps = new ParamStore(values);
         var nation = new NationState("a", "A", isHuman: false, 0, 1e11)
         {
             ImportedEconomy = new SavedEconomyInputs(0, 0, 0f, 0f, 0f, 1f, 0f, 0f, false),
@@ -246,6 +247,30 @@ internal static class Program
             ImportedState = Costed("x", SavedVesselStatus.Building, 1).ImportedState! with { BuildPaused = null },
         });
         Assert(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(nation, ps).ShipBuildingExpense - 1e6 / 15) < 0.01, "unknown pause");
+        nation.Fleet.RemoveAt(nation.Fleet.Count - 1);
+
+        // A ship at sea with fuel at or below the threshold (fallback 10%) pays more upkeep (fallback 1.25x), but not its
+        // running cost at sea; low fuel in port costs nothing extra, and a ship without a saved fuel level pays as before.
+        double before = EconomyEngine.ComputeMonthlyBreakdown(nation, ps).ShipMaintenanceExpense;
+        OpenUad.Core.Battle.FleetShip Fuelled(SavedVesselStatus status, float? fuel, int role = 1) =>
+            Costed("fuel", status, role) with { ImportedState = Costed("x", status, role).ImportedState! with { Fuel = fuel } };
+        foreach (var (ship, extra, why) in new[]
+        {
+            (Fuelled(SavedVesselStatus.AtSea, 10f), upkeep * 1.2 * 1.25 + 1e6 * 0.005, "low fuel at sea"),
+            (Fuelled(SavedVesselStatus.AtSea, 10.5f), upkeep * 1.2 + 1e6 * 0.005, "fuel above the threshold"),
+            (Fuelled(SavedVesselStatus.InPort, 0f, role: 2), upkeep * 0.5, "low fuel in port"),
+            (Fuelled(SavedVesselStatus.AtSea, null), upkeep * 1.2 + 1e6 * 0.005, "no saved fuel"),
+        })
+        {
+            nation.Fleet.Add(ship);
+            double added = EconomyEngine.ComputeMonthlyBreakdown(nation, ps).ShipMaintenanceExpense - before;
+            Assert(Math.Abs(added - extra) < 0.01, $"{why}: {added:F3} vs {extra:F3}");
+            nation.Fleet.RemoveAt(nation.Fleet.Count - 1);
+        }
+        var lowFuel = new ParamStore(new Dictionary<string, string>(values) { ["low_fuel_threshold"] = "20", ["lowfuel_maintenance_multiplier"] = "2" });
+        nation.Fleet.Add(Fuelled(SavedVesselStatus.AtSea, 15f));
+        double withParams = EconomyEngine.ComputeMonthlyBreakdown(nation, lowFuel).ShipMaintenanceExpense - before;
+        Assert(Math.Abs(withParams - (upkeep * 1.2 * 2 + 1e6 * 0.005)) < 0.01, $"the parameters replace the fallbacks: {withParams:F3}");
         nation.Fleet.RemoveAt(nation.Fleet.Count - 1);
 
         // Nations that were not imported keep the expenses the campaign sets for them.
