@@ -208,16 +208,35 @@ public static class CampaignFleet
 
         var tech = technology ?? DesignTechnology(saved, data);
         var fittings = ImportedFittings(saved, inputs, tech, catalog);
+        var citadel = ImportedCitadel(saved, catalog);
         var blueprint = new ShipBlueprint(saved.Name, saved.HullDesign, displacement, speed / 0.514444f,
             fleetShip.Spec.Armor, inputs.Components.Values.ToArray(), fittings)
         {
             Tech = tech,
-            CitadelLength = saved.Length * 0.6f,
+            CitadelLength = citadel.Length,
+            CitadelShare = citadel.CitadelShare,
+            BowShare = citadel.BowShare,
+            SternShare = citadel.SternShare,
             OperatingRange = range,
             Survivability = survivability,
             Quarters = quarters,
         };
         return ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params);
+    }
+
+    /// <summary>
+    /// An imported design's citadel from its saved part positions. Without the hull model, the hull is taken to run from
+    /// minus to plus half the saved length.
+    /// </summary>
+    public static (float Length, float CitadelShare, float BowShare, float SternShare) ImportedCitadel(SavedShip saved, ShipCatalog catalog)
+    {
+        float size = saved.Length > 1f ? saved.Length : 150f, hullMin = -0.5f * size, hullMax = 0.5f * size;
+        catalog.ShipTypes.TryGetValue(saved.ShipClass, out var type);
+        var markers = saved.Parts
+            .Where(part => part.Name != saved.HullDesign && catalog.Parts.TryGetValue(part.Name, out var spec) && CitadelExtent.IsMarker(spec, type, saved.ShipClass))
+            .Select(part => part.Z);
+        var (min, max) = CitadelExtent.Of(hullMin, hullMax, markers);
+        return (max - min, CitadelExtent.Share(max - min, size), CitadelExtent.Share(hullMax - max, size), CitadelExtent.Share(min - hullMin, size));
     }
 
     // The designer keeps one choice per calibre and mount kind, stored on whichever turret part it was made for.

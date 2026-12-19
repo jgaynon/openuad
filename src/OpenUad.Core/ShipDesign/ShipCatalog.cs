@@ -109,6 +109,9 @@ public sealed record ShipTypeSpec(
     public float TorpedoDamageTaken { get; init; } = 1f;
     /// <summary>Ships of this type can lay a smoke screen (the type's <c>smoke</c> param).</summary>
     public bool CanLaySmoke { get; init; }
+    /// <summary>The calibre range, in inches, counted as this type's main battery.</summary>
+    public float MainFrom { get; init; }
+    public float MainTo { get; init; } = 99f;
 }
 
 /// <summary>A <c>torpedoTubes.csv</c> row. The lists hold one multiplier per mark.</summary>
@@ -422,6 +425,8 @@ public sealed class ShipCatalog
                     GunDamageTaken = 1f + marks.GetValueOrDefault("gun_damage") / 100f,
                     TorpedoDamageTaken = 1f + marks.GetValueOrDefault("torpedo_damage") / 100f,
                     CanLaySmoke = PartParams.Parse(r.GetValueOrDefault("param", "")).Tags.Contains("smoke"),
+                    MainFrom = Col("mainFrom", 0f),
+                    MainTo = Col("mainTo", 99f),
                 };
             }
         }

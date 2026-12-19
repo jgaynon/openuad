@@ -20,6 +20,7 @@ internal static class ShipDesignTests
         yield return ("A ship's technologies set its part, gun, shell, armour, fuel and anti-torpedo prices", TechnologyPrices);
         yield return ("Belt and deck rows follow their own technologies, end thicknesses and inner layers", HullArmourRows);
         yield return ("Imported guns take their calibre's saved length and armour and their technology's mark", ImportedFittings);
+        yield return ("The citadel runs between the end funnels and main turrets, padded, with defaults for sparse designs", CitadelExtents);
     }
 
     private static readonly ParamStore Shipped = new(new Dictionary<string, string>
@@ -331,6 +332,55 @@ internal static class ShipDesignTests
     }
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+    private static void CitadelExtents()
+    {
+        // Two markers: padded by four at each end.
+        var (min, max) = CitadelExtent.Of(-100f, 100f, new[] { -30f, 50f, 10f });
+        Near(-34f, min, "aft end"); Near(54f, max, "fore end");
+        // Fewer than two: a fifth of the hull in from each end.
+        (min, max) = CitadelExtent.Of(-100f, 100f, new[] { 10f });
+        Near(-60f, min, "default aft"); Near(60f, max, "default fore");
+        // Too short a stretch grows forward to a fifth of the hull.
+        (min, max) = CitadelExtent.Of(-100f, 100f, new[] { 0f, 1f });
+        Near(-4f, min, "short aft"); Near(36f, max, "short fore");
+        Near(1f, CitadelExtent.Share(-5f, 200f), "reversed share counts as whole");
+        Near(1f, CitadelExtent.Share(5f, 0f), "no hull counts as whole");
+        Near(0.25f, CitadelExtent.Share(50f, 200f), "share");
+
+        var bb = Battleship with { MainFrom = 11f, MainTo = 18f };
+        var dd = new ShipTypeSpec("dd", "Destroyer", 1f, 1f, 1f, 1f, 0f, 0f, 0f) { MainFrom = 3f, MainTo = 5f };
+        var main = new PartSpec("gun_12_x1", "gun", "", 0f, 0f, 60f, 305f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        var casemate = new PartSpec("casemate_12", "gun", "", 0f, 0f, 30f, 305f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "casemate" } };
+        var small = new PartSpec("gun_6_x1", "gun", "", 0f, 0f, 5f, 152f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        var tube = new PartSpec("torpedo_x2", "torpedo", "", 0f, 0f, 5f, 0f, 2, 0f, 0f, 0f);
+        True(CitadelExtent.IsMarker(main, bb) && CitadelExtent.IsMarker(Funnel, bb), "main turret and funnel mark the citadel");
+        True(!CitadelExtent.IsMarker(casemate, bb) && !CitadelExtent.IsMarker(small, bb), "casemates and secondaries do not");
+        True(!CitadelExtent.IsMarker(tube, bb) && CitadelExtent.IsMarker(tube, dd), "torpedo tubes only on destroyers and torpedo boats");
+        True(CitadelExtent.IsMarker(tube, null, "tb") && !CitadelExtent.IsMarker(tube, null, "ca"), "the ship class decides tubes without a type");
+        PartSpec Gun(float mm) => new($"gun_{mm}", "gun", "", 0f, 0f, 10f, mm, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        True(CitadelExtent.IsMarker(Gun(11f * 25.4f), bb) && CitadelExtent.IsMarker(Gun(18f * 25.4f), bb), "main calibre bounds are inclusive");
+        True(!CitadelExtent.IsMarker(Gun(10f * 25.4f), bb) && !CitadelExtent.IsMarker(Gun(19f * 25.4f), bb), "outside the main calibre range");
+        True(CitadelExtent.IsMarker(Gun(152f), null), "any turret marks the citadel without a type");
+        (min, max) = CitadelExtent.Of(-100f, 100f, new[] { float.NaN, 20f, float.PositiveInfinity });
+        Near(-60f, min, "non-finite positions are ignored"); Near(60f, max, "non-finite positions are ignored");
+
+        // An imported design: hull bounds from its length, markers from its saved parts.
+        var catalog = new ShipCatalog(new[] { Hull, main, casemate, small, Funnel }.ToDictionary(p => p.Name),
+            new Dictionary<string, GunSpec>(), new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(),
+            new Dictionary<string, MountSpec>()) { ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = bb } };
+        var saved = new SavedShip("Imported", "bb", "britain", "hull", 60000f, 1910, 200f, 30f, new Dictionary<string, float>(), new[]
+        {
+            new SavedShipPart("hull", 0f, 0f, 0f, 0f), new SavedShipPart("gun_12_x1", 0f, 0f, 66f, 0f),
+            new SavedShipPart("gun_12_x1", 0f, 0f, -40f, 0f), new SavedShipPart("funnel", 0f, 0f, 10f, 0f),
+            new SavedShipPart("casemate_12", 0f, 0f, 90f, 0f), new SavedShipPart("gun_6_x1", 0f, 0f, -90f, 0f),
+        });
+        var shares = CampaignFleet.ImportedCitadel(saved, catalog);
+        Near(114f, shares.Length, "imported citadel length");
+        Near(114f / 200f, shares.CitadelShare, "imported citadel share");
+        Near(30f / 200f, shares.BowShare, "imported bow share");
+        Near(56f / 200f, shares.SternShare, "imported stern share");
+    }
 
     private static void ImportedFittings()
     {
