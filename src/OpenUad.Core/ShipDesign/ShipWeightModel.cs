@@ -192,12 +192,17 @@ public sealed record DesignTech
             if (!int.TryParse(r.GetValueOrDefault("year", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out int y) || y > year) continue;
             string component = r.GetValueOrDefault("component", "").Trim();
             if (component.Length == 0) { yield return id; continue; }
+            // OpenUAD's default designs carry no optional mines, minesweeping gear or depth charges.
+            if (AddsEquipmentTons(r.GetValueOrDefault("effect", ""))) continue;
             string kind = components is not null && components.Rows.TryGetValue(component, out var cr) &&
                 cr.GetValueOrDefault("type", "").Trim() is { Length: > 0 } t ? t : component;
             if (!newest.TryGetValue(kind, out var cur) || y >= cur.Year) newest[kind] = (y, id);
         }
         foreach (var (_, id) in newest.Values) yield return id;
     }
+
+    private static bool AddsEquipmentTons(string effect) =>
+        PartParams.Parse(effect).AllCalls.Any(c => c.Name is "minesweight" or "minesweep_weight" or "depth_charge");
 
     private static (Dictionary<string, float> Sums, Dictionary<string, float> Maxima, Dictionary<string, float> Barbette) Sum(
         LoadedGameData data, IEnumerable<string> ids)
@@ -665,7 +670,19 @@ public static class ShipWeightModel
     }
 
     /// <summary>Training and quarters, which the game adds on top of the priced rows.</summary>
-    public static float ExtraCost(float rowCost, float quartersWeight, int crewTraining, int quarters, ParamStore p) =>
-        rowCost * Lerp(p.GetFloat("training_cost_min", 0.00001f), p.GetFloat("training_cost_max", 0.00008f), crewTraining / 100f) * QuartersFactor(quarters, p)
+    /// <summary>Tons of mines, minesweeping gear and depth charges: the summed <c>minesweight</c>, <c>minesweep_weight</c> and <c>depth_charge</c> effects.</summary>
+    public static float MineWeight(DesignTech tech) =>
+        tech.Effects.GetValueOrDefault("minesweight") + tech.Effects.GetValueOrDefault("minesweep_weight") + tech.Effects.GetValueOrDefault("depth_charge");
+
+    /// <summary>The price of those tons. Depth charges are priced with the mine rate.</summary>
+    public static float MineCost(DesignTech tech, ParamStore p) =>
+        tech.Effects.GetValueOrDefault("minesweight") * p.GetFloat("mines_cost_mod", 2.75f)
+        + tech.Effects.GetValueOrDefault("minesweep_weight") * p.GetFloat("minesweep_cost_mod", 3.75f)
+        + tech.Effects.GetValueOrDefault("depth_charge") * p.GetFloat("mines_cost_mod", 3.5f);
+
+    public static float ExtraCost(float rowCost, float quartersWeight, int crewTraining, int quarters, ParamStore p, bool chargeTraining = true) =>
+        (chargeTraining
+            ? rowCost * Lerp(p.GetFloat("training_cost_min", 0.00001f), p.GetFloat("training_cost_max", 0.00008f), crewTraining / 100f) * QuartersFactor(quarters, p)
+            : 0f)
         + quartersWeight * p.GetFloat("quarters_weight_to_cost_mod", 3000f);
 }

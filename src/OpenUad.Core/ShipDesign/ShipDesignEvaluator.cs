@@ -82,6 +82,10 @@ public sealed record ShipBlueprint(
     public int Quarters { get; init; } = 1;
     /// <summary>0 to 100.</summary>
     public int CrewTraining { get; init; }
+    /// <summary>
+    /// A campaign ship. The game prices crew training only outside the campaign, so campaign ships carry no training cost.
+    /// </summary>
+    public bool InCampaign { get; init; }
 }
 
 public sealed record ShipValidationIssue(string Code, string Message);
@@ -94,6 +98,7 @@ public sealed record ShipEvaluationResult(
     float PropulsionWeightTons,
     float CrewWeightTons,
     float PartsWeightTons,
+    /// <summary>Mines, minesweeping gear and depth charges, the only components that add tons of their own.</summary>
     float ComponentsWeightTons,
     float TotalWeightTons,
     float RemainingTonnage,
@@ -224,15 +229,17 @@ public static class ShipDesignEvaluator
         float armorWeight = rows.Where(r => r.Material == ShipMaterial.Armor).Sum(r => r.Weight);
         float propulsionWeight = Sum("engines", "op_range");
         float partsWeight = rows.Sum(r => r.Weight) - hullWeight - armorWeight - propulsionWeight;
-        // Most components act through technology multipliers; only those with a listed weight add tonnage.
-        float componentsWeight = blueprint.ComponentNames.Sum(c => catalog.Components.TryGetValue(c, out var comp) ? Math.Max(0f, comp.Weight) : 0f);
+        // Components act through technology multipliers (their table weight is a choice probability, not tons). Mines,
+        // minesweeping gear and depth charges are the exception: their technologies add tonnage directly.
+        float componentsWeight = ShipWeightModel.MineWeight(blueprint.Tech);
 
         int totalCrew = ShipWeightModel.TotalCrew(blueprint, hull, catalog, parameters);
         var (people, quarters) = ShipWeightModel.CrewWeight(totalCrew, disp, hull.HullWeightRatio,
             blueprint.OperatingRange, blueprint.Quarters, blueprint.Tech, parameters);
         float crewWeight = people + quarters;
         float totalCost = rows.Sum(r => r.Cost);
-        totalCost += ShipWeightModel.ExtraCost(totalCost, quarters, blueprint.CrewTraining, blueprint.Quarters, parameters);
+        totalCost += ShipWeightModel.ExtraCost(totalCost, quarters, blueprint.CrewTraining, blueprint.Quarters, parameters, !blueprint.InCampaign)
+            + ShipWeightModel.MineCost(blueprint.Tech, parameters);
         float requiredHp = catalog.ShipTypes.TryGetValue(hull.Params.ShipType, out var shipType)
             ? ShipWeightModel.Horsepower(shipType, disp, blueprint.DesignSpeedKnots) : 0f;
 

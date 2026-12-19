@@ -120,6 +120,7 @@ public sealed record TorpedoTubeRow(float BaseWeight, float BaseCost, IReadOnlyL
     public static float At(IReadOnlyList<float> marks, int grade) => marks.Count == 0 ? 1f : marks[Math.Clamp(grade, 1, marks.Count) - 1];
 }
 
+/// <summary>A <c>components.csv</c> row. <see cref="Weight"/> is the chance of picking it for a random design, not tons.</summary>
 public sealed record ComponentSpec(
     string Name,
     string Type,

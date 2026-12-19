@@ -22,6 +22,7 @@ internal static class ShipDesignTests
         yield return ("Imported guns take their calibre's saved length and armour and their technology's mark", ImportedFittings);
         yield return ("A widened bore moves gun weights toward the next calibre's", BoredGuns);
         yield return ("Barbette thickness technologies lighten only guns of the smallest needed calibre and up", BarbetteTechnology);
+        yield return ("Mines and depth charges add tons and cost, component choice weights do not, and campaign ships pay no training", ShipExtras);
         yield return ("The citadel runs between the end funnels and main turrets, padded, with defaults for sparse designs", CitadelExtents);
     }
 
@@ -422,6 +423,54 @@ internal static class ShipDesignTests
         var narrowed = new PlacedPart("a", small.Name) { BoreInches = -0.3f, Length = -10f };
         Near((0.2f + (1f * 0.975f - 0.2f) * 0.7f) * 0.8f, Barrels(narrowed), "narrowed two-inch barrels");
         Near(1f, Barrels(narrowed with { Length = null }), "without a saved calibre choice the bore is ignored below two inches");
+    }
+
+    private static void ShipExtras()
+    {
+        var p = new ParamStore(new Dictionary<string, string>
+        {
+            ["mines_cost_mod"] = "8250", ["minesweep_cost_mod"] = "11250", ["quarters_weight_to_cost_mod"] = "5000",
+            ["training_cost_min"] = "0.1", ["training_cost_max"] = "0.33",
+        });
+        var tech = new DesignTech { Effects = new Dictionary<string, float> { ["minesweight"] = 40f, ["minesweep_weight"] = 10f, ["depth_charge"] = 20f } };
+        Near(70f, ShipWeightModel.MineWeight(tech), "mine, sweep and depth charge tons");
+        Near(40f * 8250f + 10f * 11250f + 20f * 8250f, ShipWeightModel.MineCost(tech, p), "depth charges use the mine rate");
+        Near(20f * 3.5f, ShipWeightModel.MineCost(new DesignTech { Effects = new Dictionary<string, float> { ["depth_charge"] = 20f } },
+            new ParamStore(new Dictionary<string, string>())), "depth charge fallback rate");
+        Near(1000f * 0.1f * 1f + 2f * 5000f, ShipWeightModel.ExtraCost(1000f, 2f, 0, 2, p), "training and quarters outside the campaign");
+        Near(2f * 5000f, ShipWeightModel.ExtraCost(1000f, 2f, 0, 2, p, chargeTraining: false), "quarters only in the campaign");
+
+        // Through the evaluator: a component's table weight is a choice probability, not tons.
+        var heavy = new ComponentSpec("heavy_choice", "armor", 500f);
+        var catalog = new ShipCatalog(new[] { Hull }.ToDictionary(x => x.Name), new Dictionary<string, GunSpec>(),
+            new Dictionary<string, ComponentSpec> { [heavy.Name] = heavy }, new Dictionary<string, HullDataSpec>(), new Dictionary<string, MountSpec>())
+            { ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship } };
+        var plain = Design() with { Quarters = 2 };
+        float sheetOf(ShipBlueprint b) => ShipWeightModel.Rows(b, Hull, catalog, p).Sum(r => r.Cost);
+        var baseline = ShipDesignEvaluator.Evaluate(plain, catalog, p);
+        var chosen = ShipDesignEvaluator.Evaluate(plain with { ComponentNames = new[] { heavy.Name } }, catalog, p);
+        Near(baseline.TotalWeightTons, chosen.TotalWeightTons, "a chosen component adds no tons by itself");
+        var mined = ShipDesignEvaluator.Evaluate(plain with { Tech = tech }, catalog, p);
+        Near(baseline.TotalWeightTons + 70f, mined.TotalWeightTons, "mine technology tons");
+        float minedSheet = ShipWeightModel.Rows(plain with { Tech = tech }, Hull, catalog, p).Sum(r => r.Cost);
+        Near(minedSheet - sheetOf(plain) + baseline.TotalCost + ShipWeightModel.MineCost(tech, p)
+            + (minedSheet - sheetOf(plain)) * 0.1f, mined.TotalCost, "mine technology cost");
+        var campaign = ShipDesignEvaluator.Evaluate(plain with { InCampaign = true }, catalog, p);
+        float sheet = sheetOf(plain);
+        Near(baseline.TotalCost - sheet * 0.1f, campaign.TotalCost, "campaign ships skip the training cost");
+
+        // A default design for a year leaves optional mines and depth charges out but keeps other components.
+        var dated = UadCsvParser.ParseVanilla("technologies",
+            ("@name,year,effect,component\nmine_tech,1900,minesweight(40),mines_1\ndc_tech,1900,depth_charge(20),dc_1\n" +
+             "belt_tech,1900,belt(5),belt_1\nold_sweep,1895,hull(3),sweep_old\nnew_sweep,1905,\"minesweep_weight(30), hull(9)\",sweep_new\n")
+            .Select(c => (byte)c).ToArray(), "dated technologies");
+        // Both sweep technologies are one component kind: the newer, which adds tons, is skipped and the older kept.
+        var kinds = UadCsvParser.ParseVanilla("components", "@name,type\nsweep_old,minesweep\nsweep_new,minesweep\n"u8.ToArray(), "component kinds");
+        var year = DesignTech.ForYear(new LoadedGameData(new Dictionary<string, CsvTable> { ["technologies"] = dated, ["components"] = kinds },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>()), 1910);
+        Near(0f, ShipWeightModel.MineWeight(year), "no mines or depth charges by default");
+        Near(5f, year.Effects.GetValueOrDefault("belt"), "other component technologies still count");
+        Near(3f, year.Effects.GetValueOrDefault("hull"), "the older technology of a kind whose newest adds tons");
     }
 
     private static void CitadelExtents()

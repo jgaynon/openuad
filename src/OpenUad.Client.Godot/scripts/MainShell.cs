@@ -858,6 +858,8 @@ public partial class MainShell : Control
         OperatingRange = (int)_rangeSlider.Value,
         Survivability = (int)_bulkheadsSlider.Value,
         Quarters = (int)_quartersSlider.Value,
+        // Designs ordered in a player campaign are campaign ships, which pay no crew training cost.
+        InCampaign = _sim.Nations.Any(n => n.IsHuman),
     };
 
     private void RefreshDesignerStats()
@@ -907,7 +909,7 @@ public partial class MainShell : Control
             $"Total Weight: {res.TotalWeightTons:N1} t (Remaining: {res.RemainingTonnage:+#,##0.0;-#,##0.0;0.0} t)",
             $"  Hull: {res.HullWeightTons:N1} t | Armor: {res.ArmorWeightTons:N1} t",
             $"  Propulsion: {res.PropulsionWeightTons:N1} t ({res.RequiredHorsepower:N0} HP @ {bp.DesignSpeedKnots:F1} kn)",
-            $"  Parts: {res.PartsWeightTons:N1} t | Components: {res.ComponentsWeightTons:N1} t | Crew: {res.CrewWeightTons:N1} t ({res.TotalCrew})",
+            $"  Parts: {res.PartsWeightTons:N1} t | Mines and depth charges: {res.ComponentsWeightTons:N1} t | Crew: {res.CrewWeightTons:N1} t ({res.TotalCrew})",
             $"Estimated Cost: ${res.TotalCost:N0}",
             $"Armor (in): belt {bp.Armor.BeltInches:F1}, deck {bp.Armor.DeckInches:F1}, turrets {bp.Armor.TurretInches:F1}, barbettes {bp.Armor.BarbetteInches:F1}",
         };

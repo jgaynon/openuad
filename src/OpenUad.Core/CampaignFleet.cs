@@ -220,6 +220,7 @@ public static class CampaignFleet
             OperatingRange = range,
             Survivability = survivability,
             Quarters = quarters,
+            InCampaign = true,
         };
         return ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params);
     }
