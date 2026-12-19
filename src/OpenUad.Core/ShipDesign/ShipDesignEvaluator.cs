@@ -35,6 +35,15 @@ public sealed record PlacedPart(
     public bool IsMainGun { get; init; }
     /// <summary>The gun model's <c>weight_modifier_N</c>.</summary>
     public float WeightModifier { get; init; } = 1f;
+    /// <summary>
+    /// The gun's barrel length step chosen in the designer, 0 being the standard length. Without one the game makes no
+    /// length adjustment at all.
+    /// </summary>
+    public float? Length { get; init; }
+    /// <summary>This gun's own turret side, top and barbette armour in inches, when the design sets it per calibre.</summary>
+    public float? SideArmorInches { get; init; }
+    public float? TopArmorInches { get; init; }
+    public float? BarbetteArmorInches { get; init; }
     /// <summary>For a barbette: a gun stands on it, so it carries barbette armour.</summary>
     public bool CarriesGun { get; init; }
 }

@@ -58,7 +58,19 @@ public sealed record SavedShipDesignInputs(
     float? SpeedMetersPerSecond,
     int? OperatingRange,
     int? Survivability,
-    int? CrewQuarters);
+    int? CrewQuarters)
+{
+    /// <summary>Each gun calibre's chosen bore change, in millimetres, and barrel length, as the designer saved them.</summary>
+    public IReadOnlyList<SavedTurretCaliber> TurretCalibers { get; init; } = Array.Empty<SavedTurretCaliber>();
+    /// <summary>Each gun calibre's own armour, in millimetres, as the designer saved it.</summary>
+    public IReadOnlyList<SavedTurretArmor> TurretArmors { get; init; } = Array.Empty<SavedTurretArmor>();
+}
+
+/// <summary>One gun calibre's saved armour in millimetres, set on the named turret part.</summary>
+public sealed record SavedTurretArmor(string PartName, float TopMm, float SideMm, float BarbetteMm, bool Casemate);
+
+/// <summary>One gun calibre's saved design choice: the turret part it was set on, its bore change and its length step.</summary>
+public sealed record SavedTurretCaliber(string PartName, float DiameterMm, int Length, bool Casemate);
 
 public enum SavedVesselStatus
 {
@@ -301,7 +313,19 @@ public static class CampaignSave
                         ReadComponentSelections(At(row, 4)),
                         At(row, 5) is List<object?> technologies ? technologies.OfType<string>().ToArray() : Array.Empty<string>(),
                         At(row, 16) as float?, At(row, 17) as float?, At(row, 75) as float?,
-                        Integer(At(row, 76)), Integer(At(row, 28)), Integer(At(row, 30))),
+                        Integer(At(row, 76)), Integer(At(row, 28)), Integer(At(row, 30)))
+                    {
+                        TurretCalibers = At(row, 33) is List<object?> calibers
+                            ? calibers.OfType<List<object?>>()
+                                .Where(c => c.Count >= 4 && c[2] is string && Integer(c[1]) is not null && c[3] is bool && IsNumber(c[0]))
+                                .Select(c => new SavedTurretCaliber((string)c[2]!, (float)Number(c, 0), Integer(c[1])!.Value, (bool)c[3]!)).ToArray()
+                            : Array.Empty<SavedTurretCaliber>(),
+                        TurretArmors = At(row, 32) is List<object?> turretArmors
+                            ? turretArmors.OfType<List<object?>>()
+                                .Where(c => c.Count >= 6 && c[4] is string && c[5] is bool && IsNumber(c[1]) && IsNumber(c[2]) && IsNumber(c[3]))
+                                .Select(c => new SavedTurretArmor((string)c[4]!, (float)Number(c, 1), (float)Number(c, 2), (float)Number(c, 3), (bool)c[5]!)).ToArray()
+                            : Array.Empty<SavedTurretArmor>(),
+                    },
                     VesselState = Integer(At(row, 66)) is int status
                         ? new SavedVesselState((SavedVesselStatus)status, At(row, 61) as string,
                             At(row, 71) as string, At(row, 72) as string, At(row, 74) as string,
@@ -443,6 +467,8 @@ public static class CampaignSave
     private static float Quat(IReadOnlyList<object?> q, int index) => (float)Number(q, index);
 
     private static object? At(IReadOnlyList<object?> row, int index) => index < row.Count ? row[index] : null;
+    private static bool IsNumber(object? value) =>
+        value is float or double or int or long or uint or ulong or short or ushort or byte or sbyte && float.IsFinite((float)Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture));
 
     /// <summary>A saved integer, which the save packs in the narrowest width that holds it.</summary>
     internal static int? Integer(object? value) => value switch

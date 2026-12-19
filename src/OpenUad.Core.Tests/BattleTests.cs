@@ -610,7 +610,7 @@ internal static class BattleTests
 
     private static void TestProtectedMagazines()
     {
-        var rules = RulesWith(("ammo_detonation_chance", "200"), ("ammo_detonation_big_cal", "1"));
+        var rules = RulesWith(("ammo_detonation_chance", "200"), ("ammo_detonation_big_cal", "1"), ("w_armor_barbette_gun_caliber_threshold", "1"));
         var gun = Gun("fixture", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f,
             ammo: 1000, muzzleVelocity: 950f, rangeMeters: 10000f, fireRate: 10f);
 
@@ -628,7 +628,7 @@ internal static class BattleTests
             return Enumerable.Range(0, 30).SelectMany(_ => sim.NextTick()).Where(e => e.Ship == ship).ToList();
         }
 
-        var baseline = new ArmorScheme(TurretInches: 100f, TurretTopInches: 100f);
+        var baseline = new ArmorScheme(TurretInches: 100f, TurretTopInches: 100f, SecondaryTurretInches: 100f);
         var control = Run(baseline);
         Assert(control.Any(e => e.Kind == BattleEventKind.Detonation),
             "control run needs a detonation to exercise the magazine check");

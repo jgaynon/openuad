@@ -387,7 +387,9 @@ public sealed class BattleSimulation
         var section = ship.Sections[(row - 1) * 10 + zIndex];
         float plate = turret is null
             ? side ? (section.IsEnd ? armor.BeltExtendedInches : armor.BeltInches) : section.IsEnd ? armor.DeckExtendedInches : armor.DeckInches
-            : turret.Spec.IsMain ? (side ? armor.TurretInches : armor.TurretTopInches) : armor.SecondaryTurretInches * (side ? 1f : 0.5f);
+            // Turret armour follows the gun's calibre, as the designer priced it; the firing role is separate.
+            : turret.Spec.Gun.CaliberInch >= _rules.Param("w_small_gun_armor_threshold", 8f)
+                ? (side ? armor.TurretInches : armor.TurretTopInches) : armor.SecondaryTurretInches * (side ? 1f : 0.5f);
         float sloped = turret is null
             ? BattleRules.SlopedArmor(plate * 25.4f, side, slope, oblique, section.Sloping, section.Damage)
             : BattleRules.SlopedArmor(plate * 25.4f, side, slope, oblique);
@@ -441,7 +443,8 @@ public sealed class BattleSimulation
         var layers = inCitadel ? (side ? spec.Armor.InnerBelt : spec.Armor.InnerDeck) : default;
 
         float barbette = spec.Armor.BarbetteInches > 0f &&
-            ship.Guns.Any(gun => gun.Spec.IsMain && ship.SectionAt(gun.Spec.Z, section.Row) == section.Index)
+            ship.Guns.Any(gun => gun.Spec.Gun.CaliberInch >= _rules.Param("w_armor_barbette_gun_caliber_threshold", 5f) &&
+                ship.SectionAt(gun.Spec.Z, section.Row) == section.Index)
             ? spec.Armor.BarbetteInches : 0f;
 
         return _rules.ClassifyProtectedHit(shell, penetrationMm, outerMm, obliquity, sizeRatio, layers, barbette);

@@ -122,6 +122,24 @@ internal static class CampaignSaveTests
         row[27] = new List<object?> { new List<object?> { "build", -5f } };
         row[28] = 3;
         row[30] = 1;
+        row[32] = new List<object?>
+        {
+            new List<object?> { null, 10f, 200f, 150f, "gun_9_x2", false },
+            new List<object?> { null, 5f, 6f, 0f, "casemate_4", true },
+            new List<object?> { null, 5f, "not a number", 0f, "casemate_5", true },
+            new List<object?> { null, 1f, 2f, 3f, "casemate_6", null },
+            new List<object?> { null, float.NaN, 2f, 3f, "casemate_7", true },
+            new List<object?> { null, 1f, 1e300, 3f, "casemate_8", true },
+            new List<object?> { null, 1f, 2f, 3f, null, false },
+        };
+        row[33] = new List<object?>
+        {
+            new List<object?> { 2.54f, -3, "gun_9_x2", false },
+            new List<object?> { -5.08f, 2, "casemate_4", true },
+            new List<object?> { 1f, 1, null, false },
+            new List<object?> { 1f, null, "gun_7_x1", false },
+            new List<object?> { 1f, 2, "gun_8_x1", "yes" },
+        };
         row[37] = 100f;
         row[60] = "Trial cruiser";
         row[61] = "task-force";
@@ -158,6 +176,15 @@ internal static class CampaignSaveTests
               Survivability: 3, CrewQuarters: 1 } inputs &&
             inputs.Components["engine"] == "trial-engine" && inputs.Technologies.SequenceEqual(new[] { "trial-tech", "other" }),
             "saved design inputs are independent of hull size and current owner research");
+        Assert(ship.DesignInputs!.TurretArmors.SequenceEqual(new[]
+            {
+                new SavedTurretArmor("gun_9_x2", 10f, 200f, 150f, false), new SavedTurretArmor("casemate_4", 5f, 6f, 0f, true),
+            }) &&
+            ship.DesignInputs.TurretCalibers.SequenceEqual(new[]
+            {
+                new SavedTurretCaliber("gun_9_x2", 2.54f, -3, false), new SavedTurretCaliber("casemate_4", -5.08f, 2, true),
+            }),
+            $"per-calibre turret armour and length, malformed entries dropped: {string.Join(", ", ship.DesignInputs.TurretArmors)} / {string.Join(", ", ship.DesignInputs.TurretCalibers)}");
 
         var parts = UadCsvParser.ParseVanilla("parts",
             "@name,type,beamCoef,draughtCoef\nhull,hull,1,2\n"u8.ToArray(), "synthetic parts");

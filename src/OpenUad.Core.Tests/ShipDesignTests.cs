@@ -18,6 +18,7 @@ internal static class ShipDesignTests
         yield return ("DesignTech and TorpedoTech take the newest technology of a year", Technologies);
         yield return ("ShipDesignEvaluator does not treat a barbette's capacity as a gun", BarbetteCapacity);
         yield return ("A ship's technologies set its part, gun, shell, armour, fuel and anti-torpedo prices", TechnologyPrices);
+        yield return ("Imported guns take their calibre's saved length and armour and their technology's mark", ImportedFittings);
     }
 
     private static readonly ParamStore Shipped = new(new Dictionary<string, string>
@@ -229,7 +230,8 @@ internal static class ShipDesignTests
         Near(1.1f, DesignTech.ForYear(kindData, 1895).ArmorCost, "the only armour component of 1895");
 
         // Unclamped length remap from -20 to the longest researched length, 10, onto -0.2..0.3, for a gun of standard length.
-        Near(1.3f + (-0.2f + 20f / 30f * 0.5f), ShipWeightModel.GunCost(12f, false, tech, Shipped), "gun cost with length");
+        Near(1.3f + (-0.2f + 20f / 30f * 0.5f), ShipWeightModel.GunCost(12f, false, tech, Shipped, 0f), "gun cost with the standard length");
+        Near(1.3f, ShipWeightModel.GunCost(12f, false, tech, Shipped), "gun cost without a length step");
         Near(1.5f + (38f * 1f + 25f * 1.2f) / 63f, ShipWeightModel.ShellCost(63, tech, Shipped), "shell cost");
 
         var design = Design(new PlacedPart("a", "gun_12_x2") { IsMainGun = true }, new PlacedPart("b", "funnel")) with { Armor = new ArmorScheme(BeltInches: 10f, DeckInches: 4f, TurretInches: 10f) };
@@ -252,6 +254,27 @@ internal static class ShipDesignTests
         Near(1f, Row(rich, "turret_barrels").Weight / Row(plain, "turret_barrels").Weight, "barrels keep their weight");
         Near(1.2f, Row(rich, "armor_turret").Weight / Row(plain, "armor_turret").Weight, "turret armour follows the turret once");
         True(tech.GunGrade(12f) == 4 && tech.GunGrade(11f) == 1, "the highest gun mark of a calibre, however it is written");
+
+        // A gun's length step: unclamped remaps from -20 to the longest researched length, 10.
+        var gun = new PlacedPart("a", "gun_12_x2") { Length = 4f };
+        var longGun = ShipWeightModel.Rows(design with { Tech = tech, PlacedParts = new[] { gun } }, Hull, Catalog(), Shipped);
+        float step = 24f / 30f;
+        Near(Row(rich, "turret").Weight * (0.9f + step * 0.25f), Row(longGun, "turret").Weight, "turret weight with length");
+        Near(Row(rich, "turret_barrels").Weight * (1f - 0.2f + step * 0.4f), Row(longGun, "turret_barrels").Weight,
+            "barrel weight with length");
+        Near(ShipWeightModel.GunCost(12f, false, tech, Shipped, 4f), PerTon(longGun, "turret") / ShipWeightModel.MaterialPrice(ShipMaterial.Turret, Shipped),
+            "gun price with length");
+
+        // A gun's own armour replaces the ship's, and calibre alone decides main or secondary armour.
+        var ownArmor = ShipWeightModel.Rows(design with { PlacedParts = new[] { new PlacedPart("a", "gun_12_x2") { SideArmorInches = 5f, TopArmorInches = 2f, BarbetteArmorInches = 3f } } },
+            Hull, Catalog(), Shipped);
+        float turretWeight = Row(ownArmor, "turret").Weight;
+        Near(5f * Lerp(1.6f, 3.15f, 5f / 25f) * 0.06f * turretWeight, Row(ownArmor, "armor_turret").Weight, "a gun's own side armour, as a main gun");
+        Near(2f * Lerp(1.7f, 2.5f, 2f / 25f) * 0.03f * turretWeight, Row(ownArmor, "armor_turret_top").Weight, "a gun's own top armour");
+        Near(3f * Lerp(1f, 3f, 3f / 15f) * 0.03f * turretWeight, Row(ownArmor, "armor_turret_barbette").Weight, "a gun's own barbette armour");
+        var threshold = new ParamStore(new Dictionary<string, string> { ["w_small_gun_armor_threshold"] = "13" });
+        var secondary = ShipWeightModel.Rows(design with { PlacedParts = new[] { new PlacedPart("a", "gun_12_x2") { IsMainGun = true, SideArmorInches = 5f } } }, Hull, Catalog(), threshold);
+        True(secondary.Any(r => r.Name == "small_gun_side") && secondary.All(r => r.Name != "armor_turret"), "below the threshold a gun is secondary");
         True(plain.All(r => r.Name != "antitorpedo"), "no anti-torpedo weight without its technology");
         Near(0.05882353f * 60000f * 0.4f, Row(rich, "antitorpedo").Weight, "anti-torpedo weight");
         Near(Lerp(8f, 16f, 0.6f), Row(rich, "antitorpedo").Cost / (Row(rich, "antitorpedo").Weight * ShipWeightModel.MaterialPrice(ShipMaterial.AntiTorp, Shipped) * Hull.CostMod),
@@ -259,4 +282,37 @@ internal static class ShipDesignTests
     }
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+    private static void ImportedFittings()
+    {
+        var single = new PartSpec("gun_12_x1", "gun", "", 0f, 0f, 60f, 305f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        var casemate = new PartSpec("casemate_12", "gun", "", 0f, 0f, 30f, 305f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "casemate" } };
+        var small = new PartSpec("gun_3_x1", "gun", "", 0f, 0f, 5f, 76f, 1, 0f, 0f, 0f) { MountPoints = new HashSet<string> { "center" } };
+        var catalog = new ShipCatalog(new[] { Hull, Turret, single, casemate, small, Funnel }.ToDictionary(p => p.Name),
+            new Dictionary<string, GunSpec> { ["12"] = TwelveInch }, new Dictionary<string, ComponentSpec>(), new Dictionary<string, HullDataSpec>(),
+            new Dictionary<string, MountSpec>()) { ShipTypes = new Dictionary<string, ShipTypeSpec> { ["bb"] = Battleship } };
+        var saved = new SavedShip("Imported", "bb", "britain", "hull", 60000f, 1910, 200f, 30f, new Dictionary<string, float>(),
+            new[] { "hull", "gun_12_x2", "gun_12_x1", "casemate_12", "gun_3_x1", "funnel", "unknown" }.Select(n => new SavedShipPart(n, 0f, 0f, 0f, 0f)).ToArray());
+        // The turret choice was saved on the single mount; the casemate of the same calibre has its own.
+        var inputs = new SavedShipDesignInputs(new Dictionary<string, string>(), Array.Empty<string>(), null, null, null, null, null, null)
+        {
+            TurretCalibers = new[] { new SavedTurretCaliber("gun_12_x1", 0f, 3, false), new SavedTurretCaliber("casemate_12", 0f, -2, true) },
+            TurretArmors = new[] { new SavedTurretArmor("gun_12_x1", 50.8f, 254f, 127f, false), new SavedTurretArmor("casemate_12", 25.4f, 76.2f, 0f, true) },
+        };
+        var tech = new DesignTech { Maxima = new Dictionary<string, float> { ["gun;12"] = 3f } };
+        var fittings = CampaignFleet.ImportedFittings(saved, inputs, tech, catalog);
+        True(fittings.Length == 5, $"every known part but the hull: {fittings.Length}");
+        foreach (var gun in fittings.Where(f => f.PartName.StartsWith("gun_12", StringComparison.Ordinal)))
+        {
+            True(gun.Grade == 3 && gun.Length == 3f, $"{gun.PartName}: calibre choice from the other mount of that calibre, {gun}");
+            Near(10f, gun.SideArmorInches!.Value, gun.PartName + " side armour");
+            Near(2f, gun.TopArmorInches!.Value, gun.PartName + " top armour");
+            Near(5f, gun.BarbetteArmorInches!.Value, gun.PartName + " barbette armour");
+        }
+        var side = fittings.Single(f => f.PartName == "casemate_12");
+        True(side.Length == -2f && MathF.Abs(side.SideArmorInches!.Value - 3f) < 1e-5f && side.BarbetteArmorInches == 0f, $"casemate keeps its own choice: {side}");
+        var light = fittings.Single(f => f.PartName == "gun_3_x1");
+        True(light.Grade == 1 && light.Length is null && light.SideArmorInches is null, $"no saved choice for the calibre: {light}");
+        True(fittings.Single(f => f.PartName == "funnel") is { Length: null, Grade: 1 }, "non-gun parts unchanged");
+    }
 }

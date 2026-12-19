@@ -466,49 +466,61 @@ public static class ShipWeightModel
         if (!catalog.Guns.TryGetValue(key, out var gun)) return;
         int barrels = placed.BarrelsOverride ?? part.Barrels;
         bool casemate = part.MountPoints.Contains("casemate");
-        float turret = TurretWeight(gun, barrels, casemate, placed.WeightModifier, p) * tech.PartWeight(part.Type);
-        float gunCost = GunCost(gun.CaliberInch, casemate, tech, p);
+        float turret = TurretWeight(gun, barrels, casemate, placed.WeightModifier, p) * tech.PartWeight(part.Type)
+            * (placed.Length is { } length ? GunLength(gun.CaliberInch, casemate, tech, p, length,
+                p.GetFloat("gun_length_turret_weight_min", 0.9f), p.GetFloat("gun_length_turret_weight_max", 1.15f)) : 1f);
+        float barrelLength = 1f + (placed.Length is { } barrel ? GunLength(gun.CaliberInch, casemate, tech, p, barrel,
+            p.GetFloat("gun_length_weight_min", -0.2f), p.GetFloat("gun_length_weight_max", 0.2f)) : 0f);
+        float gunCost = GunCost(gun.CaliberInch, casemate, tech, p, placed.Length);
         add("turret", part, ShipMaterial.Turret, turret, gunCost);
-        add("turret_barrels", part, ShipMaterial.Barrel, barrels * gun.Mark(placed.Grade).BarrelWeight * placed.WeightModifier, gunCost);
+        add("turret_barrels", part, ShipMaterial.Barrel, barrels * gun.Mark(placed.Grade).BarrelWeight * placed.WeightModifier * barrelLength, gunCost);
         add("ammo", part, ShipMaterial.Ammo, AmmoWeight(gun, placed.Grade, p), ShellCost(gun.Ammo, tech, p));
 
         void Plate(string name, float d, float low, float high, float limit, string param, float fallback, float cost = 1f) =>
             add(name, part, ShipMaterial.Armor, d * Lerp(low, high, d / limit) * p.GetFloat(param, fallback) * turret * tech.ArmorWeight,
                 gunCost * tech.ArmorCost * cost);
 
+        // A gun's own saved armour replaces the ship-wide turret armour when the design has it.
         if (casemate)
         {
-            Plate("casemate_side", armor.SecondaryTurretInches, 1.1f, 1.65f, 7f, "w_casemate_gun_side_armor_weight_threshold", 0.4f);
-            Plate("casemate_top", armor.SecondaryTurretInches * 0.5f, 1.1f, 1.65f, 7f, "w_casemate_gun_top_armor_weight_threshold", 0.3f);
+            Plate("casemate_side", placed.SideArmorInches ?? armor.SecondaryTurretInches, 1.1f, 1.65f, 7f, "w_casemate_gun_side_armor_weight_threshold", 0.4f);
+            Plate("casemate_top", placed.TopArmorInches ?? armor.SecondaryTurretInches * 0.5f, 1.1f, 1.65f, 7f, "w_casemate_gun_top_armor_weight_threshold", 0.3f);
             return;
         }
-        if (placed.IsMainGun)
+        // The game arms a gun as a main gun by its calibre alone.
+        if ((placed.CaliberOverride ?? part.CaliberInches) >= p.GetFloat("w_small_gun_armor_threshold", 8f))
         {
-            Plate("armor_turret", armor.TurretInches, 1.6f, 3.15f, 25f, "w_armor_turret", 0.06f);
-            Plate("armor_turret_top", armor.TurretTopInches, 1.7f, 2.5f, 25f, "w_armor_turret_top", 0.03f, 2f);
+            Plate("armor_turret", placed.SideArmorInches ?? armor.TurretInches, 1.6f, 3.15f, 25f, "w_armor_turret", 0.06f);
+            Plate("armor_turret_top", placed.TopArmorInches ?? armor.TurretTopInches, 1.7f, 2.5f, 25f, "w_armor_turret_top", 0.03f, 2f);
         }
         else
         {
-            Plate("small_gun_side", armor.SecondaryTurretInches, 1.7f, 2.5f, 10f, "w_small_gun_side_armor_weight_threshold", 0.2f);
-            Plate("small_gun_top", armor.SecondaryTurretInches * 0.5f, 1.7f, 2.5f, 10f, "w_small_gun_top_armor_weight_threshold", 0.1f);
+            Plate("small_gun_side", placed.SideArmorInches ?? armor.SecondaryTurretInches, 1.7f, 2.5f, 10f, "w_small_gun_side_armor_weight_threshold", 0.2f);
+            Plate("small_gun_top", placed.TopArmorInches ?? armor.SecondaryTurretInches * 0.5f, 1.7f, 2.5f, 10f, "w_small_gun_top_armor_weight_threshold", 0.1f);
         }
         if (gun.CaliberInch >= p.GetFloat("w_armor_barbette_gun_caliber_threshold", 5f))
-            Plate("armor_turret_barbette", armor.BarbetteInches, 1f, 3f, 15f, "w_armor_barbette_turret", 0.03f);
+            Plate("armor_turret_barbette", placed.BarbetteArmorInches ?? armor.BarbetteInches, 1f, 3f, 15f, "w_armor_barbette_turret", 0.03f);
     }
 
     /// <summary>
     /// The price multiplier shared by a gun's turret, barrels and armour: the gun part cost technology plus the extra
-    /// cost of the gun's length, remapped without clamping from the shortest allowed length to the longest researched one.
-    /// OpenUAD guns keep the standard length, zero.
+    /// cost of the gun's length step, when the design has one.
     /// </summary>
-    public static float GunCost(float caliberInch, bool casemate, DesignTech tech, ParamStore p, float length = 0f)
+    public static float GunCost(float caliberInch, bool casemate, DesignTech tech, ParamStore p, float? length = null) =>
+        tech.PartCost("gun") + (length is { } l ? GunLength(caliberInch, casemate, tech, p, l,
+            p.GetFloat("gun_length_extra_cost_min", -0.2f), p.GetFloat("gun_length_extra_cost_max", 0.3f)) : 0f);
+
+    /// <summary>
+    /// Remaps a gun's length step, without clamping, from the shortest allowed length to the longest researched one onto
+    /// <paramref name="low"/>..<paramref name="high"/>. Guns above two inches use the main gun limits, smaller ones the
+    /// casemate or small gun limits.
+    /// </summary>
+    public static float GunLength(float caliberInch, bool casemate, DesignTech tech, ParamStore p, float length, float low, float high)
     {
         bool large = caliberInch > 2f;
         float min = large ? p.GetFloat("min_gun_length_mod", -20f) : p.GetFloat("min_casemate_length_mod", -10f);
         float max = tech.Maxima.GetValueOrDefault(large ? "tech_gun_length_limit" : casemate ? "tech_gun_length_limit_casemates" : "tech_gun_length_limit_small");
-        float low = p.GetFloat("gun_length_extra_cost_min", -0.2f), high = p.GetFloat("gun_length_extra_cost_max", 0.3f);
-        float extra = max == min ? low : low + (length - min) / (max - min) * (high - low);
-        return tech.PartCost("gun") + extra;
+        return max == min ? low : low + (length - min) / (max - min) * (high - low);
     }
 
     /// <summary>Ammunition price multiplier: the shell cost technology plus the AP and HE costs weighted by the rounds carried.</summary>

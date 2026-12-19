@@ -188,10 +188,7 @@ public static class CampaignFleet
         var tech = inputs.Technologies.Count > 0
             ? DesignTech.FromTechnologies(data, inputs.Technologies, inputs.Components.Values)
             : DesignTech.ForYear(data, saved.YearBuilt);
-        var fittings = saved.Parts.Where(part => part.Name != saved.HullDesign)
-            .Select((part, index) => new PlacedPart(index.ToString(CultureInfo.InvariantCulture), part.Name)
-                { Grade = catalog.Parts[part.Name].Type == "gun" ? tech.GunGrade(catalog.Parts[part.Name].CaliberInches) : 1 })
-            .ToArray();
+        var fittings = ImportedFittings(saved, inputs, tech, catalog);
         var blueprint = new ShipBlueprint(saved.Name, saved.HullDesign, displacement, speed / 0.514444f,
             fleetShip.Spec.Armor, inputs.Components.Values.ToArray(), fittings)
         {
@@ -202,6 +199,39 @@ public static class CampaignFleet
             Quarters = quarters,
         };
         return ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params);
+    }
+
+    /// <summary>
+    /// An imported design's fittings. Guns take their mark from the technology, their gun model's weight modifier, and
+    /// the length and armour the designer saved for their calibre and mount kind.
+    /// </summary>
+    internal static PlacedPart[] ImportedFittings(SavedShip saved, SavedShipDesignInputs inputs, DesignTech tech, ShipCatalog catalog)
+    {
+        string shipType = catalog.Parts.TryGetValue(saved.HullDesign, out var hull) ? hull.Params.ShipType : "";
+        return saved.Parts.Where(part => part.Name != saved.HullDesign)
+            .Select((part, index) => (Index: index, Part: catalog.Parts.GetValueOrDefault(part.Name)))
+            .Where(x => x.Part is not null)
+            .Select(x => Fitting(x.Index, x.Part!))
+            .ToArray();
+
+        PlacedPart Fitting(int index, PartSpec part)
+        {
+            var placed = new PlacedPart(index.ToString(CultureInfo.InvariantCulture), part.Name);
+            if (part.Type != "gun") return placed;
+            int grade = tech.GunGrade(part.CaliberInches);
+            bool casemate = part.MountPoints.Contains("casemate");
+            bool Matches(string partName, bool entryCasemate) => entryCasemate == casemate &&
+                catalog.Parts.TryGetValue(partName, out var chosen) && chosen.CaliberInches == part.CaliberInches;
+            // The designer keeps one choice per calibre and mount kind, stored on whichever turret part it was made for.
+            var caliber = inputs.TurretCalibers.FirstOrDefault(c => Matches(c.PartName, c.Casemate));
+            var armor = inputs.TurretArmors.FirstOrDefault(c => Matches(c.PartName, c.Casemate));
+            float modifier = catalog.FindGunModel(part.Name, saved.Nation, shipType, grade)?.WeightModifier ?? 1f;
+            return placed with
+            {
+                Grade = grade, Length = caliber?.Length, WeightModifier = modifier == 0f ? 1f : modifier,
+                SideArmorInches = armor?.SideMm / 25.4f, TopArmorInches = armor?.TopMm / 25.4f, BarbetteArmorInches = armor?.BarbetteMm / 25.4f,
+            };
+        }
     }
 
     /// <summary>All readable ships of a nation as fleet ships, skipping ones the catalog cannot describe.</summary>
