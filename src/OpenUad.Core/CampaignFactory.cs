@@ -69,9 +69,15 @@ public static class CampaignFactory
         // 2. Load provinces and aggregate province income into nation StateBudget
         var provTable = data.GetTable("provinces");
         float provIncomeScalar = data.Params.GetFloat("province_income", 1_000_000.0f);
+        // The original's yearly income: the nation's base income for the start decade plus each province's development
+        // times the province income, all scaled up as the start year moves toward the late game. Government, wealth and
+        // growth start neutral.
+        float yearFraction = Math.Clamp((startYear - CampaignLifecycle.MinStartYear) /
+            (float)(CampaignLifecycle.FormulasMaxYear - CampaignLifecycle.MinStartYear), 0f, 1f);
+        double yearIncomeScale = 1 + (data.Params.GetFloat("province_income_max_modifier", 4f) - 1) * yearFraction;
+        var budgetByNation = new Dictionary<string, double>(StringComparer.Ordinal);
         if (provTable is not null)
         {
-            var budgetByNation = new Dictionary<string, double>(StringComparer.Ordinal);
             foreach (string pid in provTable.Order)
             {
                 if (pid is "default" or "start") continue;
@@ -91,17 +97,20 @@ public static class CampaignFactory
                 float dev = (float)ParseDouble(row.GetValueOrDefault("development", ""), 1.0);
                 sim.Provinces.Add(new ProvinceState(pid, controller, pop, dev));
 
-                double contrib = Math.Max(1.0, dev) * Math.Sqrt(Math.Max(1.0, pop)) * (provIncomeScalar * 0.001);
+                double contrib = Math.Max(0.01, dev * provIncomeScalar * yearIncomeScale);
                 budgetByNation[controller] = budgetByNation.GetValueOrDefault(controller) + contrib;
             }
+        }
 
-            foreach (var nation in sim.Nations)
-            {
-                if (budgetByNation.TryGetValue(nation.Id, out double provBudget) && provBudget > 0.0)
-                {
-                    nation.StateBudget = Math.Max(nation.StateBudget, provBudget);
-                }
-            }
+        foreach (var nation in sim.Nations)
+        {
+            var row = playersTable!.Rows[nation.Id];
+            double baseIncome = ParseDouble(row.GetValueOrDefault("nation_base_income", ""), 0,
+                NumberStyles.Float | NumberStyles.AllowThousands);
+            var incomeByDecade = row.GetValueOrDefault("startingyear_income_mod", "").Split(',');
+            int decade = Math.Clamp((startYear - CampaignLifecycle.MinStartYear) / 10, 0, incomeByDecade.Length - 1);
+            nation.StateBudget = Math.Max(0.0, (baseIncome * ParseDouble(incomeByDecade[decade], 1) +
+                budgetByNation.GetValueOrDefault(nation.Id)) * yearIncomeScale);
         }
 
         foreach (var nation in sim.Nations)

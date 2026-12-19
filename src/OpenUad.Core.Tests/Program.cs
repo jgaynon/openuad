@@ -355,11 +355,12 @@ internal static class Program
         Directory.CreateDirectory(tmp);
         try
         {
-            File.WriteAllText(Path.Combine(tmp, "params.csv"), "name,value\nresearch_progress_base,2.0\ncash_start_part,0.5\n");
+            File.WriteAllText(Path.Combine(tmp, "params.csv"), "name,value\nresearch_progress_base,2.0\ncash_start_part,0.5\nprovince_income,1000\nprovince_income_max_modifier,4\n");
             File.WriteAllText(Path.Combine(tmp, "players.csv"),
-                "name,enabled,nameUi,type,nation_base_income\n" +
-                "britain,,Britain,major,1000000\n" +
+                "name,enabled,nameUi,type,nation_base_income,startingyear_income_mod\n" +
+                "britain,,Britain,major,1000000,\"1,2,3\"\n" +
                 "germany,,Germany,major,900000\n" +
+                "landless,,Landless,major,0\n" +
                 "minor_x,,MinorX,minor,100000\n");
             File.WriteAllText(Path.Combine(tmp, "provinces.csv"),
                 "@name,controller,controller_1900,population,development\n" +
@@ -377,14 +378,31 @@ internal static class Program
 
             var data = ModOverlayLoader.Load(tmp, Array.Empty<ModLayerSpec>());
             var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal);
-            Assert(sim.Nations.Count == 2, $"Expected 2 major nations, got {sim.Nations.Count}");
+            Assert(sim.Nations.Count == 3, $"Expected 3 major nations, got {sim.Nations.Count}");
+            var landless = sim.Nations.Single(n => n.Id == "landless");
+            Assert(landless.StateBudget == 0 && landless.Cash == 0, "a nation with no base income and no provinces has no income or cash");
             Assert(sim.Provinces.Count == 2, $"Expected 2 provinces, got {sim.Provinces.Count}");
+            // Yearly income: base income times the start decade's factor plus development times province income, all
+            // times the start-year scale; starting cash is the cash share of it.
+            double scale = 1 + 3 * Math.Clamp((1900 - UadCalendar.CampaignLifecycle.MinStartYear) / (double)(UadCalendar.CampaignLifecycle.FormulasMaxYear - UadCalendar.CampaignLifecycle.MinStartYear), 0, 1);
+            double decadeFactor = new[] { 1.0, 2.0, 3.0 }[Math.Clamp((1900 - UadCalendar.CampaignLifecycle.MinStartYear) / 10, 0, 2)];
+            double britain = (1_000_000 * decadeFactor + 5 * 1000 * scale) * scale;
+            Assert(Math.Abs(sim.Nations[0].StateBudget - britain) < 1e-3 * britain, $"britain state budget {sim.Nations[0].StateBudget} vs {britain}");
+            Assert(Math.Abs(sim.Nations[0].Cash - 0.5 * britain) < 1e-3 * britain, "starting cash is the cash share of the state budget");
+            double germany = (900_000 + 5 * 1000 * scale) * scale;
+            Assert(Math.Abs(sim.Nations[1].StateBudget - germany) < 1e-3 * germany, $"without a decade series the base income counts once: {sim.Nations[1].StateBudget} vs {germany}");
             Assert(sim.Relations.Count == 1 && Math.Abs(sim.Relations[0].Tension - (-60f)) < 1e-4f, "the 1900 relation score is -60, as the save stores it");
             Assert(sim.Nations[0].Technologies.First(t => t.Id == "hull_1890").IsResearched, "1890 tech must start researched in 1900");
             Assert(!sim.Nations[0].Technologies.First(t => t.Id == "hull_1905").IsResearched, "1905 tech must not start researched in 1900");
 
             for (int t = 0; t < 12; t++) sim.NextTurn();
             Assert(sim.Nations[0].Technologies.First(t => t.Id == "hull_1905").Progress > 0f, "1905 tech must advance");
+
+            // Without a provinces table the base income is still scaled.
+            File.Delete(Path.Combine(tmp, "provinces.csv"));
+            var noProvinces = CampaignFactory.CreateFromData(ModOverlayLoader.Load(tmp, Array.Empty<ModLayerSpec>()), 1900, "britain");
+            double baseOnly = 1_000_000 * decadeFactor * scale;
+            Assert(Math.Abs(noProvinces.Nations[0].StateBudget - baseOnly) < 1e-3 * baseOnly, $"no provinces table: {noProvinces.Nations[0].StateBudget} vs {baseOnly}");
         }
         finally
         {
