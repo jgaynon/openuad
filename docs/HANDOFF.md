@@ -62,7 +62,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 6283856 | Ships burn fuel in battle by throttle and size every three seconds, and the campaign takes it off their fuel (saved fuel and range for imported ships) |
 | a29b25b | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
 | 8c91f6b | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
-| (this commit) | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
+| 9b0e26a | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
