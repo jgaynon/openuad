@@ -221,6 +221,8 @@ public sealed partial class CampaignSimulation
         foreach (var station in stations.Values)
         {
             if (!nations.TryGetValue(station.NationId, out var nation)) continue;
+            // Ships in port (home or another the nation may dock at) refuel before the month's movement.
+            if (station.Position == FleetPosition.HomePort) RefuelStationFleet(nation);
             var moving = station;
             if (station.Position != FleetPosition.InTransit)
             {
@@ -234,6 +236,7 @@ public sealed partial class CampaignSimulation
                 if (moving.PendingOrder == FleetOrder.Patrol && !ready)
                     moving = moving with { Route = null, PendingOrder = null };
             }
+            if (StationLegKm(theatre.Map, moving) is double km) BurnStationFuel(nation, km);
             theatre.Update(AdvanceRoute(theatre.Map, moving));
         }
     }

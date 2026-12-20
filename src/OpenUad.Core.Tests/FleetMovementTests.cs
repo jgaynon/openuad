@@ -25,6 +25,7 @@ internal static class FleetMovementTests
         yield return ("Port ownership controls docking and the voyage to Gibraltar survives a reload", MediterraneanDocking);
         yield return ("A stock version four campaign can sail to Bombay and resume its voyage", IntercontinentalVoyage);
         yield return ("An optional waypoint survives save and reload and is cleared upon passing the Cape", WaypointVoyage);
+        yield return ("Own fleets burn fuel by the great-circle length of each month's leg and refill in their home port", StationFuel);
         yield return ("Pacific and Atlantic routes connect the stock map and preserve a date-line crossing across saves", OceanCrossing);
     }
 
@@ -463,6 +464,124 @@ internal static class FleetMovementTests
             File.Delete(path);
             folder.Delete();
         }
+    }
+
+    private static void StationFuel()
+    {
+        Check(Math.Abs(CampaignSimulation.GreatCircleKm(0, 0, 1, 0) - 111.195) < 0.01);
+        Check(Math.Abs(CampaignSimulation.GreatCircleKm(10, 60, 10, 61) - 111.195) < 0.01);
+
+        var campaign = Regional(atWar: false);
+        var fleet = campaign.Nations[0].Fleet;
+        fleet[0] = fleet[0] with { RangeKm = 2000 };
+        fleet.Add(fleet[0] with { Name = "Unranged", RangeKm = null });
+        var map = campaign.FleetTheatre!.Map;
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.EnglishChannel));
+        double km = CampaignSimulation.StationLegKm(map, Station(campaign))!.Value;
+        var passage = map.FindPassage(NorthSeaCampaignMap.WesternPort, NorthSeaCampaignMap.EnglishChannel)!;
+        var from = map.FindPlace(NorthSeaCampaignMap.WesternPort)!;
+        var to = map.FindPlace(NorthSeaCampaignMap.EnglishChannel)!;
+        double expectedKm = passage.Bend is { } bend
+            ? CampaignSimulation.GreatCircleKm(from.Longitude, from.Latitude, bend.Longitude, bend.Latitude) +
+              CampaignSimulation.GreatCircleKm(bend.Longitude, bend.Latitude, to.Longitude, to.Latitude)
+            : CampaignSimulation.GreatCircleKm(from.Longitude, from.Latitude, to.Longitude, to.Latitude);
+        Check(km > 0 && Math.Abs(km - expectedKm / passage.Months) < 1e-9);
+
+        Check(campaign.BeginInteractiveTurn() is { Turn: 1 } && Station(campaign).LocationId == NorthSeaCampaignMap.EnglishChannel);
+        // 100 * (distance + 0.2..1 of (0.3 + 100 km zone)) / 2000 km.
+        float burnt = fleet[0].Fuel;
+        Check(burnt <= 100 - 100 * (km + 0.2 * 100.3) / 2000 + 1e-3 && burnt >= 100 - 100 * (km + 100.3) / 2000 - 1e-3);
+        Check(fleet[1].Fuel == 100f);
+        // Only the ranged ship draws: the same voyage without ranges draws the same numbers less that one.
+        Check(campaign.RandomDraws.Count(d => d == 1_000_001) == 1);
+        var unranged = Regional(atWar: false);
+        Check(unranged.TrySetPatrolOrder("player", NorthSeaCampaignMap.EnglishChannel) && unranged.BeginInteractiveTurn() is { Turn: 1 });
+        Check(unranged.RandomDraws.SequenceEqual(campaign.RandomDraws.Where(d => d != 1_000_001)));
+
+        // Holding a patrol area burns nothing.
+        Check(campaign.BeginInteractiveTurn() is { Turn: 2 } && fleet[0].Fuel == burnt);
+
+        var folder = Directory.CreateTempSubdirectory("openuad-station-fuel-");
+        string path = Path.Combine(folder.FullName, "fuel.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, campaign);
+            var reloaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(reloaded.Nations[0].Fleet[0] is { RangeKm: 2000 } ship && ship.Fuel == burnt && reloaded.Nations[0].Fleet[1].RangeKm is null);
+            var invalid = JsonNode.Parse(File.ReadAllText(path))!;
+            var shipNode = FindShip(invalid, "Unranged");
+            shipNode["fuel"] = 150;
+            File.WriteAllText(path, invalid.ToJsonString());
+            Check(RejectsSave(path, campaign));
+            shipNode["fuel"] = 50;
+            shipNode["rangeKm"] = -1;
+            File.WriteAllText(path, invalid.ToJsonString());
+            Check(RejectsSave(path, campaign));
+
+            // A save from before fuel: ships load full and without a range.
+            var legacy = JsonNode.Parse(File.ReadAllText(path))!;
+            StripFuel(legacy);
+            File.WriteAllText(path, legacy.ToJsonString());
+            var old = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(old.Nations[0].Fleet.All(s => s.Fuel == 100f && s.RangeKm is null));
+
+            // A three-month crossing burns each month, across a reload.
+            var voyage = Regional(atWar: false);
+            voyage.Nations[0].Fleet[0] = voyage.Nations[0].Fleet[0] with { RangeKm = 5000 };
+            Check(voyage.TrySetPatrolOrder("player", NorthSeaCampaignMap.WesternApproaches));
+            Check(voyage.BeginInteractiveTurn() is { Turn: 1 });
+            float first = voyage.Nations[0].Fleet[0].Fuel;
+            OpenUadCampaignSave.Write(path, voyage);
+            var resumed = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
+            Check(first < 100f && resumed.Nations[0].Fleet[0].Fuel == first);
+            Check(resumed.BeginInteractiveTurn() is { Turn: 2 } && resumed.Nations[0].Fleet[0].Fuel < first);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+
+        // Back in port, the ship is full again at the start of the next month.
+        Check(campaign.TrySetFleetOrder("player", FleetOrder.ReturnToPort));
+        Check(campaign.BeginInteractiveTurn() is { Turn: 3 } && Station(campaign).Position == FleetPosition.HomePort && fleet[0].Fuel < burnt);
+        Check(campaign.BeginInteractiveTurn() is { Turn: 4 } && fleet[0].Fuel == 100f);
+    }
+
+    private static void StripFuel(JsonNode node)
+    {
+        if (node is JsonObject obj)
+        {
+            if (obj.ContainsKey("fuel") && obj.ContainsKey("shipClass"))
+            {
+                obj.Remove("fuel");
+                obj.Remove("rangeKm");
+            }
+            foreach (var (_, child) in obj.ToArray())
+                if (child is not null) StripFuel(child);
+        }
+        else if (node is JsonArray array)
+            foreach (var child in array)
+                if (child is not null) StripFuel(child);
+    }
+
+    private static JsonNode FindShip(JsonNode node, string name)
+    {
+        if (node is JsonObject obj)
+        {
+            if (obj["name"]?.GetValueKind() == System.Text.Json.JsonValueKind.String && (string?)obj["name"] == name && obj.ContainsKey("fuel"))
+                return obj;
+            foreach (var (_, child) in obj)
+                if (child is not null && FindShipOrNull(child, name) is { } found) return found;
+        }
+        else if (node is JsonArray array)
+            foreach (var child in array)
+                if (child is not null && FindShipOrNull(child, name) is { } found) return found;
+        throw new Exception($"ship {name} not in save");
+    }
+
+    private static JsonNode? FindShipOrNull(JsonNode node, string name)
+    {
+        try { return FindShip(node, name); } catch (Exception) { return null; }
     }
 
     private static FleetStation Station(CampaignSimulation campaign, string nationId = "player") =>

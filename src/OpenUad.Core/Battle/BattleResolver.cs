@@ -13,6 +13,12 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
     public bool IsStartingShip { get; init; }
     public SavedVesselState? ImportedState { get; init; }
     public SavedShipDesignInputs? ImportedDesignInputs { get; init; }
+    /// <summary>
+    /// Fuel aboard, 0 to 100, for a ship OpenUAD built itself; imported ships keep theirs in <see cref="ImportedState"/>.
+    /// </summary>
+    public float Fuel { get; init; } = 100f;
+    /// <summary>The ship's range in km. Without it the ship burns no fuel.</summary>
+    public int? RangeKm { get; init; }
     internal bool IsAvailable => !IsSunk && Condition > 0f &&
         ImportedState is null or { Status: SavedVesselStatus.InPort or SavedVesselStatus.AtSea };
 

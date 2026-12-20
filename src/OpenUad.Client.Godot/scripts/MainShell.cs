@@ -388,6 +388,7 @@ public partial class MainShell : Control
                 {
                     Blueprint = design with { Name = name },
                     IsStartingShip = true,
+                    RangeKm = CampaignFleet.DesignRangeKm(design, _shipCatalog),
                 });
                 _fleetOutfits.Add(spec, outfit);
             }
@@ -510,7 +511,8 @@ public partial class MainShell : Control
         var torpedoTech = TorpedoTech.ForYear(data, OutfittedDesign.YearOf(ship.Hull));
         var spec = OutfittedDesign.ToBattleSpec(ship, design, _shipCatalog, torpedoTech, side: 0, name: name, stats: _shipStats)
             with { TotalCrew = evaluation.TotalCrew };
-        if (!_sim.TryOrderShip(player, new FleetShip(name, ship.Hull.Params.ShipType, spec) { Blueprint = design }, evaluation.TotalCost))
+        if (!_sim.TryOrderShip(player, new FleetShip(name, ship.Hull.Params.ShipType, spec)
+            { Blueprint = design, RangeKm = CampaignFleet.DesignRangeKm(design, _shipCatalog) }, evaluation.TotalCost))
         {
             _fleetAdditionStatus.Text = "This ship cannot be ordered with the current budget or fleet position.";
             return;

@@ -174,6 +174,17 @@ public static class CampaignFleet
         return total;
     }
 
+    /// <summary>
+    /// A designed ship's range in km, as for imported ships: its type's <c>max_range</c>, its fuel efficiency technology
+    /// and its displacement across the hull's tonnage range. Null without a type range or hull.
+    /// </summary>
+    public static int? DesignRangeKm(ShipBlueprint design, ShipCatalog catalog) =>
+        catalog.Parts.TryGetValue(design.HullPartName, out var hull) &&
+        catalog.ShipTypes.TryGetValue(hull.Params.ShipType, out var type) && type.MaxRangeKm is float maxRange
+            ? CampaignFuel.MaxRangeKm(maxRange, 1f + design.Tech.Effects.GetValueOrDefault("fuel_eff") / 100f,
+                design.TargetDisplacementTons, hull.TonnageMin, hull.TonnageMax)
+            : null;
+
     private static float? ConstructionDisplacement(SavedShip ship, ShipCatalog catalog)
     {
         if (!catalog.Parts.TryGetValue(ship.HullDesign, out var hull) ||
