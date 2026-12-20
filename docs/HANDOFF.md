@@ -98,7 +98,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 1d208fe | Replenishment keeps the game's rounded crew share, so a fractional shortfall costs one more man the next month |
 | 81cde2f | Damage control: pumps and fire fighting take technology and the `pump` and `fire_stop` stat effects, and campaign crews scale the damage-control stat (`fire_ex`) by their skill, which rescales pumps, fire fighting and module repair |
 | bb99f7e | Crew training technology: researched `training_efficiency` raises the most a month can teach and `max_crew_training` raises the training ceiling, as add multipliers over the nation's researched technologies |
-| (this commit) | Crew aiming: campaign crews range faster by their whole training level times the blended aiming skill, plus one (Cadets at the base rate) |
+| 24ef6d9 | Crew aiming: campaign crews range faster by their whole training level times the blended aiming skill, plus one (Cadets at the base rate) |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
