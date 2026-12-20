@@ -356,10 +356,12 @@ public static class ShipWeightModel
         return 0.025f * MathF.Pow(v, 2.95f);
     }
 
-    public static float EngineWeight(ShipTypeSpec type, float tonnage, float speedKnots, float limiterKnots, DesignTech tech) =>
+    /// <param name="statEffect">The ship's <c>engine_weight</c> stat effect (hull form, beam and draught); 1 is neutral.</param>
+    public static float EngineWeight(ShipTypeSpec type, float tonnage, float speedKnots, float limiterKnots, DesignTech tech,
+        float statEffect = 1f) =>
         tech.HpPerTon <= 0f ? 0f
             : Horsepower(type, tonnage, speedKnots) / tech.HpPerTon * (0.55f * tech.EngineWeight + 0.45f * tech.BoilerWeight)
-                * (1f + SpeedPenalty(speedKnots, limiterKnots)) * type.EngineWeightMod * Lerp(0.061f, 0.04f, tonnage / 120000f);
+                * statEffect * (1f + SpeedPenalty(speedKnots, limiterKnots)) * type.EngineWeightMod * Lerp(0.061f, 0.04f, tonnage / 120000f);
 
     public static float HullWeight(float hullWeightRatio, float tonnage, float citadelLength, DesignTech tech, ParamStore p) =>
         hullWeightRatio * p.GetFloat("w_hull_weight_modifier", 0.7f) * tonnage * tech.HullWeight
@@ -463,7 +465,11 @@ public static class ShipWeightModel
         {
             float limiter = hull.SpeedLimiter > 0f ? hull.SpeedLimiter : 32.5f;
             float engineCost = 1f + tech.EngineCost;
-            Add("engines", hull, ShipMaterial.Engine, EngineWeight(type, t, design.DesignSpeedKnots, limiter, tech),
+            float statEffect = catalog.Stats?.EngineWeight(
+                design.PlacedParts.Select(p => catalog.Parts.TryGetValue(p.PartName, out var part) ? part.Stats : null)
+                    .Where(s => s is not null).Prepend(hull.Stats).Cast<IReadOnlyDictionary<string, float>>(),
+                new HullShape(design.BeamPercent, hull.BeamMin, hull.BeamMax, design.DraughtPercent, hull.DraughtMin, hull.DraughtMax)) ?? 1f;
+            Add("engines", hull, ShipMaterial.Engine, EngineWeight(type, t, design.DesignSpeedKnots, limiter, tech, statEffect),
                 engineCost * engineCost * Lerp(0.5f, 0.75f, t / 150000f)
                     * Lerp(1f, 0.22f, 0.5f * design.DesignSpeedKnots * KnotsToMetersPerSecond / limiter));
         }

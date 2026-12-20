@@ -23,6 +23,7 @@ internal static class ShipDesignTests
         yield return ("A widened bore moves gun weights toward the next calibre's", BoredGuns);
         yield return ("Barbette thickness technologies lighten only guns of the smallest needed calibre and up", BarbetteTechnology);
         yield return ("Mines and depth charges add tons and cost, component choice weights do not, and campaign ships pay no training", ShipExtras);
+        yield return ("Hull form, beam and draught set engine weight through the summed crude stat effect", EngineStatEffect);
         yield return ("The citadel runs between the end funnels and main turrets, padded, with defaults for sparse designs", CitadelExtents);
     }
 
@@ -78,6 +79,68 @@ internal static class ShipDesignTests
     private static void True(bool condition, string what)
     {
         if (!condition) throw new Exception(what);
+    }
+
+    private static void EngineStatEffect()
+    {
+        // Invented tables in the game's shape: empty slider ranges take the "default" row's values.
+        CsvTable Table(string name, string text) => UadCsvParser.ParseVanilla(name, text.Select(c => (byte)c).ToArray(), name);
+        var data = new LoadedGameData(new Dictionary<string, CsvTable>
+            {
+                ["parts"] = Table("parts", "@name,enabled,type,param,stats,beamMin,beamMax,draughtMin,draughtMax\n" +
+                    "default,,,,,-10,10,-20,20\n" +
+                    "h,,hull,type(bb),\"hull_form(50), beam(0), draught(0)\",,0,,\n"),
+                ["stats"] = Table("stats", "@name,op,effect\n" +
+                    "hull_form,max,\"engine_weight(+100;-20), vis_mod(0;5)\"\n" +
+                    "beam,sum,\"engine_weight(-30;30)\"\n" +
+                    "draught,sum,\"engine_weight(-10;10)\"\n"),
+            },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var catalog = ShipCatalog.FromGameData(data);
+        var hull = catalog.Parts["h"];
+        True(hull is { BeamMin: -10f, BeamMax: 0f, DraughtMin: -20f, DraughtMax: 20f }, "empty slider ranges fall back to the default row");
+        var stats = catalog.Stats!;
+        HullShape Shape(float beam, float draught) => new(beam, hull.BeamMin, hull.BeamMax, draught, hull.DraughtMin, hull.DraughtMax);
+        var parts = new[] { hull.Stats };
+        // hull_form 50 -> +40; beam at the bottom of its range -> -30; draught at the top -> +10. Summed, not multiplied.
+        Near(1.2f, stats.EngineWeight(parts, Shape(-10f, 20f)), "the percentages are summed");
+        // A beam three times its range past the bottom clamps to 200 -> +90.
+        Near(2.3f, stats.EngineWeight(parts, Shape(20f, 0f)), "the slider stats clamp to 0..200 like any stat");
+        // hull_form 200 -> -140, beam -30, draught -10: the sum stops at -99.2.
+        Near(0.008f, stats.EngineWeight(new[] { new Dictionary<string, float> { ["hull_form"] = 300f } }, Shape(-10f, -20f)), "the sum is held at -99.2");
+        Near(1f, new ShipStatTable(Array.Empty<ShipStatDefinition>()).EngineWeight(parts, Shape(0f, 0f)), "no stats is neutral");
+        // hull_form 250 clamps to 200 -> -140; beam +90 and draught +10 keep the sum (-40) above the floor.
+        Near(0.6f, stats.EngineWeight(new[] { new Dictionary<string, float> { ["hull_form"] = 250f } }, Shape(20f, 20f)), "ordinary stats clamp to 0..200");
+        // Fittings count: the largest hull_form of any part, and a summed stat over hull and fittings.
+        var mixed = new ShipStatTable(new[]
+        {
+            new ShipStatDefinition("hull_form", "max", ShipStatTable.ParseEffects("engine_weight(+100;-20)")),
+            new ShipStatDefinition("s", "sum", ShipStatTable.ParseEffects("engine_weight(0;10)")),
+        });
+        var hullAndFitting = new[]
+        {
+            new Dictionary<string, float> { ["hull_form"] = 50f, ["s"] = 30f },
+            new Dictionary<string, float> { ["hull_form"] = 90f, ["s"] = 20f },
+        };
+        // hull_form 90 -> -8; s 50 -> +5.
+        Near(0.97f, mixed.EngineWeight(hullAndFitting, Shape(0f, 0f)), "max and sum run over hull and fittings");
+
+        // The design sheet multiplies the engine row by it, using the design's sliders.
+        var plain = Catalog();
+        var shaped = new ShipCatalog(plain.Parts.Values.Select(p => p.Name == "hull"
+                ? p with { Stats = hull.Stats, BeamMin = -10f, BeamMax = 0f, DraughtMin = -20f, DraughtMax = 20f } : p).ToDictionary(p => p.Name),
+            plain.Guns, plain.Components, plain.HullData, plain.Mounts) { ShipTypes = plain.ShipTypes, Stats = stats };
+        float Engines(ShipCatalog c, ShipBlueprint d) => ShipWeightModel.Rows(d, c.Parts["hull"], c, Shipped).Single(r => r.Name == "engines").Weight;
+        var design = Design() with { BeamPercent = -10f, DraughtPercent = 20f };
+        Near(Engines(plain, design) * 1.2f, Engines(shaped, design), "the engine row carries the stat effect");
+        // A fitting with a higher hull_form wins the max: 90 -> -8, beam +30, draught 0 -> 1.22.
+        var withFunnel = new ShipCatalog(shaped.Parts.Values.Select(p => p.Name == "funnel"
+                ? p with { Stats = new Dictionary<string, float> { ["hull_form"] = 90f } } : p).ToDictionary(p => p.Name),
+            plain.Guns, plain.Components, plain.HullData, plain.Mounts) { ShipTypes = plain.ShipTypes, Stats = stats };
+        var funnelDesign = Design(new PlacedPart("m", "funnel"));
+        Near(Engines(plain, funnelDesign) * 1.22f, Engines(withFunnel, funnelDesign), "the design's fittings count once, with the hull");
+        // Sliders at zero: beam at the top of -10..0 -> +30, draught mid-range -> 0, hull_form +40.
+        Near(Engines(plain, design) * 1.7f, Engines(shaped, Design()), "sliders at zero sit inside the hull's range");
     }
 
     private static void WeightFixtures()

@@ -86,6 +86,9 @@ public sealed record ShipBlueprint(
     /// A campaign ship. The game prices crew training only outside the campaign, so campaign ships carry no training cost.
     /// </summary>
     public bool InCampaign { get; init; }
+    /// <summary>The hull's beam and draught sliders, in percent; 0 is the hull as drawn.</summary>
+    public float BeamPercent { get; init; }
+    public float DraughtPercent { get; init; }
 }
 
 public sealed record ShipValidationIssue(string Code, string Message);

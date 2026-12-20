@@ -107,6 +107,38 @@ public sealed partial class ShipStatTable
     }
 
     /// <summary>
+    /// The multiplier on engine weight from the hull's form and its beam and draught sliders. This is the game's "crude"
+    /// stat effect: the parts' raw totals without technology, every stat (beam and draught included) clamped to 0..200
+    /// and mapped onto its percentages, and the percentages summed rather than multiplied, the sum held to -99.2..3000.
+    /// </summary>
+    public float EngineWeight(IEnumerable<IReadOnlyDictionary<string, float>> parts, HullShape shape) =>
+        CrudeEffect("engine_weight", parts, shape);
+
+    /// <summary>The game's "crude" stat effect for <paramref name="effect"/>; see <see cref="EngineWeight"/>.</summary>
+    public float CrudeEffect(string effect, IEnumerable<IReadOnlyDictionary<string, float>> parts, HullShape shape)
+    {
+        var list = parts as IReadOnlyList<IReadOnlyDictionary<string, float>> ?? new List<IReadOnlyDictionary<string, float>>(parts);
+        float sum = 0f;
+        foreach (var stat in _stats.Values)
+        {
+            float? value = null;
+            if (HullShapeStats.Contains(stat.Name))
+            {
+                var (slider, min, max) = stat.Name == "beam" ? (shape.Beam, shape.BeamMin, shape.BeamMax) : (shape.Draught, shape.DraughtMin, shape.DraughtMax);
+                if (!(max > min) || !float.IsFinite(slider)) continue;
+                value = (slider - min) / (max - min) * 100f;
+            }
+            foreach (var e in stat.Effects)
+            {
+                if (e.Effect != effect) continue;
+                float v = Math.Clamp(value ?? Total(stat.Name, list), 0f, 200f);
+                sum += e.AtZero + (e.AtHundred - e.AtZero) * v / 100f;
+            }
+        }
+        return 1f + 0.01f * Math.Clamp(sum, -99.2f, 3000f);
+    }
+
+    /// <summary>
     /// How far away a ship can be seen, in metres: its parts' summed <c>vis</c>, scaled by the <c>vis_mod</c> effect and
     /// by its tonnage across the hull's range (0.9 at the lightest to 1.05 at the heaviest).
     /// </summary>

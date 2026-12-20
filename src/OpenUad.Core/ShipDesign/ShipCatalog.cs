@@ -173,6 +173,8 @@ public sealed class ShipCatalog
     public IReadOnlyDictionary<string, ShipTypeSpec> ShipTypes { get; init; } = new Dictionary<string, ShipTypeSpec>();
     public IReadOnlyDictionary<string, TorpedoTubeRow> TorpedoTubes { get; init; } = new Dictionary<string, TorpedoTubeRow>();
     public IReadOnlyList<GunModelSpec> GunModels { get; init; } = Array.Empty<GunModelSpec>();
+    /// <summary>The game's stat table; without it, stat effects on weights are neutral.</summary>
+    public ShipStatTable? Stats { get; init; }
 
     /// <summary>
     /// Mirrors <c>Part.GetModelNameScale</c>: drop the <c>_side</c> suffix, take the first override that matches the
@@ -270,10 +272,10 @@ public sealed class ShipCatalog
                     SectionsMin = (int)ParseFloat(r.GetValueOrDefault("sectionsMin", ""), 1f),
                     SectionsMax = (int)ParseFloat(r.GetValueOrDefault("sectionsMax", ""), 1f),
                     HullWeightRatio = ParseFloat(r.GetValueOrDefault("hullWeightRatio", ""), 0f),
-                    BeamMin = ParseFloat(r.GetValueOrDefault("beamMin", ""), 0f),
-                    BeamMax = ParseFloat(r.GetValueOrDefault("beamMax", ""), 0f),
-                    DraughtMin = ParseFloat(r.GetValueOrDefault("draughtMin", ""), 0f),
-                    DraughtMax = ParseFloat(r.GetValueOrDefault("draughtMax", ""), 0f),
+                    BeamMin = ReadWithDefault("beamMin", 0f),
+                    BeamMax = ReadWithDefault("beamMax", 0f),
+                    DraughtMin = ReadWithDefault("draughtMin", 0f),
+                    DraughtMax = ReadWithDefault("draughtMax", 0f),
                     BeamDisplacementExponent = ReadExponent("beamCoef"),
                     DraughtDisplacementExponent = ReadExponent("draughtCoef"),
                     SpeedLimiter = ParseFloat(r.GetValueOrDefault("speedLimiter", ""), 32.5f),
@@ -282,6 +284,15 @@ public sealed class ShipCatalog
                     Params = PartParams.Parse(r.GetValueOrDefault("param", "")),
                     Stats = PartParams.ParseStats(r.GetValueOrDefault("stats", "")),
                 };
+
+                // An empty cell takes the value of the table's "default" row.
+                float ReadWithDefault(string column, float fallback)
+                {
+                    float value = ParseFloat(pt.GetCell(id, column) ?? "", float.NaN);
+                    if (!float.IsFinite(value))
+                        value = ParseFloat(pt.GetCell("default", column) ?? "", float.NaN);
+                    return float.IsFinite(value) ? value : fallback;
+                }
 
                 float? ReadExponent(string column)
                 {
@@ -449,7 +460,7 @@ public sealed class ShipCatalog
             }
         }
 
-        return new ShipCatalog(parts, guns, components, hullData, mounts) { GunModels = gunModels, ShipTypes = shipTypes, TorpedoTubes = tubes };
+        return new ShipCatalog(parts, guns, components, hullData, mounts) { GunModels = gunModels, ShipTypes = shipTypes, TorpedoTubes = tubes, Stats = ShipStatTable.FromGameData(data) };
     }
 
     private static (float X, float Y, float Z) ParseVec3(string raw)

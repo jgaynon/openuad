@@ -227,6 +227,8 @@ public static class CampaignFleet
             Survivability = survivability,
             Quarters = quarters,
             InCampaign = true,
+            BeamPercent = inputs.BeamAdjustment ?? 0f,
+            DraughtPercent = inputs.DraughtAdjustment ?? 0f,
         };
         return ShipDesignEvaluator.Evaluate(blueprint, catalog, data.Params);
     }

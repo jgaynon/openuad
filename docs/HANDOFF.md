@@ -44,15 +44,16 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 37538d3 | Imported ships refuel in their own ports each month: full when the port has room, 25 points when it is crowded |
 | 5ecee45 | Imported task forces burn fuel for the distance they sail and the zone they hold, against each ship's range from its type, fuel technology and size, and draw fuel at sea from their nearest home port |
 | da64528 | Imported task forces that reach a destination port dock there; forces with failed routes no longer burn fuel |
-| (this commit) | Ships in an over-full port cost up to a quarter more to keep up |
+| 33ec9aa | Ships in an over-full port cost up to a quarter more to keep up |
+| (this commit) | Engine weight follows the hull's form and its beam and draught sliders; empty slider ranges take the parts table's default row |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
-Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour, turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.916. Whole-ship price 0.998 (was 0.97).
+Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 159 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 160 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -92,15 +93,14 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Blockers
 
-- Engine weight is 0.916 of the original with a per-ship spread (0.57 to 1.22). Several unknowns overlap (speed-limit branch, per-ship flaws, an engine-weight stat), so it is not implemented.
+- Engine weight is 0.989 of the original. The rest is per ship (copies of one design differ by up to 7%, never lighter than OpenUAD), which fits an engine flaw that is not imported.
 - Campaign fuel covers imported ships only. OpenUAD's own (table-built) fleets have no fuel state, and their station-based movement has no distances. The zone radius is held at its minimum (an estimate; see the audit), ports sit at their sea area's centre, and ammunition replenishment is not modelled. The movement, refuelling and battle fuel rules themselves are recorded in the research repo's campaign parity audit.
 - Minefields on paths: no available save contains a minefield and OpenUAD has no mine laying, so there is nothing to apply or test.
 - Ammunition replenishment: OpenUAD imports no per-gun ammunition state and campaign ships spend none in battle, so there is nothing to refill.
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
-- Stern armour rows are heavier than the original's while bow rows agree; not traced.
 
 ## Recommended next three tasks
 
 1. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
 2. Give table-built fleets fuel state once their movement has distances.
-3. Trace the engine weight spread with a probe of the original's intermediate values.
+3. Import per-ship flaws (engine first) so imported designs match the original weight for weight.
