@@ -123,6 +123,10 @@ public static class CampaignFleet
                     CommissioningCrewRequired = EstimateCommissioningCrew(saved, state, catalog, data.Params),
                     MaintenanceTechFactor = MaintenanceTechnologyMultiplier(ship, data),
                     FuelTechFactor = DesignTechnologySum(ship, data, "fuel") is float fuel ? MathF.Max(0f, 1f - fuel / 100f) : null,
+                    RangeKm = type.MaxRangeKm is float maxRange && catalog.Parts.TryGetValue(saved.HullDesign, out var hull) &&
+                        DesignTechnologySum(ship, data, "fuel_eff") is float efficiency
+                        ? CampaignFuel.MaxRangeKm(maxRange, 1f + efficiency / 100f, saved.Tonnage, hull.TonnageMin, hull.TonnageMax)
+                        : null,
                     DesignCost = EvaluateDesign(saved, ship, catalog, data, technology)?.TotalCost is > 0f and var cost && float.IsFinite(cost)
                         ? cost : null,
                 } }

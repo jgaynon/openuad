@@ -32,4 +32,53 @@ public sealed partial class CampaignSimulation
             }
         }
     }
+
+    /// <summary>
+    /// Task forces at sea draw fuel from their nation's nearest held port, placed at the centre of its sea area, by
+    /// the port arithmetic scaled by <see cref="CampaignFuel.SeaModifier"/>. The port's free room is its capacity
+    /// less the weight of every ship assigned to it.
+    /// </summary>
+    private void ReplenishImportedFuelAtSea()
+    {
+        if (ImportedTaskForces.Count == 0 || ImportedPorts.Count == 0) return;
+        var centres = ImportedSeaAreas.Where(a => a.VirtualCenter is not null)
+            .ToDictionary(a => a.Id, a => a.VirtualCenter!, StringComparer.Ordinal);
+        var assigned = Nations.SelectMany(n => n.Fleet)
+            .Where(s => !s.IsSunk && s.ImportedState is { Port: not null } state &&
+                state.Status is not (SavedVesselStatus.Sunk or SavedVesselStatus.Scrapped or SavedVesselStatus.Removed))
+            .ToLookup(s => s.ImportedState!.Port!, StringComparer.Ordinal);
+        var ships = new Dictionary<string, (NationState Nation, int Index)>(StringComparer.Ordinal);
+        foreach (var nation in Nations)
+            for (int i = 0; i < nation.Fleet.Count; i++)
+                if (nation.Fleet[i].ImportedState?.VesselId is { } id) ships.TryAdd(id, (nation, i));
+        foreach (var force in ImportedTaskForces)
+        {
+            if (force.Position is not { } position ||
+                Nations.FirstOrDefault(n => n.Id == force.Nation) is not { ImportedEconomy: { } economy } owner) continue;
+            var held = Provinces.Where(p => p.ControllerId == owner.Id).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+            var nearest = ImportedPorts
+                .Where(p => p.EffectiveCapacity is int && p.ProvinceId is { } province && held.Contains(province) &&
+                    p.SeaAreaId is { } area && centres.ContainsKey(area))
+                .Select(p => (Port: p, Distance: Distance(centres[p.SeaAreaId!], position)))
+                .OrderBy(p => p.Distance).ThenBy(p => p.Port.Id, StringComparer.Ordinal).FirstOrDefault();
+            if (nearest.Port is null) continue;
+            float room = nearest.Port.EffectiveCapacity!.Value - assigned[nearest.Port.Id].Sum(PortWeight);
+            float modifier = CampaignFuel.SeaModifier(nearest.Distance, economy.TransportCapacityRatio, !owner.IsHuman, Params);
+            foreach (string id in force.VesselIds)
+            {
+                if (!ships.TryGetValue(id, out var at) || at.Nation != owner) continue;
+                var ship = owner.Fleet[at.Index];
+                if (ship.IsSunk || ship.ImportedState is not { Fuel: float fuel } state || fuel >= 100f) continue;
+                float refuelled = CampaignFuel.PortRefuel(fuel, PortWeight(ship), state.FuelTechFactor ?? 1f, room,
+                    economy.TransportCapacityRatio, !owner.IsHuman, Params, out float replenished, modifier);
+                owner.Fleet[at.Index] = ship with { ImportedState = state with { Fuel = refuelled, FuelReplenished = replenished } };
+            }
+        }
+
+        static double Distance(CampaignWorldPoint a, CampaignWorldPoint b)
+        {
+            double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
+            return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+    }
 }

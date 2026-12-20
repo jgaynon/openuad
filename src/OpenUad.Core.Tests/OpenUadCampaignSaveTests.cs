@@ -16,6 +16,10 @@ internal static class OpenUadCampaignSaveTests
         yield return ("Imported shipyard advances active work and commissions existing port assignments", ImportedShipyard);
         yield return ("Imported ships refuel in their own ports: full when the port has room, 25 points when crowded", PortRefuelling);
         yield return ("Foreign ships in a home port take room but no fuel", PortRefuellingCountsForeignShips);
+        yield return ("Imported task forces burn fuel for the distance they sail and the zone they hold", MovementFuel);
+        yield return ("Imported task forces at sea draw fuel from their nearest home port", SeaRefuelling);
+        yield return ("Sea refuelling picks the nearest held port, breaks ties by id and counts foreign ships' room", SeaRefuellingPortChoice);
+        yield return ("Fuel burn continues identically after an OpenUAD save", MovementFuelContinuation);
         yield return ("OpenUAD save rejects active battles and keeps the previous file after a failed write", FailedWrite);
         yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
         yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
@@ -182,6 +186,161 @@ internal static class OpenUadCampaignSaveTests
         // The visitor takes 10,000 t of room, leaving 1,000 t: worth 1,500 t of fuel against the 5,000 t lacking.
         Assert(player.Fleet[0].ImportedState!.Fuel == 75f && campaign.Nations[1].Fleet[0].ImportedState!.Fuel == 50f,
             $"a foreign ship takes room but no fuel: {player.Fleet[0].ImportedState!.Fuel}, {campaign.Nations[1].Fleet[0].ImportedState!.Fuel}");
+    }
+
+    private static void MovementFuel()
+    {
+        var p = new ParamStore(new Dictionary<string, string>());
+        // Range: the type's maximum times fuel efficiency, scaled from 0.8 at the hull's smallest tonnage to 1.2 at its largest.
+        Assert(CampaignFuel.MaxRangeKm(10_000f, 1f, 5_000f, 5_000f, 15_000f) == 8_000 &&
+            CampaignFuel.MaxRangeKm(10_000f, 1.1f, 10_000f, 5_000f, 15_000f) == 11_000 &&
+            CampaignFuel.MaxRangeKm(10_000f, 1f, 15_000f, 5_000f, 15_000f) == 12_000, "range from type, technology and size");
+        Assert(CampaignFuel.MaxRangeKm(10_000f, 1f, 7_000f, 7_000f, 7_000f) == 10_000, "a hull of one size takes the midpoint");
+        // A step is the distance between path points in map units times 200.375 km; across the map's seam the lower x moves 200.
+        var a = new CampaignWorldPoint(1, 0, 0);
+        Assert(Math.Abs(CampaignFuel.StepDistanceKm(a, new CampaignWorldPoint(4, 0, 4)) - 5 * 200.375) < 1e-3, "plain step");
+        Assert(Math.Abs(CampaignFuel.StepDistanceKm(new CampaignWorldPoint(-99, 0, 0), new CampaignWorldPoint(99, 0, 0)) - 2 * 200.375) < 1e-3,
+            "a step across the seam");
+        // Fuel falls by 100 x (distance + a random 0.2 to 1 of (0.3 + zone radius)) / range.
+        Assert(Math.Abs(CampaignFuel.MovementFuel(80f, 1_000f, 100f, 0, 10_000, p) - (80f - 100f * (1_000f + 0.2f * 100.3f) / 10_000f)) < 1e-4 &&
+            Math.Abs(CampaignFuel.MovementFuel(80f, 0f, 100f, 1, 10_000, p) - (80f - 100f * 100.3f / 10_000f)) < 1e-4, "the burn");
+        Assert(CampaignFuel.MovementFuel(1f, 100_000f, 100f, 1, 10_000, p) == 0f, "fuel stops at empty");
+
+        var campaign = Campaign();
+        var player = campaign.Nations.First();
+        var start = new CampaignWorldPoint(0, 0, 0);
+        var end = new CampaignWorldPoint(3, 0, 4);
+        campaign.ImportedTaskForces = new[]
+        {
+            new SavedTaskForce("moving", "a", new[] { "m" }, null, null, null, 0, start, new[] { start, end }, Array.Empty<CampaignWorldPoint>()),
+            new SavedTaskForce("holding", "a", new[] { "h" }, null, null, null, 1, end, new[] { start, end }, Array.Empty<CampaignWorldPoint>()),
+            new SavedTaskForce("docked", "a", new[] { "d" }, null, null, null, 0, start, new[] { start }, Array.Empty<CampaignWorldPoint>()),
+            new SavedTaskForce("lost", "a", new[] { "l" }, null, null, null, 0, start, new[] { start, end }, Array.Empty<CampaignWorldPoint>()) { PathInvalid = true },
+        };
+        var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+        SavedVesselState State(string id, int? range = 10_000) =>
+            new(SavedVesselStatus.AtSea, null, null, null, null, null, null) { VesselId = id, Fuel = 80f, RangeKm = range };
+        player.Fleet.Add(ship with { ImportedState = State("m") });
+        player.Fleet.Add(ship with { ImportedState = State("h") });
+        player.Fleet.Add(ship with { ImportedState = State("d") });
+        player.Fleet.Add(ship with { ImportedState = State("x") });
+        player.Fleet.Add(ship with { ImportedState = State("l") });
+        var twin = Campaign();
+        twin.ImportedTaskForces = campaign.ImportedTaskForces;
+        foreach (var s in player.Fleet) twin.Nations.First().Fleet.Add(s);
+        // An empty ship in the moving force takes no random draw: its twin campaign without it rolls the same.
+        var empty = State("e") with { Fuel = 0f };
+        campaign.ImportedTaskForces = campaign.ImportedTaskForces.Select(f => f.Id == "moving" ? f with { VesselIds = new[] { "e", "m" } } : f).ToArray();
+        player.Fleet.Add(ship with { ImportedState = empty });
+        twin.NextTurn();
+        campaign.NextTurn();
+        Assert(player.Fleet[^1].ImportedState!.Fuel == 0f && player.Fleet[0].ImportedState!.Fuel == twin.Nations.First().Fleet[0].ImportedState!.Fuel,
+            "an empty ship stays empty and takes no draw");
+        float Fuel(int i) => player.Fleet[i].ImportedState!.Fuel!.Value;
+        // 5 map units is 1,001.875 km, 10 points of a 10,000 km range; the zone adds 0.2 to 1 points.
+        Assert(Fuel(0) <= 80f - 100f * (1_001.875f + 0.2f * 100.3f) / 10_000f + 1e-4 &&
+            Fuel(0) >= 80f - 100f * (1_001.875f + 100.3f) / 10_000f - 1e-4, $"the moving force: {Fuel(0)}");
+        Assert(Fuel(1) < 80f && Fuel(1) >= 80f - 100f * 100.3f / 10_000f - 1e-4, $"a force at the end of its route still holds its zone: {Fuel(1)}");
+        Assert(Fuel(2) == 80f && Fuel(3) == 80f && Fuel(4) == 80f, "no route of two points, no force or a failed route: no burn");
+    }
+
+    private static void SeaRefuelling()
+    {
+        var p = new ParamStore(new Dictionary<string, string>());
+        // 0.25, falling from 1 beside the port to 0.1 at 100 map units, times 0.35 to 1.5 by transport capacity.
+        Assert(Math.Abs(CampaignFuel.SeaModifier(0, 1, false, p) - 0.375f) < 1e-6 &&
+            Math.Abs(CampaignFuel.SeaModifier(50, 0, false, p) - 0.25f * 0.55f * 0.35f) < 1e-6 &&
+            Math.Abs(CampaignFuel.SeaModifier(500, 1, true, p) - 0.25f * 1.66f * 0.1f * 1.5f) < 1e-6, "sea modifier");
+        // Scaled supply fills the ship if it covers the need; otherwise the 25-point step is scaled too.
+        // The supply is capped at a full load before scaling, so at 0.375 a ship lacking more than 37.5% cannot fill.
+        Assert(CampaignFuel.PortRefuel(70, 10_000f, 1f, 20_000f, 1, false, p, out _, 0.375f) == 100f &&
+            CampaignFuel.PortRefuel(50, 10_000f, 1f, 20_000f, 1, false, p, out _, 0.375f) == 50f + 25f * 0.375f &&
+            CampaignFuel.PortRefuel(70, 10_000f, 1f, 4_000f, 1, false, p, out _, 0.375f) == 70f + 25f * 0.375f,
+            "0.375 of a full load covers 3,000 t but not 5,000; 4,000 t of room gives only 2,250");
+
+        foreach (var (capacity, near) in new[] { (100_000, true), (100, false) })
+        {
+            var campaign = Campaign();
+            var player = campaign.Nations.First();
+            player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+            var here = new CampaignWorldPoint(near ? 0 : 150, 0, 0);
+            campaign.ImportedSeaAreas = new[] { new SavedSeaArea("sea", new CampaignWorldPoint(0, 0, 0), new[] { "port" }) };
+            campaign.ImportedPorts = new[] { new SavedPort("port", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = capacity, SeaAreaId = "sea" } };
+            campaign.ImportedTaskForces = new[]
+                { new SavedTaskForce("tf", "a", new[] { "s" }, null, null, null, 0, here, new[] { here }, Array.Empty<CampaignWorldPoint>()) };
+            var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+            player.Fleet.Add(ship with { ImportedState = new SavedVesselState(SavedVesselStatus.AtSea, null, null, null, null, null, null)
+                { VesselId = "s", Fuel = 70f, ConstructionDisplacement = 10_000f } });
+            campaign.NextTurn();
+            float fuel = player.Fleet[0].ImportedState!.Fuel!.Value;
+            // Far away with no room: 0.25 x 0.1 x 1.5 = 0.0375 of the 25-point step.
+            float expected = near ? 100f : 70f + 25f * 0.0375f;
+            Assert(Math.Abs(fuel - expected) < 1e-4, $"{(near ? "beside a roomy port" : "far from a full one")}: {fuel}");
+        }
+    }
+
+    private static void SeaRefuellingPortChoice()
+    {
+        var campaign = Campaign();
+        var player = campaign.Nations.First();
+        player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+        campaign.Provinces.Add(new ProvinceState("far", "b", 1000));
+        campaign.ImportedSeaAreas = new[]
+        {
+            new SavedSeaArea("here", new CampaignWorldPoint(0, 0, 0), new[] { "far" }),
+            new SavedSeaArea("there", new CampaignWorldPoint(10, 0, 0), new[] { "port" }),
+        };
+        campaign.ImportedPorts = new[]
+        {
+            new SavedPort("abroad", "far", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 1_000_000, SeaAreaId = "here" },
+            new SavedPort("small", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 1_000_000, SeaAreaId = "there" },
+            new SavedPort("big", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 100_000, SeaAreaId = "there" },
+        };
+        var here = new CampaignWorldPoint(0, 0, 0);
+        campaign.ImportedTaskForces = new[]
+            { new SavedTaskForce("tf", "a", new[] { "s" }, null, null, null, 0, here, new[] { here }, Array.Empty<CampaignWorldPoint>()) };
+        var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+        player.Fleet.Add(ship with { ImportedState = new SavedVesselState(SavedVesselStatus.AtSea, null, null, null, null, null, null)
+            { VesselId = "s", Fuel = 70f, ConstructionDisplacement = 10_000f } });
+        campaign.Nations[1].Fleet.Add(ship with { ImportedState = new SavedVesselState(SavedVesselStatus.InPort, null, null, null, "big", null, null)
+            { VesselId = "v", ConstructionDisplacement = 99_000f } });
+        campaign.NextTurn();
+        // The closer port is not held; of the two held ports 10 units off, "big" comes first by id. A visitor leaves it
+        // 1,000 t of room, worth 1,500 t, of which 0.25 x 0.91 x 1.5 reaches the force: short of the 3,000 t lacking.
+        float modifier = 0.25f * 0.91f * 1.5f;
+        float fuel = player.Fleet[0].ImportedState!.Fuel!.Value;
+        Assert(Math.Abs(fuel - (70f + 25f * modifier)) < 1e-4, $"nearest held port by id, with the visitor's room: {fuel}");
+    }
+
+    private static void MovementFuelContinuation()
+    {
+        CampaignSimulation Build()
+        {
+            var campaign = Campaign();
+            var points = new[] { new CampaignWorldPoint(0, 0, 0), new CampaignWorldPoint(3, 0, 4), new CampaignWorldPoint(6, 0, 8) };
+            campaign.ImportedTaskForces = new[]
+                { new SavedTaskForce("tf", "a", new[] { "s", "t" }, null, null, null, 0, points[0], points, Array.Empty<CampaignWorldPoint>()) };
+            var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+            foreach (string id in new[] { "s", "t" })
+                campaign.Nations.First().Fleet.Add(ship with { ImportedState = new SavedVesselState(SavedVesselStatus.AtSea,
+                    null, null, null, null, null, null) { VesselId = id, Fuel = 90f, RangeKm = 9_000 } });
+            return campaign;
+        }
+        float[] Fuels(CampaignSimulation c) => c.Nations.First().Fleet.Select(f => f.ImportedState!.Fuel!.Value).ToArray();
+        var straight = Build();
+        straight.NextTurn();
+        straight.NextTurn();
+        var saved = Build();
+        saved.NextTurn();
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "burn.openuad");
+        OpenUadCampaignSave.Write(path, saved);
+        var resumed = OpenUadCampaignSave.Read(path, saved.Params, null);
+        Assert(resumed.Nations.First().Fleet.All(f => f.ImportedState!.RangeKm == 9_000), "range survives a save");
+        resumed.NextTurn();
+        Assert(Fuels(straight).SequenceEqual(Fuels(resumed)) && Fuels(straight).All(f => f < 80f) &&
+            Fuels(straight)[0] != Fuels(straight)[1],
+            $"same burn after reload: {string.Join(",", Fuels(straight))} vs {string.Join(",", Fuels(resumed))}");
     }
 
     private static void ArmyAllocation()

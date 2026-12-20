@@ -93,6 +93,8 @@ public sealed record SavedVesselState(SavedVesselStatus Status, string? TaskForc
     public float? FuelReplenished { get; init; }
     /// <summary>The design's fuel technology factor: 1 less a hundredth of its fuel technology effects.</summary>
     public float? FuelTechFactor { get; init; }
+    /// <summary>The ship's range in km for fuel use, from its type, fuel efficiency and size.</summary>
+    public int? RangeKm { get; init; }
     public float? AmmunitionReplenished { get; init; }
     public float? ConstructionDisplacement { get; init; }
     public float ConstructionFlawPercent { get; init; }

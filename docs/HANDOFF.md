@@ -41,7 +41,8 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 4027558 | New campaigns take each nation's starting government and main party into income and naval share, net out the army's allocation, and draw the original's random budget setting; yearly income matches the original's 1900 start exactly, cash within 6% |
 | 19abc66 | New campaigns' starting cash varies by up to the original's randomness, seeded from the campaign |
 | 4b9eb52 | New campaigns forecast a year of wealth growth on the state budget from government, budget size and start decade; the monthly naval budget against the original's 1900 start moved from 0.84–0.97 to 0.92–0.99 |
-| (this commit) | Imported ships refuel in their own ports each month: full when the port has room, 25 points when it is crowded |
+| 37538d3 | Imported ships refuel in their own ports each month: full when the port has room, 25 points when it is crowded |
+| (this commit) | Imported task forces burn fuel for the distance they sail and the zone they hold, against each ship's range from its type, fuel technology and size, and draw fuel at sea from their nearest home port |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -49,7 +50,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 153 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 157 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -83,17 +84,18 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 - Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station. Line formation is not modelled.
 
+- Movement fuel holds each force's zone radius at its minimum; the original's power-projection widening is estimated to add only a few km with the shipped scaling. Ports are placed at their sea area's centre for refuelling at sea.
 - New-campaign wealth growth uses the original's desired growth at the start (cycle at its midpoint, no oil, war or revolution). The original's saved starting rate is lower and set elsewhere; that seed is not traced.
 - The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
 
 - Engine weight is 0.916 of the original with a per-ship spread (0.57 to 1.22). Several unknowns overlap (speed-limit branch, per-ship flaws, an engine-weight stat), so it is not implemented.
-- Movement fuel use is blocked: each ship's range uses a per-ship-type maximum range that the original sets at run time and that is not traced. Power projection's role branch is also open. Port refuelling for imported ships is in; refuelling at sea and OpenUAD's own ships' fuel are not. The movement, refuelling and battle fuel rules themselves are recorded in the research repo's campaign parity audit.
+- Campaign fuel covers imported ships only. OpenUAD's own (table-built) fleets have no fuel state, and their station-based movement has no distances. The zone radius is held at its minimum (an estimate; see the audit), ports sit at their sea area's centre, and ammunition replenishment is not modelled. The movement, refuelling and battle fuel rules themselves are recorded in the research repo's campaign parity audit.
 - Stern armour rows are heavier than the original's while bow rows agree; not traced.
 
 ## Recommended next three tasks
 
-1. Campaign fuel: trace the ship type's run-time maximum range, then movement fuel use and refuelling at sea (rules in the campaign parity audit).
-2. Campaign fleet movement: route recalculation, arrival and minefields on the path.
+1. Campaign fleet movement for imported forces: route recalculation, arrival and minefields on the path, then battle fuel and ammunition replenishment.
+2. Give table-built fleets fuel state once their movement has distances.
 3. Trace the engine weight spread with a probe of the original's intermediate values.

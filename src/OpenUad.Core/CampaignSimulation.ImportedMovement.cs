@@ -5,6 +5,7 @@ public sealed partial class CampaignSimulation
     private void AdvanceImportedTaskForcePaths()
     {
         if (ImportedTaskForces.Count == 0) return;
+        var previous = ImportedTaskForces.ToArray();
         var forces = new SavedTaskForce[ImportedTaskForces.Count];
         for (int i = 0; i < forces.Length; i++)
         {
@@ -17,5 +18,39 @@ public sealed partial class CampaignSimulation
                 : force;
         }
         ImportedTaskForces = forces;
+        BurnImportedTaskForceFuel(ImportedTaskForces, previous);
+        ReplenishImportedFuelAtSea();
+    }
+
+    /// <summary>
+    /// Every moving force with a route of two or more points burns fuel for the step it sailed (none if it held) and for
+    /// its zone. The zone radius is taken at <c>denial_zone_radius_min</c> (fallback 100): the original widens it with
+    /// the force's power projection, which the shipped scaling keeps within a few km of the minimum.
+    /// </summary>
+    private void BurnImportedTaskForceFuel(IReadOnlyList<SavedTaskForce> forces, SavedTaskForce[] previous)
+    {
+        double zoneRadius = Params.GetFloat("denial_zone_radius_min", 100f);
+        var ships = new Dictionary<string, (NationState Nation, int Index)>(StringComparer.Ordinal);
+        foreach (var nation in Nations)
+            for (int i = 0; i < nation.Fleet.Count; i++)
+                if (nation.Fleet[i].ImportedState?.VesselId is { } id) ships.TryAdd(id, (nation, i));
+        for (int f = 0; f < forces.Count; f++)
+        {
+            var force = forces[f];
+            // As with advancing, a force whose route failed or that waits on a battle does not move this turn.
+            if (force.Path.Count < 2 || force.PathInvalid || force.PendingBattleTurn == CurrentTurn) continue;
+            double distance = force.PathIndex != previous[f].PathIndex && force.PathIndex > 0
+                ? CampaignFuel.StepDistanceKm(force.Path[force.PathIndex - 1], force.Path[force.PathIndex]) : 0;
+            foreach (string id in force.VesselIds)
+            {
+                if (!ships.TryGetValue(id, out var at)) continue;
+                var ship = at.Nation.Fleet[at.Index];
+                if (ship.IsSunk || ship.ImportedState is not { Fuel: float fuel, RangeKm: int range } state || range <= 0 ||
+                    fuel <= 0f) continue;
+                double roll = NextCampaignInt(1_000_001) / 1_000_000.0;
+                at.Nation.Fleet[at.Index] = ship with { ImportedState = state with
+                    { Fuel = CampaignFuel.MovementFuel(fuel, distance, zoneRadius, roll, range, Params) } };
+            }
+        }
     }
 }

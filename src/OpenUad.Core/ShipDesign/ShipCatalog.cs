@@ -105,6 +105,8 @@ public sealed record ShipTypeSpec(
 {
     /// <summary>Scales gun damage this type of ship receives.</summary>
     public float GunDamageTaken { get; init; } = 1f;
+    /// <summary>The type's campaign range in km before technology and size (the <c>max_range</c> mark), if given.</summary>
+    public float? MaxRangeKm { get; init; }
     /// <summary>Scales torpedo damage this type of ship receives.</summary>
     public float TorpedoDamageTaken { get; init; } = 1f;
     /// <summary>Ships of this type can lay a smoke screen (the type's <c>smoke</c> param).</summary>
@@ -428,6 +430,7 @@ public sealed class ShipCatalog
                     CanLaySmoke = PartParams.Parse(r.GetValueOrDefault("param", "")).Tags.Contains("smoke"),
                     MainFrom = Col("mainFrom", 0f),
                     MainTo = Col("mainTo", 99f),
+                    MaxRangeKm = marks.TryGetValue("max_range", out float maxRange) && maxRange > 0f ? maxRange : null,
                 };
             }
         }
