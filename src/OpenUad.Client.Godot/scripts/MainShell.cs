@@ -22,6 +22,7 @@ public partial class MainShell : Control
     private CampaignSimulation _sim = null!;
     private ShipCatalog _shipCatalog = null!;
     private LoadedGameData? _gameData;
+    private IReadOnlyList<CrewTrainingLevel>? _trainingLevels;
     private ShipStatTable? _shipStats;
     private BattleView? _battle;
     private UnityAssetsReader? _assetsReader;
@@ -963,14 +964,25 @@ public partial class MainShell : Control
             "Top speed: " + Value($"{bp.DesignSpeedKnots:F1} kn"),
             "Engine: " + Value($"{res.RequiredHorsepower:N0} hp"),
             "Armor: " + Value($"belt {bp.Armor.BeltInches:F1}\", deck {bp.Armor.DeckInches:F1}\", turrets {bp.Armor.TurretInches:F1}\", barbettes {bp.Armor.BarbetteInches:F1}\""),
-            "Crew: " + Value($"{res.TotalCrew:N0}"),
             "",
             "[b]Weights[/b]",
             $"Hull {Value($"{res.HullWeightTons:N0} t")} · Armor {Value($"{res.ArmorWeightTons:N0} t")}",
             $"Engines {Value($"{res.PropulsionWeightTons:N0} t")} · Parts {Value($"{res.PartsWeightTons:N0} t")}",
             $"Mines and charges {Value($"{res.ComponentsWeightTons:N0} t")} · Crew {Value($"{res.CrewWeightTons:N0} t")}",
             "Remaining: " + Value($"{res.RemainingTonnage:+#,##0;-#,##0;0} t"),
+            "",
+            "[b]Crew Info[/b]",
+            "Complement: " + Value($"{res.TotalCrew:N0}"),
         };
+        // A new design's crew starts at the least trained level, as in the original's constructor.
+        _trainingLevels ??= _gameData is null ? Array.Empty<CrewTrainingLevel>() : CrewTrainingLevel.FromGameData(_gameData);
+        if (_trainingLevels.Count > 0)
+        {
+            var level = _trainingLevels[0];
+            lines.Add("Training Level: " + Value(level.Name));
+            lines.Add($"Accuracy {Value(CrewTrainingLevel.Percent(level.Accuracy))} · Aiming {Value(CrewTrainingLevel.Percent(level.Aiming))}");
+            lines.Add($"Reload Time {Value(CrewTrainingLevel.Percent(level.Reload))} · Damage Control {Value(CrewTrainingLevel.Percent(level.DamageControl))}");
+        }
         if (res.Issues.Count > 0)
         {
             lines.Add("");

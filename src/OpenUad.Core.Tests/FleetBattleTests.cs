@@ -27,6 +27,7 @@ internal static class FleetBattleTests
         yield return ("Without the historical AI, computer nations take random personalities among those marked random", RandomPersonalities);
         yield return ("A new campaign may start in any decade as any enabled major power", NewCampaignChoices);
         yield return ("A nation's designs list each plan among its ships afloat and on order once", NationDesigns);
+        yield return ("Crew training levels come from the table, least trained first", TrainingLevels);
         yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
         yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
         yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
@@ -294,6 +295,20 @@ internal static class FleetBattleTests
         Assert(other.NextTurn().Battles.Count == 0, "an empty type table brings no battles");
         other.BattleTypes = null;
         Assert(other.NextTurn().Battles.Count == 1, "without battle types every meeting is fought");
+    }
+
+    private static void TrainingLevels()
+    {
+        // Invented rows, with a description line above the header as the game's tables have, and a blank value.
+        var table = UadCsvParser.ParseVanilla("crewTrainingLevels",
+            "id,note,,,\n@name,Accuracy,Aiming,Reload,DamageControl\ndefault,1,1,1,1\nRaw,0.8,0.7,1.2,\nSharp,1.25,1.5,0.75,1.5\n".Select(c => (byte)c).ToArray(), "crew");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["crewTrainingLevels"] = table },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var levels = CrewTrainingLevel.FromGameData(data);
+        Assert(levels.SequenceEqual(new[] { new CrewTrainingLevel("Raw", 0.8f, 0.7f, 1.2f, 1f), new CrewTrainingLevel("Sharp", 1.25f, 1.5f, 0.75f, 1.5f) }),
+            $"the rows in order without the default, a blank counting as 1: {string.Join(";", levels)}");
+        Assert(CrewTrainingLevel.Percent(0.85f) == "-15.0%" && CrewTrainingLevel.Percent(1.15f) == "+15.0%" && CrewTrainingLevel.Percent(1f) == "0.0%",
+            "modifiers read as percentage changes");
     }
 
     private static void NationDesigns()

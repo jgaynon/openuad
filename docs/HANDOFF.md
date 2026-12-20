@@ -89,16 +89,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 89d09bb | Constructor Overview panel: the design's figures (displacement, cost, build time, speed, engine, armour, crew, weights, design issues) move from the left column into a panel over the right of the view, names in white and values in light blue as in the original |
 | 43b9ea9 | Constructor Sections panel: under the Overview, the design's thirty sections on its measured side and deck outlines, as the battle damage map draws them; both maps now outline each section |
 | 81686d8 | Constructor Designs panel: the player's designs (one entry per plan among ships afloat and on order, with a count) over the top left of the view; choosing one loads its hull, tonnage, speed, armour and characteristics. `--load-design N` loads one at launch |
+| (this commit) | Constructor Crew Info: the Overview panel shows the design's complement, its training level (a new design starts at the least trained level in `crewTrainingLevels`) and that level's accuracy, aiming, reload and damage-control changes |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 194 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 195 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 203 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 204 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -135,6 +136,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `battle-damage-silhouette.png`: the damage map on side and top hull outlines.
 - `battle-gun-cards.png` against `vanilla-battle.png`: the new gun cards under the damage map.
 - `division-follow.png`: a campaign battle after the follow order (light divisions start astern of the flagship's division when they roll it).
+- `openuad-constructor-crew.png`: the Crew Info section under the constructor's weights.
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
 
 ## Decisions
@@ -183,5 +185,5 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Recommended next three tasks
 
 1. More battle types: convoys (merchant ships to protect or sink) and the objectives (`sink_tonnage`, `protect`, `kill`) that decide who wins a typed battle.
-2. Constructor crew info: vanilla shows the design's complement, training level, crew skills and battle-station manning beside the ship.
+2. Crew training in the campaign: crews start at the least trained level and improve with time at sea and battles; apply each ship's level to its gunnery, reload and damage control in battle.
 3. Starting fleets by year and nation: a new campaign gives every side the same six earliest hulls; vanilla starts each navy with its historical ships for the year.
