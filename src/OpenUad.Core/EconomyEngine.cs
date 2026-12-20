@@ -81,6 +81,10 @@ public static class EconomyEngine
             double transportGrowth = Lerp(-0.002, 0.0017, forecast.TransportCapacityRatio);
             baseMonthly *= Math.Pow(1 + forecast.WealthGrowth * growthModifier + transportGrowth, 12);
         }
+        else if (nation.ImportedEconomy is null && nation.WealthGrowthForecast is double growth)
+        {
+            baseMonthly *= Math.Pow(1 + growth, 12);
+        }
         // The army's estimated allocation comes out of the state budget before the navy takes its share.
         baseMonthly -= nation.ImportedAnnualArmyBudget / 12 * navalShare;
         double effectiveBudget = nation.IsHuman ? baseMonthly : baseMonthly * Math.Max(0f, aiIncomeMultiplier);

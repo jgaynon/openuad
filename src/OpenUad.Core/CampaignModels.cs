@@ -85,6 +85,8 @@ public sealed class NationState
     public SavedEconomyInputs? ImportedEconomy { get; set; }
     public double? ImportedAnnualIncomeEstimate { get; set; }
     public double? ImportedNavalShareEstimate { get; set; }
+    /// <summary>A new campaign's monthly wealth growth, applied as a year of growth to the state budget.</summary>
+    public double? WealthGrowthForecast { get; set; }
     public double ImportedAnnualArmyBudget { get; set; }
     public float? ImportedConstructionCapacity { get; set; }
 

@@ -40,6 +40,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 2c05fac | New campaigns take the original's yearly income formula (base income by start decade plus province development); 1900 Britain starts with 1.21 billion against the original's 1.29 |
 | 4027558 | New campaigns take each nation's starting government and main party into income and naval share, net out the army's allocation, and draw the original's random budget setting; yearly income matches the original's 1900 start exactly, cash within 6% |
 | 19abc66 | New campaigns' starting cash varies by up to the original's randomness, seeded from the campaign |
+| (this commit) | New campaigns forecast a year of wealth growth on the state budget from government, budget size and start decade; the monthly naval budget against the original's 1900 start moved from 0.84–0.97 to 0.92–0.99 |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -47,7 +48,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 150 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 151 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -81,16 +82,17 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 - Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station. Line formation is not modelled.
 
+- New-campaign wealth growth uses the original's desired growth at the start (cycle at its midpoint, no oil, war or revolution). The original's saved starting rate is lower and set elsewhere; that seed is not traced.
 - The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
 
 - Engine weight is 0.916 of the original with a per-ship spread (0.57 to 1.22). Several unknowns overlap (speed-limit branch, per-ship flaws, an engine-weight stat), so it is not implemented.
-- Campaign fuel for OpenUAD's own ships needs per-ship fuel state, each ship's range with stat effects and the original's power projection, whose firepower and recon inputs are not traced yet. The movement, refuelling and battle fuel rules themselves are recorded in the research repo's campaign parity audit.
+- Campaign fuel for OpenUAD's own ships needs per-ship fuel state, each ship's range with stat effects and the original's power projection, whose firepower and recon inputs are now recorded but whose hull field and role branch are not. The movement, refuelling and battle fuel rules themselves are recorded in the research repo's campaign parity audit.
 - Stern armour rows are heavier than the original's while bow rows agree; not traced.
 
 ## Recommended next three tasks
 
-1. Campaign fuel: add fuel state to campaign ships, then movement use, port and sea refuelling (rules in the campaign parity audit). Trace firepower and recon for power projection first.
+1. Campaign fuel: add fuel state to campaign ships, then movement use, port and sea refuelling (rules in the campaign parity audit). Power projection still needs its hull field and role branch.
 2. Campaign fleet movement: route recalculation, arrival and minefields on the path.
 3. Trace the engine weight spread with a probe of the original's intermediate values.

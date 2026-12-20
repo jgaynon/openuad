@@ -79,6 +79,27 @@ public static class CampaignFactory
         stateBudget * Math.Max(0f, parameters.GetFloat("cash_start_part", 0.05f)) *
         Math.Max(0, 1 + Math.Clamp(roll, -1, 1) * parameters.GetFloat("cash_start_randomness", 0.3f));
 
+    /// <summary>
+    /// A new nation's desired yearly-rate wealth growth per month at the campaign start: <c>wealth_growth</c>
+    /// (fallback 0.01) times a random factor of 0.7 to 1.3 (<paramref name="roll"/> from -1 to 1), the government's
+    /// GDP modifier and a factor falling linearly from 1 at no budget to 0.4 at a 5e12 state budget, plus the
+    /// nation's starting-year growth term for the decade counted from 1890. The economic cycle is at its midpoint
+    /// at the start; nobody is at war or in revolution, and oil is not modelled.
+    /// </summary>
+    public static double StartingWealthGrowth(double stateBudget, double gdpGrowthModifier,
+        IReadOnlyList<string> growthByDecade, int startYear, double roll, ParamStore parameters)
+    {
+        double random = 1 + Math.Clamp(roll, -1, 1) * 0.3;
+        double budgetFactor = 1 - 0.6 * Math.Clamp(stateBudget / 5e12, 0, 1);
+        double yearTerm = 0;
+        if (growthByDecade.Count > 0)
+        {
+            int decade = Math.Clamp((startYear - 1890) / 10, 0, growthByDecade.Count - 1);
+            yearTerm = ParseDouble(growthByDecade[decade], 0);
+        }
+        return parameters.GetFloat("wealth_growth", 0.01f) * random * gdpGrowthModifier * budgetFactor + yearTerm;
+    }
+
     public static CampaignSimulation CreateFromData(
         LoadedGameData data,
         int startYear,
@@ -179,6 +200,7 @@ public static class CampaignFactory
         }
 
         var budgetRandom = new Random(seed);
+        var growthRandom = new Random(unchecked(seed * 17 + 3));
         foreach (var nation in sim.Nations)
         {
             var row = playersTable!.Rows[nation.Id];
@@ -197,6 +219,10 @@ public static class CampaignFactory
             int budgetBase = budgetRandom.Next(-3, 4);
             nation.ImportedNavalShareEstimate = Math.Clamp((1 + budgetBase * data.Params.GetFloat("budget_mod_mult", 0.1f)) *
                 data.Params.GetFloat("naval_budget_percent", 5f) * Modifier(nation.Id, "NavalBudgetMod"), 0.1, 100) / 100;
+            string growthList = row.GetValueOrDefault("startingyear_growth_mod", "");
+            nation.WealthGrowthForecast = StartingWealthGrowth(nation.StateBudget, Modifier(nation.Id, "GDPGrowthMod"),
+                string.IsNullOrWhiteSpace(growthList) ? Array.Empty<string>() : growthList.Split(','), startYear,
+                growthRandom.NextDouble() * 2 - 1, data.Params);
         }
 
         var cashRandom = new Random(unchecked(seed * 31 + 7));

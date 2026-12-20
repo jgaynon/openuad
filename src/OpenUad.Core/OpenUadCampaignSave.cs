@@ -217,7 +217,7 @@ public static class OpenUadCampaignSave
         ShipyardOrder[]? Shipyard = null, bool IsMajorPower = true, int ResearchTypeCount = 0,
         SavedEconomyInputs? ImportedEconomy = null, double? ImportedAnnualIncomeEstimate = null,
         double? ImportedNavalShareEstimate = null, bool UsesSavedResearchQueue = false,
-        double ImportedAnnualArmyBudget = 0, float? ImportedConstructionCapacity = null)
+        double ImportedAnnualArmyBudget = 0, float? ImportedConstructionCapacity = null, double? WealthGrowthForecast = null)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -227,7 +227,7 @@ public static class OpenUadCampaignSave
             nation.PriorityTechTypes.ToArray(), nation.TechModifiers, nation.Technologies.ToArray(), nation.Fleet.ToArray(),
             nation.Shipyard.ToArray(), nation.IsMajorPower, nation.ResearchTypeCount, nation.ImportedEconomy,
             nation.ImportedAnnualIncomeEstimate, nation.ImportedNavalShareEstimate, nation.UsesSavedResearchQueue,
-            nation.ImportedAnnualArmyBudget, nation.ImportedConstructionCapacity);
+            nation.ImportedAnnualArmyBudget, nation.ImportedConstructionCapacity, nation.WealthGrowthForecast);
 
         internal NationState Restore()
         {
@@ -241,6 +241,7 @@ public static class OpenUadCampaignSave
                 ImportedNavalShareEstimate = ImportedNavalShareEstimate,
                 ImportedAnnualArmyBudget = ImportedAnnualArmyBudget,
                 ImportedConstructionCapacity = ImportedConstructionCapacity,
+                WealthGrowthForecast = WealthGrowthForecast,
                 TrainingBudgetPercent = TrainingBudgetPercent, ShipyardBudgetPercent = ShipyardBudgetPercent,
                 TransportCapacity = TransportCapacity, Unrest = Unrest,
                 ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,

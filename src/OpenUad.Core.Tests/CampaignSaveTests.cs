@@ -27,6 +27,7 @@ internal static class CampaignSaveTests
         yield return ("Vanilla province import uses the table base and saved growth and losses", ProvincePopulation);
         yield return ("A minor ally adds a tenth of its province income to the major's budget", MinorAllyIncome);
         yield return ("New campaigns take each nation's starting government into income, army and naval share", NewCampaignGovernment);
+        yield return ("New campaigns forecast each nation's wealth growth from its government, budget and starting year", NewCampaignWealthGrowth);
         yield return ("A real campaign save decodes into campaign state and ranks like ours", RealSave);
     }
 
@@ -328,7 +329,8 @@ internal static class CampaignSaveTests
         Assert(Math.Abs(N("b").ImportedAnnualArmyBudget - bArmy) < 1e-6 * bArmy, $"b's army: {N("b").ImportedAnnualArmyBudget} vs {bArmy}");
         double share = N("a").ImportedNavalShareEstimate!.Value;
         double monthly = EconomyEngine.ComputeMonthlyBreakdown(N("a"), data.Params).MonthlyBudget;
-        Assert(Math.Abs(monthly - (3000 - 1650) / 12.0 * share) < 1e-6, $"the human's monthly budget nets out the army: {monthly}");
+        double growth = Math.Pow(1 + N("a").WealthGrowthForecast!.Value, 12);
+        Assert(Math.Abs(monthly - (3000 * growth - 1650) / 12.0 * share) < 1e-6, $"the human's monthly budget nets out the army: {monthly}");
 
         // An imported save whose nation records carry no economy inputs keeps the plain share and no army estimate.
         var fields = new object?[35];
@@ -344,7 +346,8 @@ internal static class CampaignSaveTests
         var absent = importedSim.Nations.Single(n => n.Id == "b");
         Assert(absent.Cash > 0 && Math.Abs(absent.Cash - absent.StateBudget * 0.05) <= 0.3 * absent.StateBudget * 0.05 + 1e-6,
             $"a nation missing from the save keeps a generated starting cash: {absent.Cash}");
-        Assert(imported.ImportedNavalShareEstimate is null && imported.ImportedAnnualArmyBudget == 0,
+        Assert(absent.WealthGrowthForecast is null, "nor does a nation missing from the save take a wealth-growth forecast");
+        Assert(imported.ImportedNavalShareEstimate is null && imported.ImportedAnnualArmyBudget == 0 && imported.WealthGrowthForecast is null,
             "an import without economy inputs does not take the new-game estimates");
         Assert(Math.Abs(imported.StateBudget - 2 * 1000) < 1e-6, $"nor the new-game government's income: {imported.StateBudget}");
         Assert(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(imported, data.Params).MonthlyBudget - 2000 / 12.0 * 0.04) < 1e-6,
@@ -367,6 +370,60 @@ internal static class CampaignSaveTests
             bases.Add((long)Math.Round((n.ImportedNavalShareEstimate!.Value / 0.04 - 1) / 0.1));
         }
         Assert(bases.SetEquals(new long[] { -3, -2, -1, 0, 1, 2, 3 }), $"budget bases span -3 to 3: {string.Join(",", bases.OrderBy(b => b))}");
+    }
+
+    private static void NewCampaignWealthGrowth()
+    {
+        var p = new ParamStore(new Dictionary<string, string>());
+        string[] byDecade = { "0.001", " 0.002", "0.003" };
+        // Desired growth: wealth_growth 1% times a random 0.7 to 1.3, the GDP modifier and a factor falling from 1 at
+        // no budget to 0.4 at 5e12, plus the starting-year term chosen by decade from 1890.
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1890, 0, p) - (0.01 + 0.001)) < 1e-9, "1890: the first decade");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1880, 0, p) - 0.011) < 1e-9, "before 1890: still the first");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1899, 0, p) - 0.011) < 1e-9, "1899: still the first");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1900, 0, p) - 0.012) < 1e-9, "1900: the second");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1909, 0, p) - 0.012) < 1e-9, "1909: the second");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1930, 0, p) - 0.013) < 1e-9, "past the list: the last");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(2.5e12, 2, byDecade, 1890, 0, p) - (0.01 * 2 * 0.7 + 0.001)) < 1e-9, "budget and government");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(1e13, 1, byDecade, 1890, 0, p) - (0.004 + 0.001)) < 1e-9, "the budget factor stops at 0.4");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1890, 1, p) - (0.013 + 0.001)) < 1e-9 &&
+            Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, byDecade, 1890, -5, p) - (0.007 + 0.001)) < 1e-9, "the roll moves 30% either way, clamped");
+        Assert(Math.Abs(CampaignFactory.StartingWealthGrowth(0, 1, Array.Empty<string>(), 1890, 0,
+            new ParamStore(new Dictionary<string, string> { ["wealth_growth"] = "0.02" })) - 0.02) < 1e-9, "no starting-year list, and the parameter");
+
+        var players = UadCsvParser.ParseVanilla("players", System.Text.Encoding.UTF8.GetBytes(
+            "@name,nameUi,type,nation_base_income,governmentTypeOnYear,yearForGovernmentType,percentParty,startingyear_growth_mod\n" +
+            "a,Monarchy,major,1000,AbsoluteMonarchy,1890,\"1,1,1,1,1\",\"0.001, 0.002\"\n" +
+            "b,Plain,major,1000,,,,\n"), "synthetic players");
+        var governments = UadCsvParser.ParseVanilla("governmentMod",
+            "@name,GDPGrowthMod\nAbsoluteMonarchy,0.5\n"u8.ToArray(), "synthetic governments");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["players"] = players, ["governmentMod"] = governments },
+            p, Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var sim = CampaignFactory.CreateFromData(data, 1900, "a", seed: 9);
+        var roll = new Random(unchecked(9 * 17 + 3));
+        foreach (var (id, gdp, decade) in new[] { ("a", 0.5, 0.002), ("b", 1.0, 0.0) })
+        {
+            var nation = sim.Nations.Single(n => n.Id == id);
+            double expected = CampaignFactory.StartingWealthGrowth(nation.StateBudget, gdp,
+                id == "a" ? new[] { "0.001", "0.002" } : Array.Empty<string>(), 1900, roll.NextDouble() * 2 - 1, p);
+            Assert(nation.WealthGrowthForecast is double g && Math.Abs(g - expected) < 1e-12 && Math.Abs(g - decade) > 0.003,
+                $"{id}: forecast {nation.WealthGrowthForecast} vs {expected}");
+            double monthly = EconomyEngine.ComputeMonthlyBreakdown(nation, p).MonthlyBudget;
+            double share = nation.ImportedNavalShareEstimate!.Value;
+            double grown = (nation.StateBudget * Math.Pow(1 + expected, 12) - nation.ImportedAnnualArmyBudget) / 12 * share;
+            Assert(nation.ImportedAnnualArmyBudget < nation.StateBudget && Math.Abs(monthly - grown) < 1e-9 * Math.Abs(grown), $"{id}: a year of growth on the budget");
+        }
+
+        var folder = Directory.CreateTempSubdirectory("openuad-wealth-");
+        try
+        {
+            string path = Path.Combine(folder.FullName, "wealth.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            Assert(loaded.Nations.Single(n => n.Id == "a").WealthGrowthForecast == sim.Nations.Single(n => n.Id == "a").WealthGrowthForecast,
+                "the forecast survives a save");
+        }
+        finally { folder.Delete(true); }
     }
 
     private static void MinorAllyIncome()
