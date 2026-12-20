@@ -85,11 +85,12 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Blockers
 
-- Smoke runs one screen per side; the original works per division, which OpenUAD does not model yet.
 - Engine weight is 0.916 of the original with a per-ship spread (0.57 to 1.22). Several unknowns overlap (speed-limit branch, per-ship flaws, an engine-weight stat), so it is not implemented.
+- Campaign fuel for OpenUAD's own ships needs per-ship fuel state, each ship's range with stat effects and the original's power projection, whose firepower and recon inputs are not traced yet. The movement, refuelling and battle fuel rules themselves are recorded in the research repo's campaign parity audit.
+- Stern armour rows are heavier than the original's while bow rows agree; not traced.
 
 ## Recommended next three tasks
 
-1. Divisions in battle (formations, and smoke per division), the largest remaining battle gap in the research repo's parity backlog (`ROADMAP.md`).
-2. Campaign fleet movement: route recalculation, arrival, fuel and mines.
+1. Campaign fuel: add fuel state to campaign ships, then movement use, port and sea refuelling (rules in the campaign parity audit). Trace firepower and recon for power projection first.
+2. Campaign fleet movement: route recalculation, arrival and minefields on the path.
 3. Trace the engine weight spread with a probe of the original's intermediate values.
