@@ -62,6 +62,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 6283856 | Ships burn fuel in battle by throttle and size every three seconds, and the campaign takes it off their fuel (saved fuel and range for imported ships) |
 | a29b25b | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
 | 8c91f6b | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
+| (this commit) | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -69,7 +70,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 173 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 174 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -84,6 +85,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-avoid-torpedoes.png`: the Avoid torpedoes button.
 - `battle-damage-silhouette.png`: the damage map on side and top hull outlines.
 - `battle-gun-cards.png` against `vanilla-battle.png`: the new gun cards under the damage map.
 - `division-follow.png`: a campaign battle after the follow order (light divisions start astern of the flagship's division when they roll it).
@@ -106,6 +108,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 - Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station.
 - Screen and scout bearings of equal rank keep a fixed order (the original shuffles them once per run); guards close on enemies only through their stations, as the original's do.
+- OpenUAD has no torpedo spotting, so ships evade enemy torpedoes in range as if they had seen them, and take the first threat in launch order.
 - Battle fuel burns at the original's above-cruising rate at every speed; its below-cruising speed curve is not traced.
 - A follower's distance astern varies per leader by the ship id, standing in for the original's object hash. A follower whose target sinks stops following (the original's handling is not traced).
 - Minor alliances exist only in table-built campaigns, which start with none (the original's 48 preparation months are not run). Province battles, special events and ship sales to minors are not modelled.
@@ -124,6 +127,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Trace retreat and torpedo avoidance for divisions (the last unrecovered division orders).
+1. Division retreat: a player order that sends a division directly away from its nearest enemy (traced), then the computer's retreat rules (median health against `division_retreat_threshold`, side power against `general_retreat_threshold`) and how retreating ships end a battle.
 2. Trace the below-cruising branch of battle fuel (`ModifySpeedShip`'s speed curve) so slow ships burn as the original's do.
 3. Draw the damage map over the ship's own rendered profile (the original paints damage onto side and top images of the actual ship; OpenUAD uses a generic hull outline).

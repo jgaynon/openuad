@@ -50,6 +50,8 @@ public sealed class BattleDivision
     public BattleShip? FollowTarget { get; internal set; }
     /// <summary>The bearing from dead astern of <see cref="FollowTarget"/> the leader last took; null before it takes one.</summary>
     public float? FollowAngle { get; internal set; }
+    /// <summary>Whether the player's ships of this division, other than its leader, turn away from torpedoes.</summary>
+    public bool AvoidTorpedoes { get; internal set; }
     public IReadOnlyList<BattleShip> Ships => _ships;
     public BattleShip? Leader => _ships.FirstOrDefault(s => !s.IsSunk);
     internal bool IsFull => _ships.Count >= Size;

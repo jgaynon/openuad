@@ -227,6 +227,7 @@ internal static class BattleTests
         yield return ("A ship split off forms its own division; a ship can join any division of its side", TestDivisionSplitJoin);
         yield return ("A screen's station moves toward a near enemy by a share of its weapon reach", TestGuardsCloseOnEnemy);
         yield return ("A light division that follows the flagship's division falls in astern of its last ship", TestDivisionFollow);
+        yield return ("Ships turn 85 degrees away from a torpedo whose track passes near them", TestTorpedoEvasion);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1238,6 +1239,78 @@ internal static class BattleTests
         Assert(guards.All(d => d.Guards is null) && flag.TakenGuardSlots.Count == 0, "guards are released when the guarded division is lost");
     }
 
+    private static void TestTorpedoEvasion()
+    {
+        var tube = new TorpedoTubeSpec("t", 0f, 0f, 0f, 180f, 1, 1f, 100000f);
+        (BattleSimulation Sim, BattleShip Lead, BattleShip Second, BattleShip Enemy) Setup()
+        {
+            var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+            var sim = new BattleSimulation(RulesWith(("torpedo_evade_range", "800")), 3ul) { PlayerSide = 0 };
+            var lead = sim.AddShip(SmokeShip("L", 0, false) with { Type = ShipType("dd"), Guns = armed }, 0f, 0f, 0f, 0f);
+            var second = sim.AddShip(SmokeShip("S", 0, false) with { Type = ShipType("dd"), Guns = armed }, 0f, -400f, 0f, 0f);
+            var enemy = sim.AddShip(SmokeShip("E", 1, false) with { Type = ShipType("dd"), Guns = armed }, 0f, 30000f, 0f, 0f);
+            foreach (var ship in sim.Ships) ship.HoldFire = true;
+            return (sim, lead, second, enemy);
+        }
+        TorpedoInWater Aimed(BattleShip from, float x, float z, BattleShip at) => new()
+        {
+            From = from, Tube = tube, SpeedMps = 0.01f, LaunchedAt = 0f, X = x, Z = z, TimeLeft = 10000f,
+            Heading = Angles.Wrap360(Angles.Bearing(at.X - x, at.Z - z)), TargetHeading = Angles.Wrap360(Angles.Bearing(at.X - x, at.Z - z)),
+        };
+        void Run(BattleSimulation sim) { for (int i = 0; i < 8; i++) sim.NextTick(); }
+
+        // A torpedo on the computer's ship's starboard bow: it turns 85 degrees to port, the evade range out.
+        var (sim, lead, second, enemy) = Setup();
+        Assert(lead.Division == second.Division && sim.SetAvoidTorpedoes(lead.Division, false), "fixture: two ships in one division");
+        sim.PlaceTorpedo(Aimed(lead, enemy.X + 400f, enemy.Z + 300f, enemy));
+        Run(sim);
+        Assert(enemy.EvadeTo is { } toPort, "the computer's ship evades");
+        var (px, pz) = Angles.Forward(enemy.Heading - 85f);
+        Assert(Math.Abs(enemy.EvadeTo!.Value.X - (enemy.X + px * 800f)) < 2f, "to port (x)");
+        Assert(Math.Abs(enemy.EvadeTo!.Value.Z - (enemy.Z + pz * 800f)) < 2f, "to port (z)");
+        Close(Angles.Delta(enemy.OrderedHeading - Angles.Bearing(enemy.EvadeTo!.Value.X - enemy.X, enemy.EvadeTo!.Value.Z - enemy.Z)), 0.0, 1.0,
+            "and steers for it");
+
+        // On the port bow it turns to starboard; a torpedo running away, or out of range, is ignored.
+        (sim, lead, second, enemy) = Setup();
+        sim.PlaceTorpedo(Aimed(lead, enemy.X - 400f, enemy.Z + 300f, enemy));
+        Run(sim);
+        var (sx, sz) = Angles.Forward(enemy.Heading + 85f);
+        Assert(Math.Abs(enemy.EvadeTo!.Value.X - (enemy.X + sx * 800f)) < 2f, "to starboard");
+        (sim, lead, second, enemy) = Setup();
+        var away = Aimed(lead, enemy.X + 400f, enemy.Z + 300f, enemy);
+        away.Heading = Angles.Wrap360(away.Heading + 180f);
+        sim.PlaceTorpedo(away);
+        sim.PlaceTorpedo(Aimed(lead, enemy.X + 900f, enemy.Z, enemy));
+        Run(sim);
+        Assert(enemy.EvadeTo is null, "a torpedo running away or beyond the evade range is ignored");
+
+        // The player's ships evade only in a division avoiding torpedoes, and never its leader.
+        (sim, lead, second, enemy) = Setup();
+        sim.PlaceTorpedo(Aimed(enemy, second.X + 400f, second.Z + 300f, second));
+        sim.PlaceTorpedo(Aimed(enemy, lead.X + 400f, lead.Z + 300f, lead));
+        Run(sim);
+        Assert(second.EvadeTo is null && lead.EvadeTo is null, "the player's ships hold on by default");
+        Assert(sim.SetAvoidTorpedoes(second.Division, true), "a division of two can avoid torpedoes");
+        Run(sim);
+        Assert(second.EvadeTo is not null && lead.EvadeTo is null, "then the follower evades, not the leader");
+        // Its evasion stops at once when the order is lifted or the ship comes to lead; a sunk ship keeps none.
+        Assert(sim.SetAvoidTorpedoes(second.Division, false), "the order can be lifted");
+        sim.NextTick();
+        Assert(second.EvadeTo is not null && Math.Abs(Angles.Delta(second.OrderedHeading -
+            Angles.Bearing(second.EvadeTo!.Value.X - second.X, second.EvadeTo!.Value.Z - second.Z))) > 1f,
+            "a lifted order stops the turn before the next look");
+        sim.SetAvoidTorpedoes(second.Division, true);
+        Run(sim);
+        lead.SinkReason = "structure";
+        sim.NextTick();
+        Assert(second.Division.Leader == second && Math.Abs(Angles.Delta(second.OrderedHeading -
+            Angles.Bearing(second.EvadeTo?.X ?? second.X + 1f - second.X, (second.EvadeTo?.Z ?? second.Z) - second.Z))) > 1f,
+            "a follower that comes to lead stops evading");
+        var lone = sim.AddShip(SmokeShip("C", 0, false) with { Type = ShipType("cl") }, 5000f, 0f, 0f, 0f);
+        Assert(!sim.SetAvoidTorpedoes(lone.Division, true), "a division of one cannot");
+    }
+
     private static void TestDivisionFollow()
     {
         var sim = new BattleSimulation(RulesWith(("initial_follow", "100"), ("follow_range", "300")), 5ul) { AutoOrders = false };
@@ -1255,8 +1328,8 @@ internal static class BattleTests
             Assert(division.FollowAngle is { } angle && BattleSimulation.FollowAngles.Contains(angle), "it holds one of the five bearings");
             float distance = 300f * (0.45f + 1.05f * (ship.Id * 79 % 101) / 100f);
             var (bx, bz) = Angles.Forward(last.Heading + division.FollowAngle!.Value);
-            Close(ship.X, last.X - bx * distance, 1e-2, "it starts that far astern on its bearing (x)");
-            Close(ship.Z, last.Z - bz * distance, 1e-2, "it starts that far astern on its bearing (z)");
+            Assert(Math.Abs(ship.X - (last.X - bx * distance)) < 0.01f, "it starts that far astern on its bearing (x)");
+            Assert(Math.Abs(ship.Z - (last.Z - bz * distance)) < 0.01f, "it starts that far astern on its bearing (z)");
             Assert(Math.Abs(Angles.Delta(ship.Heading - flag.Heading)) <= 6f, "it starts on about the flagship's course");
         }
         Assert(dd.Division.FollowAngle != cl.Division.FollowAngle, "two divisions following one ship take different bearings");

@@ -198,7 +198,7 @@ public sealed partial class BattleView : HSplitContainer
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
         left.AddChild(_log);
-        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division, V avoid torpedoes.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
 
         var container = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         container.GuiInput += OnViewInput;
@@ -1056,9 +1056,18 @@ public sealed partial class BattleView : HSplitContainer
         _joinNearest = new Button { Text = "Join nearest division", TooltipText = "The selected ship joins the end of your nearest other division (J)." };
         _joinNearest.Pressed += JoinNearest;
         divisionRow.AddChild(_joinNearest);
+        _avoidTorpedoes = new Button { Text = "Avoid torpedoes", ToggleMode = true,
+            TooltipText = "The ships following in the selected ship's division turn away from torpedoes heading their way (V)." };
+        _avoidTorpedoes.Toggled += on =>
+        {
+            if (_sim is not null && _fleetBattle?.Result is null && Commanded() is { } ship && _sim.SetAvoidTorpedoes(ship.Division, on))
+                Log($"{ship.Spec.Name}'s division {(on ? "avoids" : "holds on through")} torpedoes.");
+            SyncOrders();
+        };
+        divisionRow.AddChild(_avoidTorpedoes);
     }
 
-    private Button _splitOff = null!, _joinNearest = null!;
+    private Button _splitOff = null!, _joinNearest = null!, _avoidTorpedoes = null!;
 
     /// <summary>Splits the commanded ship off into a division of its own, as the Split off button does.</summary>
     public void OrderSplitOff() => SplitOff();
@@ -1161,6 +1170,7 @@ public sealed partial class BattleView : HSplitContainer
             case Key.L: _lineFormation.ButtonPressed = !_lineFormation.ButtonPressed; break;
             case Key.X: SplitOff(); break;
             case Key.J: JoinNearest(); break;
+            case Key.V: if (!_avoidTorpedoes.Disabled) _avoidTorpedoes.ButtonPressed = !_avoidTorpedoes.ButtonPressed; break;
             default: return;
         }
         GetViewport().SetInputAsHandled();
@@ -1177,6 +1187,8 @@ public sealed partial class BattleView : HSplitContainer
         bool commandable = _sim is not null && _fleetBattle?.Result is null && ship is not null;
         _splitOff.Disabled = !commandable || ship!.Division.Ships.Count(s => !s.IsSunk) < 2;
         _joinNearest.Disabled = !commandable || NearestOtherDivision(ship!) is null;
+        _avoidTorpedoes.Disabled = !commandable || ship!.Division.Ships.Count(s => !s.IsSunk) < 2;
+        _avoidTorpedoes.SetPressedNoSignal(ship?.Division.AvoidTorpedoes ?? false);
         _lineFormation.SetPressedNoSignal(_sim?.Divisions.Any(d => d.Side == 0 && d.Formation == DivisionFormation.Line) ?? false);
         if (ship is not null) _speedOrder.Select(NearestSpeedOrder(ship));
         // Only ships in sight can be named as targets; an existing order stands until it is changed.

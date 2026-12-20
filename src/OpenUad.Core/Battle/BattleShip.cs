@@ -251,6 +251,8 @@ public sealed class BattleShip
     /// percent of its fuel.
     /// </summary>
     public float FuelBurned { get; internal set; }
+    /// <summary>Where the ship is turning to get clear of a torpedo heading its way; null when none threatens it.</summary>
+    public (float X, float Z)? EvadeTo { get; internal set; }
     public float SunkAt { get; internal set; }
 
     // The ship is lost when any of these three reaches 1.

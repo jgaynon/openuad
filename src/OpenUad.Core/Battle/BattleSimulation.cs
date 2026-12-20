@@ -201,6 +201,66 @@ public sealed class BattleSimulation
         }
     }
 
+    private const float EvasionSeconds = 2f, EvasionTurn = 85f;
+    private const int TicksPerEvasion = (int)(EvasionSeconds / TickSeconds);
+
+    /// <summary>
+    /// Lets the player's ships of <paramref name="division"/>, other than its leader, turn away from torpedoes, or stops
+    /// them. A division of one ship cannot; returns false then, or for a division of another battle.
+    /// </summary>
+    public bool SetAvoidTorpedoes(BattleDivision division, bool enable)
+    {
+        if (!_divisions.Contains(division)) return false;
+        if (enable && division.Ships.Count(s => !s.IsSunk) < 2) return false;
+        division.AvoidTorpedoes = enable;
+        return true;
+    }
+
+    // Every two seconds each ship the computer steers, and each of the player's ships (not the leader) in a division
+    // avoiding torpedoes, looks for a torpedo within the evade range whose track passes within it: one of its own side,
+    // or the enemy's (OpenUAD has no torpedo spotting, so these count as seen). It then makes for a point the evade range
+    // away, 85 degrees off its heading, turning away from the side the torpedo is on.
+    // Ships the computer steers evade; the player's only in a division avoiding torpedoes, and not its leader.
+    private bool Evades(BattleShip ship) =>
+        PlayerSide is not { } player || ship.Spec.Side != player || (ship.Division.AvoidTorpedoes && ship.Division.Leader != ship);
+
+    private void UpdateEvasion()
+    {
+        float range = _rules.Param("torpedo_evade_range", 800f);
+        foreach (var ship in _ships)
+        {
+            if (ship.IsSunk)
+            {
+                ship.EvadeTo = null;
+                continue;
+            }
+            if (!Evades(ship))
+            {
+                ship.EvadeTo = null;
+                continue;
+            }
+            TorpedoInWater? threat = null;
+            foreach (var torpedo in _torpedoes)
+            {
+                float dx = torpedo.X - ship.X, dz = torpedo.Z - ship.Z;
+                if (dx * dx + dz * dz > range * range) continue;
+                var (tx, tz) = Angles.Forward(torpedo.Heading);
+                float ax = torpedo.X + tx * range - ship.X, az = torpedo.Z + tz * range - ship.Z;
+                if (ax * ax + az * az >= 0.99f * range * (0.99f * range)) continue;
+                threat = torpedo;
+                break;
+            }
+            if (threat is null)
+            {
+                ship.EvadeTo = null;
+                continue;
+            }
+            float side = Angles.Delta(Angles.Bearing(threat.X - ship.X, threat.Z - ship.Z) - ship.Heading);
+            var (ex, ez) = Angles.Forward(ship.Heading + (side <= 0f ? EvasionTurn : -EvasionTurn));
+            ship.EvadeTo = (ship.X + ex * range, ship.Z + ez * range);
+        }
+    }
+
     private const float FuelSeconds = 3f;
     private const int TicksPerFuel = (int)(FuelSeconds / TickSeconds);
 
@@ -336,6 +396,7 @@ public sealed class BattleSimulation
         if (_tick == 1 || _tick % TicksPerDetection == 0) Detect();
         foreach (var division in _divisions)
             if (division.Guards is not null && division.Leader is { } guardLeader) UpdateGuardTarget(division, guardLeader);
+        if (_tick % TicksPerEvasion == 0) UpdateEvasion();
         AiSmoke();
         foreach (var ship in _ships)
         {
@@ -345,7 +406,8 @@ public sealed class BattleSimulation
             {
                 if (AutoOrders && !ship.ManualHelm)
                 {
-                    if (ship.Division.Ahead(ship) is { } ahead) Follow(ship, ahead);
+                    if (ship.EvadeTo is { } evade && Evades(ship)) ship.OrderedHeading = Angles.Wrap360(Angles.Bearing(evade.X - ship.X, evade.Z - ship.Z));
+                    else if (ship.Division.Ahead(ship) is { } ahead) Follow(ship, ahead);
                     else if (GuardStation(ship.Division) is { } station) KeepGuardStation(ship, station);
                     else if (FollowStation(ship.Division, NearestTo(ship)) is { } place) KeepGuardStation(ship, place);
                     else
@@ -1230,6 +1292,8 @@ public sealed class BattleSimulation
         });
     }
 
+    internal void PlaceTorpedo(TorpedoInWater torpedo) => _torpedoes.Add(torpedo);
+
     private void RunTorpedoes()
     {
         for (int i = 0; i < _torpedoes.Count;)
@@ -1389,6 +1453,7 @@ public sealed class BattleSimulation
             : null;
         if (reason is null) return;
         ship.SinkReason = reason;
+        ship.EvadeTo = null;
         ship.SunkAt = Time;
         ship.SpeedKnots = 0f;
         ship.TurnRate = 0f;
@@ -1459,6 +1524,7 @@ public sealed class BattleSimulation
                 Add((ulong)((d.GuardTarget?.Id ?? -1) + 1));
                 AddFloat(d.GuardTargetCheckAt);
             }
+            if (d.AvoidTorpedoes) Add(0xA701DUL);
             if (d.FollowTarget is { } followed)
             {
                 Add(0xF011UL + (ulong)followed.Id);
@@ -1486,6 +1552,13 @@ public sealed class BattleSimulation
             Add(s.FireControlDamaged ? 1UL : 0UL);
             AddFloat(s.Recoil);
             AddFloat(s.Crew);
+            // Hashed only while set, so battles without torpedoes keep their checksums.
+            if (s.EvadeTo is { } evade)
+            {
+                Add(0xE7ADEUL);
+                AddFloat(evade.X);
+                AddFloat(evade.Z);
+            }
             foreach (var x in s.Sections)
             {
                 AddFloat(x.Damage);
