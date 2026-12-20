@@ -78,6 +78,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 7cdd092 | Campaign battles roll their weather as the original does when a battle chooses none: time of day and weather by the accuracy table's weights, then the wind from the weather's range (clear 0–1 up to storm 4–5). The sea follows the wind. The battle view shows the rolled conditions in the scene and the status text |
 | efadbfc | The computer's side-wide retreat in campaign battles: every 30 s each computer side weighs its fleet's estimated power (price, armour, crew, speed, firepower, ammunition and damage, as the original's power estimate) against the enemy's and calls a general retreat, or calls it off, by `general_retreat_threshold`. A retreating side's divisions turn away from the enemy. Skirmishes never retreat this way |
 | d0fca73 | Graphics parity: the campaign map is redrawn as the original's pale paper chart (grey-green sea, nation colours toned toward the paper, thin dark borders, dark labels), and the battle sea is darker and hazier with less sun glare, closer to the original's |
+| (this commit) | Graphics parity: each ship's name plate shows its structure (green) and float (blue) bars, and names are green for the player's ships and red for the enemy's, as in the original |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -100,6 +101,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-name-plates.png` against `vanilla-battle.png`: name plates with structure and float bars.
 - `openuad-campaign-map-paper.png` against `vanilla-campaign-map-small.png`: the campaign map in the paper palette.
 - `battle-sea-tuned.png` against `vanilla-battle.png`: the darker, hazier battle sea.
 - `battle-general-retreat.png`: a campaign battle 20 minutes in; neither side is outmatched enough to retreat at the shipped threshold.
@@ -160,6 +162,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Graphics parity, next differences: the battle's ship name plates with health bars over each ship, whitecaps and foam on the sea, and the constructor against `vanilla-constructor3d.png`.
+1. Graphics parity, next differences: whitecaps and foam on the battle sea, status icons (fire, flooding, rudder) on the name plates, and the constructor against `vanilla-constructor3d.png`.
 2. The sea in rolled weather: trace how the original's ocean parameter follows the wind, and replace the wave-equals-wind decision.
 3. Escape from battle: trace how the original's retreating ships leave the battle area and end their part in it, so division and general retreats can end a battle.

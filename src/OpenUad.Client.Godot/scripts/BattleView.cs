@@ -270,6 +270,31 @@ public sealed partial class BattleView : HSplitContainer
         ApplyLook(chosen: true);
     }
 
+    private const int HealthBarWidth = 150, HealthBarHeight = 12;
+
+    // The bar is redrawn only when a whole percent changes, so a quiet battle redraws nothing.
+    private static void UpdateHealthBar(ShipVisual v)
+    {
+        if (v.Label.GetChildCount() == 0 || v.Label.GetChild(0) is not Sprite3D bar) return;
+        float structure = v.Ship.IsSunk ? 0f : 1f - v.Ship.StructureRatio, floating = v.Ship.IsSunk ? 0f : 1f - v.Ship.FloodingRatio;
+        int key = (int)MathF.Round(Math.Clamp(structure, 0f, 1f) * 100f) * 1000 + (int)MathF.Round(Math.Clamp(floating, 0f, 1f) * 100f);
+        if (bar.HasMeta("health") && bar.GetMeta("health").AsInt32() == key) return;
+        bar.SetMeta("health", key);
+        bar.Texture = HealthTexture(structure, floating);
+    }
+
+    /// <summary>A dark bar with the structure share filled in green above the float share in blue.</summary>
+    private static ImageTexture HealthTexture(float structure, float floating)
+    {
+        var image = Image.CreateEmpty(HealthBarWidth, HealthBarHeight, false, Image.Format.Rgba8);
+        image.Fill(new Color(0f, 0f, 0f, 0.75f));
+        int half = HealthBarHeight / 2;
+        int s = (int)MathF.Round(Math.Clamp(structure, 0f, 1f) * (HealthBarWidth - 2)), f = (int)MathF.Round(Math.Clamp(floating, 0f, 1f) * (HealthBarWidth - 2));
+        if (s > 0) image.FillRect(new Rect2I(1, 1, s, half - 1), new Color(0.3f, 0.85f, 0.3f));
+        if (f > 0) image.FillRect(new Rect2I(1, half, f, half - 1), new Color(0.3f, 0.6f, 1f));
+        return ImageTexture.CreateFromImage(image);
+    }
+
     /// <summary>Lighting, cloud and sea for the chosen conditions; with none chosen, a clear day.</summary>
     private void ApplyLook(bool chosen)
     {
@@ -568,10 +593,23 @@ public sealed partial class BattleView : HSplitContainer
             PixelSize = 0.0007f,
             FontSize = 28,
             OutlineSize = 8,
-            Modulate = ship.Spec.Side == 0 ? new Color(0.7f, 0.9f, 1f) : new Color(1f, 0.75f, 0.65f),
+            // As in the original: the player's ships are named in green, the enemy's in red.
+            Modulate = ship.Spec.Side == 0 ? new Color(0.45f, 1f, 0.45f) : new Color(1f, 0.45f, 0.4f),
             VerticalAlignment = VerticalAlignment.Bottom,
         };
         _world.AddChild(label);
+        // Over the name, the ship's structure (green) and float (blue) bars.
+        var health = new Sprite3D
+        {
+            Texture = HealthTexture(1f, 1f),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            FixedSize = true,
+            NoDepthTest = true,
+            PixelSize = 0.0007f,
+            Offset = new Vector2(0f, 52f),
+            RenderPriority = 1,
+        };
+        label.AddChild(health);
         // The tactical overview rings each ship with the reach of its guns and torpedoes.
         var gunRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.7f, 0.9f, 1f, 0.7f) : new Color(1f, 0.55f, 0.45f, 0.7f));
         var torpedoRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.5f, 1f, 0.75f, 0.5f) : new Color(1f, 0.8f, 0.4f, 0.5f));
@@ -867,6 +905,7 @@ public sealed partial class BattleView : HSplitContainer
             v.Label.Visible = sinking < 1f && !hidden;
             v.Wake.Visible = v.BowWave.Visible = !hidden;
             v.Label.Position = position + Vector3.Up * (45f + position.DistanceTo(_camera.Position) * 0.015f);
+            UpdateHealthBar(v);
             for (int i = 0; i < v.Guns.Count; i++)
                 v.Guns[i].Basis = new Basis(Vector3.Up, -Mathf.DegToRad(v.Ship.Guns[i].Bearing));
             ElevateBarrels(v, now);
