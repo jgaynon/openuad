@@ -223,6 +223,7 @@ internal static class BattleTests
         yield return ("Following distance scales with size, lengths and spread", TestFollowingDistance);
         yield return ("Followers keep station astern and the leader keeps to the slowest ship", TestColumnFollowing);
         yield return ("In line abreast ships keep station on both beams, two places up the division", TestLineFormation);
+        yield return ("Light divisions screen or scout for the flagship's division from their own bearings", TestDivisionGuards);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1146,6 +1147,76 @@ internal static class BattleTests
         sim.SetFormation(0, DivisionFormation.Line);
         Assert(sim.Checksum() == lineHash, "and reverting restores it");
         sim.SetFormation(0, DivisionFormation.Column);
+    }
+
+    private static void TestDivisionGuards()
+    {
+        Assert(BattleSimulation.GuardBearings.Length == 12 &&
+            BattleSimulation.GuardBearings.Take(2).SequenceEqual(new[] { 0f, 180f }) &&
+            BattleSimulation.GuardBearings.Skip(2).Take(4).SequenceEqual(new[] { 30f, 150f, 210f, 330f }) &&
+            BattleSimulation.GuardBearings.Skip(10).SequenceEqual(new[] { 90f, 270f }),
+            "guards take the bow and stern first, then bearings nearer them, the beams last");
+
+        BattleSimulation Fleet(params (string Key, string Value)[] rules)
+        {
+            var sim = new BattleSimulation(RulesWith(rules), 5ul);
+            var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+            sim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true, Guns = armed, MaxSpeedKnots = 18f }, 0f, 0f, 0f, 15f);
+            for (int i = 0; i < 6; i++)
+                sim.AddShip(SmokeShip($"D{i}", 0, false) with { Type = ShipType(i < 3 ? "dd" : "cl"), Guns = armed, MaxSpeedKnots = 30f }, -3000f - i * 300f, -2000f, 0f, 15f);
+            sim.AddShip(SmokeShip("Foe", 1, false) with { Guns = armed }, 0f, 90000f, 180f, 0f);
+            foreach (var ship in sim.Ships) ship.HoldFire = true;
+            return sim;
+        }
+
+        var screened = Fleet(("initial_follow", "0"), ("initial_screen", "100"), ("screen_range", "1500"), ("divisions_space", "500"));
+        screened.NextTick();
+        var flag = screened.Ships[0].Division;
+        var guards = screened.Divisions.Where(d => d.Side == 0 && d != flag).ToArray();
+        Assert(guards.Length == 2 && guards.All(d => d.Guards == flag && !d.Scouting), "both light divisions screen the flagship's division");
+        Assert(guards.Select(d => d.GuardSlot).OrderBy(i => i).SequenceEqual(new[] { 0, 1 }), "each takes the first free slot");
+        var ahead = guards.Single(d => d.GuardSlot == 0);
+        var astern = guards.Single(d => d.GuardSlot == 1);
+        var (ax, az) = screened.GuardStation(ahead)!.Value is var a ? (a.X, a.Z) : default;
+        var (sx, sz) = screened.GuardStation(astern)!.Value is var b ? (b.X, b.Z) : default;
+        var lead = screened.Ships[0];
+        Assert(MathF.Abs(ax - lead.X) <= 100.5f && MathF.Abs(az - (lead.Z + 1500f)) <= 100.5f, $"the first screen keeps 1,500 m ahead: ({ax:0}, {az:0})");
+        Assert(MathF.Abs(sx - (lead.X - 500f)) <= 100.5f && MathF.Abs(sz - (lead.Z - 1500f)) <= 100.5f,
+            $"the second keeps astern, shifted a division space to port: ({sx:0}, {sz:0})");
+
+        while (screened.Time < 900f) screened.NextTick();
+        foreach (var guard in guards)
+        {
+            var leader = guard.Leader!;
+            var station = screened.GuardStation(guard)!.Value;
+            float off = MathF.Sqrt(MathF.Pow(station.X - leader.X, 2) + MathF.Pow(station.Z - leader.Z, 2));
+            Assert(off < 400f, $"{leader.Spec.Name} reaches its screen station ({off:0} m off)");
+            Assert(guard.Ahead(guard.Ships[1]) == leader, "the rest of the division follows its leader");
+        }
+        ulong before = screened.Checksum();
+        screened.Guard(ahead, null);
+        Assert(ahead.Guards is null && screened.Checksum() != before && !flag.TakenGuardSlots.Contains(0), "an order to sail alone frees the slot");
+        screened.Guard(ahead, flag);
+        Assert(ahead.GuardSlot == 0, "and a new screen takes it again");
+
+        var scouted = Fleet(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "100"), ("scout_range", "4000"));
+        scouted.NextTick();
+        var scout = scouted.Divisions.First(d => d.Side == 0 && d.Guards is not null && d.GuardSlot == 0);
+        var scoutStation = scouted.GuardStation(scout)!.Value;
+        Assert(scout.Scouting && MathF.Abs(scoutStation.Z - (scouted.Ships[0].Z + 4000f)) <= 100.5f, "a scout keeps the scout range out");
+
+        var alone = Fleet(("initial_follow", "100"));
+        alone.NextTick();
+        Assert(alone.Divisions.All(d => d.Guards is null), "a division that follows keeps its own course");
+
+        // A lost guard frees its slot for the next, even with nobody steering automatically.
+        screened.AutoOrders = false;
+        foreach (var ship in ahead.Ships) ship.SinkReason = "structure";
+        screened.NextTick();
+        Assert(ahead.Guards is null && flag.TakenGuardSlots.SequenceEqual(new[] { 1 }), "a sunk guard gives up its slot");
+        foreach (var ship in screened.Ships[0].Division.Ships) ship.SinkReason = "structure";
+        screened.NextTick();
+        Assert(guards.All(d => d.Guards is null) && flag.TakenGuardSlots.Count == 0, "guards are released when the guarded division is lost");
     }
 
     private static void TestDivisionSmoke()

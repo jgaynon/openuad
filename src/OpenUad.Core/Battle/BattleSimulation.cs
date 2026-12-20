@@ -37,6 +37,7 @@ public sealed class BattleSimulation
         _rules = rules;
         _random = new BattleRandom(seed);
         _divisionRandom = new BattleRandom(seed ^ 0x9E3779B97F4A7C15ul);
+        _guardRandom = new BattleRandom(seed ^ 0xD1B54A32D192ED03ul);
         _environmentAccuracy = conditions?.Accuracy ?? 1f;
         _detection = conditions?.Detection ?? 1f;
     }
@@ -56,6 +57,7 @@ public sealed class BattleSimulation
     // rolls unchanged.
     private readonly List<BattleDivision> _divisions = new();
     private readonly BattleRandom _divisionRandom;
+    private readonly BattleRandom _guardRandom;
 
     /// <summary>Every division, in the order it was formed.</summary>
     public IReadOnlyList<BattleDivision> Divisions => _divisions;
@@ -261,6 +263,8 @@ public sealed class BattleSimulation
                 foreach (var ship in _ships.Where(s => !s.IsSunk)) Move(ship);
             return _events;
         }
+        if (_tick == 1) AssignGuards();
+        ReleaseLostGuards();
         if (_tick == 1 || _tick % TicksPerDetection == 0) Detect();
         AiSmoke();
         foreach (var ship in _ships)
@@ -272,6 +276,7 @@ public sealed class BattleSimulation
                 if (AutoOrders && !ship.ManualHelm)
                 {
                     if (ship.Division.Ahead(ship) is { } ahead) Follow(ship, ahead);
+                    else if (GuardStation(ship.Division) is { } station) KeepGuardStation(ship, station);
                     else
                     {
                         Steer(ship, ship.Target ?? NearestEnemy(ship));
@@ -392,8 +397,18 @@ public sealed class BattleSimulation
     private void Follow(BattleShip ship, BattleShip ahead)
     {
         float gap = BattleDivision.FollowingDistance(ship, ahead, _rules, ship.Division.Spread);
-        var (fx, fz) = Angles.Forward(ahead.Heading);
         var (sx, sz) = ship.Division.Station(ship, ahead, gap);
+        SteerForStation(ship, ahead, sx, sz, gap);
+    }
+
+    // A guard's leader keeps its station around the guarded division as a follower keeps station on the ship ahead,
+    // matching the guarded leader's course and speed.
+    private void KeepGuardStation(BattleShip ship, (BattleShip Guide, float X, float Z) station) =>
+        SteerForStation(ship, station.Guide, station.X, station.Z, BattleDivision.FollowingDistance(ship, station.Guide, _rules, ship.Division.Spread));
+
+    private void SteerForStation(BattleShip ship, BattleShip ahead, float sx, float sz, float gap)
+    {
+        var (fx, fz) = Angles.Forward(ahead.Heading);
         float dx = sx - ship.X, dz = sz - ship.Z;
         float along = dx * fx + dz * fz;
         float lateral = MathF.Abs(dx * fz - dz * fx);
@@ -413,6 +428,96 @@ public sealed class BattleSimulation
         // Off station but not ahead of it, the ship keeps steerage way so it can close sideways on a slow or stopped leader.
         float minimum = dist > 0.25f * gap && (stopped || lateral > 0.25f * gap || along > -0.25f * gap) ? 5f : 0f;
         ship.OrderedSpeedKnots = Math.Clamp(ahead.SpeedKnots + along / 50f, MathF.Min(minimum, ship.Spec.MaxSpeedKnots), ship.Spec.MaxSpeedKnots);
+    }
+
+    // Guard bearings, 30 degrees apart from dead ahead, ranked by how much each lies off the bow or stern: a division
+    // screening or scouting takes the bow and stern first, the beams last. Equal ranks keep the order of their bearings.
+    private const float GuardSideWeight = 2f, GuardBowSternWeight = 0.5f;
+    internal static readonly float[] GuardBearings = Enumerable.Range(0, 12).Select(i => i * 30f)
+        .OrderBy(bearing =>
+        {
+            // The angle between the bearing and the beam: 0 abeam, a right angle ahead or astern.
+            double offBeam = Math.Acos(Math.Abs(Math.Sin(bearing * Math.PI / 180))) * 2 / Math.PI;
+            return Math.Round((1 - offBeam) * GuardSideWeight + offBeam * GuardBowSternWeight, 4);
+        }).ThenBy(bearing => bearing).ToArray();
+
+    // At the start each division that is not of battleships or battlecruisers may follow the flagship's division, or
+    // else screen it, or else scout ahead of it, each at its own chance. A division following it keeps its own course,
+    // as before.
+    private void AssignGuards()
+    {
+        foreach (var division in _divisions)
+        {
+            if (division.Type is "bb" or "bc" || division.Guards is not null) continue;
+            var flagship = _divisions.FirstOrDefault(d => d.Side == division.Side && d.Ships.Any(s => s.Spec.IsFlagship && !s.IsSunk));
+            if (flagship is null || flagship == division) continue;
+            if (_guardRandom.Chance(_rules.Param("initial_follow", 25f))) continue;
+            bool screen = _guardRandom.Chance(_rules.Param("initial_screen", 65f));
+            if (!screen && !_guardRandom.Chance(_rules.Param("initial_scout", 35f))) continue;
+            Guard(division, flagship, scouting: !screen);
+        }
+    }
+
+    /// <summary>Orders <paramref name="division"/> to screen or scout for <paramref name="guarded"/>, or to sail on its own when null.</summary>
+    public void Guard(BattleDivision division, BattleDivision? guarded, bool scouting = false)
+    {
+        if (division.Guards is { } old)
+        {
+            old.TakenGuardSlots.Remove(division.GuardSlot);
+            division.Guards = null;
+            division.GuardSlot = -1;
+        }
+        if (guarded is null || guarded == division || guarded.Side != division.Side || !_divisions.Contains(guarded) ||
+            !_divisions.Contains(division)) return;
+        int slot = 0;
+        while (guarded.TakenGuardSlots.Contains(slot)) slot++;
+        guarded.TakenGuardSlots.Add(slot);
+        division.Guards = guarded;
+        division.Scouting = scouting;
+        division.GuardSlot = slot;
+        float radius = _guardRandom.Range(0f, 100f);
+        float angle = _guardRandom.Range(0f, 2f * MathF.PI);
+        division.GuardOffset = (radius * MathF.Sin(angle), radius * MathF.Cos(angle));
+    }
+
+    // A guard with no ship afloat, or whose guarded division has none, gives up its slot, whoever is steering.
+    private void ReleaseLostGuards()
+    {
+        foreach (var division in _divisions)
+            if (division.Guards is { } guarded && (division.Leader is null || guarded.Leader is null)) Guard(division, null);
+    }
+
+    /// <summary>
+    /// Where a guarding division's leader keeps station: from the middle of the guarded division, the screen or scout
+    /// range out along its slot's bearing from the guarded leader's heading (a further 30% out for every twelve slots),
+    /// shifted to port by the division spacing for each place in the slot order, plus the division's small offset.
+    /// Null when the division guards nothing or the guarded division has no ship afloat.
+    /// </summary>
+    internal (BattleShip Guide, float X, float Z)? GuardStation(BattleDivision division)
+    {
+        if (division.Guards is not { } guarded) return null;
+        if (guarded.Leader is not { } leader)
+        {
+            Guard(division, null);
+            return null;
+        }
+        var afloat = guarded.Ships.Where(s => !s.IsSunk).ToList();
+        float cx = afloat.Average(s => s.X), cz = afloat.Average(s => s.Z);
+        float range = division.Scouting ? _rules.Param("scout_range", 2000f) : _rules.Param("screen_range", 1500f);
+        int index = division.GuardSlot;
+        float reach = 1f;
+        while (index >= GuardBearings.Length)
+        {
+            reach += 0.3f;
+            index -= GuardBearings.Length;
+        }
+        var (bx, bz) = Angles.Forward(leader.Heading + GuardBearings[index]);
+        var (fx, fz) = Angles.Forward(leader.Heading);
+        float shift = index * _rules.Param("divisions_space", 1000f);
+        // Starboard of a heading (fx, fz) is (fz, -fx); the shift is to port.
+        return (leader,
+            cx + bx * range * reach - fz * shift + division.GuardOffset.X,
+            cz + bz * range * reach + fx * shift + division.GuardOffset.Z);
     }
 
     private void Move(BattleShip ship)
@@ -1066,12 +1171,20 @@ public sealed class BattleSimulation
         Add((ulong)((PlayerSide ?? -1) + 1));
         Add((ulong)((Winner ?? -2) + 2));
         Add(_divisionRandom.State);
+        if (_divisions.Any(d => d.Guards is not null)) Add(_guardRandom.State);
         foreach (var d in _divisions)
         {
             Add((ulong)d.Id);
             Add((ulong)d.Spread);
             // Hashed only off the default, so replays recorded before formations keep their checksums.
             if (d.Formation != DivisionFormation.Column) Add(0xF0UL + (ulong)d.Formation);
+            if (d.Guards is { } guarded)
+            {
+                Add(0x6A0UL + (ulong)guarded.Id);
+                Add((ulong)d.GuardSlot + (d.Scouting ? 0x10000UL : 0UL));
+                AddFloat(d.GuardOffset.X);
+                AddFloat(d.GuardOffset.Z);
+            }
             AddFloat(d.SmokeEndsAt);
             AddFloat(d.SmokeCooldownEndsAt);
             AddFloat(d.SmokeCooldownMod);

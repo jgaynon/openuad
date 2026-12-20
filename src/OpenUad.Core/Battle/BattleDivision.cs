@@ -34,6 +34,15 @@ public sealed class BattleDivision
     public int Size { get; }
     public DivisionSpread Spread { get; set; }
     public DivisionFormation Formation { get; set; }
+    /// <summary>The division this one screens or scouts for, keeping station around it; null when it sails on its own.</summary>
+    public BattleDivision? Guards { get; internal set; }
+    /// <summary>Whether this division scouts (farther out) rather than screens.</summary>
+    public bool Scouting { get; internal set; }
+    /// <summary>This division's place among those guarding the same division: 0 takes the first bearing.</summary>
+    public int GuardSlot { get; internal set; } = -1;
+    /// <summary>A small random offset from the guard station, so guards do not sit exactly on their marks.</summary>
+    public (float X, float Z) GuardOffset { get; internal set; }
+    internal List<int> TakenGuardSlots { get; } = new();
     public IReadOnlyList<BattleShip> Ships => _ships;
     public BattleShip? Leader => _ships.FirstOrDefault(s => !s.IsSunk);
     internal bool IsFull => _ships.Count >= Size;
