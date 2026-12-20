@@ -61,7 +61,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | bc961df | A light division that rolls "follow the flagship" falls in astern of the flagship division's last ship on a free bearing, and keeps re-taking the nearest one; a split ship keeps its division's follow order |
 | 6283856 | Ships burn fuel in battle by throttle and size every three seconds, and the campaign takes it off their fuel (saved fuel and range for imported ships) |
 | a29b25b | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
-| (this commit) | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
+| 8c91f6b | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
