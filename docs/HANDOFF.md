@@ -64,6 +64,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 8c91f6b | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
 | 9b0e26a | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
 | c568195 | A Retreat order (button and R key) sends a division directly away from the enemy it fights; follow and guard orders end it and a split ship keeps it |
+| (this commit) | The computer's divisions retreat on their own when the median of their afloat ships' health (structure damage times flooding) falls below `division_retreat_threshold`, checked at the start and every 30 s |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -71,7 +72,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 175 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 176 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -125,10 +126,11 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Ships OpenUAD builds itself from saves made before upkeep carry no price, so they stay free. These fleets have no roles, so role upkeep does not apply; theatre ports with no game port of the same name or one-port province (the two North Sea starter ports and Sydney) have no capacity, so crowding never limits them. Imported fuel still holds the zone radius at its minimum (an estimate; see the audit), places ports at their sea area's centre, and does not model ammunition replenishment. The movement, refuelling and battle fuel rules are recorded in the research repo's campaign parity audit.
 - Minefields on paths: no available save contains a minefield and OpenUAD has no mine laying, so there is nothing to apply or test.
 - Ammunition replenishment: not needed for save parity. Vanilla saves store no per-ship ammunition (0 of 4,114 ship rows in three saves), so a loaded vanilla campaign starts every battle with full magazines, as OpenUAD does. The runtime refill rule is recorded in the audit.
+- The computer's side-wide retreat compares fleet strength estimates and AI personality values that are not yet recovered, so only the division rule is implemented (with the personality scale taken as 1).
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
-1. The computer's retreat decisions (median health against `division_retreat_threshold`, side power against `general_retreat_threshold`, both in `Ship.AILogic`) and how retreating ships end a battle (`BattleManager.MaybeFinishCombat`).
-2. Trace the below-cruising branch of battle fuel (`ModifySpeedShip`'s speed curve) so slow ships burn as the original's do.
+1. How retreating ships end a battle: recover the original's rule for finishing combat when ships withdraw, then the side-wide retreat once its strength estimate is recovered.
+2. Trace the below-cruising branch of battle fuel (the speed curve below cruising) so slow ships burn as the original's do.
 3. Draw the damage map over the ship's own rendered profile (the original paints damage onto side and top images of the actual ship; OpenUAD uses a generic hull outline).

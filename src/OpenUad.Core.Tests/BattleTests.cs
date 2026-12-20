@@ -229,6 +229,7 @@ internal static class BattleTests
         yield return ("A light division that follows the flagship's division falls in astern of its last ship", TestDivisionFollow);
         yield return ("Ships turn 85 degrees away from a torpedo whose track passes near them", TestTorpedoEvasion);
         yield return ("A retreating division's leader sails directly away from the enemy it fights", TestDivisionRetreat);
+        yield return ("The computer's divisions retreat once their ships are broken and flooded", TestComputerRetreat);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1287,6 +1288,96 @@ internal static class BattleTests
         var scouts = scoutDd.Division;
         Assert(scouts.Scouting && scout.Retreat(scouts) && !scouts.Scouting, "the retreat ends scouting");
         Assert(scout.Join(scoutDd, scout.Ships[0].Division) && !scouts.Retreating, "an emptied division keeps no retreat");
+    }
+
+    private static void TestComputerRetreat()
+    {
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        (BattleSimulation Sim, BattleShip[] Mine, BattleShip[] Theirs) Setup(int theirCount = 3, int? playerSide = 0, string threshold = "0.3")
+        {
+            var rules = RulesWith(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "0"), ("division_retreat_threshold", threshold));
+            var sim = new BattleSimulation(rules, 3ul) { PlayerSide = playerSide };
+            var mine = Enumerable.Range(0, 2).Select(i => sim.AddShip(SmokeShip($"M{i}", 0, false) with { Type = ShipType("dd"), Guns = armed }, i * 400f, 0f, 0f, 0f)).ToArray();
+            var theirs = Enumerable.Range(0, theirCount).Select(i => sim.AddShip(SmokeShip($"T{i}", 1, false) with { Type = ShipType("dd"), Guns = armed }, i * 400f, 40000f, 0f, 0f)).ToArray();
+            foreach (var ship in sim.Ships) ship.HoldFire = true;
+            return (sim, mine, theirs);
+        }
+        void Break(BattleShip ship, float share)
+        {
+            while (ship.StructureRatio < share) foreach (var section in ship.Sections) section.AddDamage(section.MaxHp * 0.01f);
+        }
+        void Wreck(BattleShip ship, float share)
+        {
+            for (float water = 0f; ship.FloodingRatio < share && water < 100f; water += 0.5f)
+                foreach (var section in ship.Sections) section.Water = water;
+            Break(ship, share);
+        }
+        void Run(BattleSimulation sim, int ticks = 1) { for (int i = 0; i < ticks; i++) sim.NextTick(); }
+
+        var whole = Setup().Theirs[0];
+        Close(BattleSimulation.RetreatHealth(whole), 1.0, msg: "an undamaged ship is whole");
+        Break(whole, 0.9f);
+        Assert(BattleSimulation.RetreatHealth(whole) > 0.99f, "a broken ship that is not flooded still counts as whole");
+
+        var (sim, mine, theirs) = Setup();
+        Wreck(theirs[0], 0.86f);
+        Wreck(theirs[1], 0.86f);
+        Wreck(mine[0], 0.86f);
+        Wreck(mine[1], 0.86f);
+        Assert(theirs.Take(2).All(s => BattleSimulation.RetreatHealth(s) < 0.3f && !s.IsSunk), "fixture: two of three broken and flooded");
+        Run(sim);
+        Assert(theirs[0].Division.Retreating, "the computer's division retreats once its median ship is past saving");
+        Assert(!mine[0].Division.Retreating, "the player's divisions retreat only on order");
+
+        (sim, mine, theirs) = Setup();
+        Wreck(theirs[0], 0.86f);
+        Run(sim);
+        Assert(!theirs[0].Division.Retreating, "one broken ship of three does not turn the division");
+
+        (sim, mine, theirs) = Setup();
+        Wreck(theirs[0], 0.86f);
+        Wreck(theirs[1], 0.86f);
+        sim.AutoOrders = false;
+        Run(sim);
+        Assert(!theirs[0].Division.Retreating, "without automatic orders nobody decides to retreat");
+
+        // The look comes every thirty seconds: damage after the first look waits for the next (wrecked ships flood
+        // fast, so the damage lands just before it).
+        (sim, mine, theirs) = Setup();
+        Run(sim, 118);
+        Wreck(theirs[0], 0.86f);
+        Wreck(theirs[1], 0.86f);
+        Run(sim, 2);
+        Assert(!theirs[0].Division.Retreating, "no look between the thirty-second checks");
+        Run(sim);
+        Assert(theirs[0].Division.Retreating && !theirs[0].IsSunk, "the next look, thirty seconds after the first, turns the division");
+
+        // An even count takes the mean of the middle two: 0.26 and 1 average above the threshold.
+        (sim, mine, theirs) = Setup(theirCount: 2);
+        Wreck(theirs[0], 0.86f);
+        Run(sim);
+        Assert(!theirs[0].Division.Retreating, "one broken ship of two averages above the threshold");
+
+        // Sunk ships do not count; the survivors decide.
+        (sim, mine, theirs) = Setup();
+        Wreck(theirs[0], 0.86f);
+        Wreck(theirs[1], 0.86f);
+        theirs[0].SinkReason = "test";
+        theirs[1].SinkReason = "test";
+        Run(sim);
+        Assert(!theirs[2].Division.Retreating, "a whole survivor does not retreat for its sunk consorts");
+
+        // The threshold is a rule, and with no player side every division is the computer's.
+        (sim, mine, theirs) = Setup(threshold: "0.8");
+        Wreck(theirs[0], 0.5f);
+        Wreck(theirs[1], 0.5f);
+        Run(sim);
+        Assert(theirs[0].Division.Retreating, "a higher threshold turns a division sooner");
+        (sim, mine, theirs) = Setup(playerSide: null);
+        Wreck(mine[0], 0.86f);
+        Wreck(mine[1], 0.86f);
+        Run(sim);
+        Assert(mine[0].Division.Retreating, "with no player every side's divisions decide for themselves");
     }
 
     private static void TestTorpedoEvasion()

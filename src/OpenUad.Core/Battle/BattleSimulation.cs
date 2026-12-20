@@ -234,6 +234,28 @@ public sealed class BattleSimulation
         return true;
     }
 
+    private const int TicksPerRetreatCheck = (int)(30f / TickSeconds);
+
+    /// <summary>A ship's health for retreat decisions: 1 less its structure damage times its flooding, each 0 to 1.</summary>
+    internal static float RetreatHealth(BattleShip ship) => 1f - Math.Clamp(ship.StructureRatio * ship.FloodingRatio, 0f, 1f);
+
+    // Every thirty seconds each division the computer commands that is not already retreating retreats when the median
+    // health of its ships afloat falls below the division retreat threshold. The original scales the threshold by its
+    // AI personality's defence over offence, clamped to 0.1..3; OpenUAD has no personalities, so the scale is 1.
+    private void ComputerRetreats()
+    {
+        float threshold = _rules.Param("division_retreat_threshold", 0.3f);
+        foreach (var division in _divisions)
+        {
+            if (division.Retreating || division.Leader is not { } leader || (PlayerSide is { } player && leader.Spec.Side == player)) continue;
+            var health = division.Ships.Where(s => !s.IsSunk).Select(RetreatHealth).OrderBy(h => h).ToList();
+            if (health.Count == 0) continue;
+            int mid = health.Count / 2;
+            float median = health.Count % 2 == 1 ? health[mid] : (health[mid - 1] + health[mid]) / 2f;
+            if (median < threshold) Retreat(division);
+        }
+    }
+
     // A retreating leader turns directly away from the enemy it is shooting at, or else the nearest enemy in sight;
     // with none in sight it holds its course.
     private void SteerAway(BattleShip ship)
@@ -421,6 +443,8 @@ public sealed class BattleSimulation
         foreach (var division in _divisions)
             if (division.Guards is not null && division.Leader is { } guardLeader) UpdateGuardTarget(division, guardLeader);
         if (_tick % TicksPerEvasion == 0) UpdateEvasion();
+        // The original's timer fires on its first call, so the first look is at the start.
+        if (AutoOrders && (_tick - 1) % TicksPerRetreatCheck == 0) ComputerRetreats();
         AiSmoke();
         foreach (var ship in _ships)
         {
