@@ -42,7 +42,8 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 19abc66 | New campaigns' starting cash varies by up to the original's randomness, seeded from the campaign |
 | 4b9eb52 | New campaigns forecast a year of wealth growth on the state budget from government, budget size and start decade; the monthly naval budget against the original's 1900 start moved from 0.84–0.97 to 0.92–0.99 |
 | 37538d3 | Imported ships refuel in their own ports each month: full when the port has room, 25 points when it is crowded |
-| (this commit) | Imported task forces burn fuel for the distance they sail and the zone they hold, against each ship's range from its type, fuel technology and size, and draw fuel at sea from their nearest home port |
+| 5ecee45 | Imported task forces burn fuel for the distance they sail and the zone they hold, against each ship's range from its type, fuel technology and size, and draw fuel at sea from their nearest home port |
+| (this commit) | Imported task forces that reach a destination port dock there; forces with failed routes no longer burn fuel |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -50,7 +51,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 157 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 158 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -96,6 +97,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Campaign fleet movement for imported forces: route recalculation, arrival and minefields on the path, then battle fuel and ammunition replenishment.
+1. Minefields on imported forces' paths, then ammunition replenishment. Route recalculation needs the original's navigation mesh.
 2. Give table-built fleets fuel state once their movement has distances.
 3. Trace the engine weight spread with a probe of the original's intermediate values.

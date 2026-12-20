@@ -19,7 +19,45 @@ public sealed partial class CampaignSimulation
         }
         ImportedTaskForces = forces;
         BurnImportedTaskForceFuel(ImportedTaskForces, previous);
+        DockArrivedTaskForces(previous);
         ReplenishImportedFuelAtSea();
+    }
+
+    /// <summary>
+    /// A force that has just sailed the last step of its route to a destination port puts its ships into that port
+    /// (status in port, located in the port's sea area, no task force) and is dissolved. Forces ending at a point at
+    /// sea stay where they are.
+    /// </summary>
+    private void DockArrivedTaskForces(SavedTaskForce[] previous)
+    {
+        var ports = ImportedPorts.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var remaining = new List<SavedTaskForce>(ImportedTaskForces.Count);
+        for (int f = 0; f < ImportedTaskForces.Count; f++)
+        {
+            var force = ImportedTaskForces[f];
+            bool arrived = force.PathIndex != previous[f].PathIndex && force.PathIndex == force.Path.Count - 1 &&
+                !string.IsNullOrEmpty(force.Destination) && ports.ContainsKey(force.Destination);
+            if (!arrived)
+            {
+                remaining.Add(force);
+                continue;
+            }
+            // The force dissolves on arrival even if its nation is no longer in the campaign.
+            if (Nations.FirstOrDefault(n => n.Id == force.Nation) is not { } owner) continue;
+            var port = ports[force.Destination!];
+            var members = force.VesselIds.ToHashSet(StringComparer.Ordinal);
+            for (int i = 0; i < owner.Fleet.Count; i++)
+            {
+                var ship = owner.Fleet[i];
+                if (ship.IsSunk || ship.ImportedState is not { VesselId: { } id } state || !members.Contains(id)) continue;
+                owner.Fleet[i] = ship with { ImportedState = state with
+                {
+                    Status = SavedVesselStatus.InPort, Port = port.Id, Location = port.SeaAreaId ?? state.Location,
+                    TaskForceId = Guid.Empty.ToString(),
+                } };
+            }
+        }
+        ImportedTaskForces = remaining.ToArray();
     }
 
     /// <summary>

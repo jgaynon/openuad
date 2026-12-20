@@ -20,6 +20,7 @@ internal static class OpenUadCampaignSaveTests
         yield return ("Imported task forces at sea draw fuel from their nearest home port", SeaRefuelling);
         yield return ("Sea refuelling picks the nearest held port, breaks ties by id and counts foreign ships' room", SeaRefuellingPortChoice);
         yield return ("Fuel burn continues identically after an OpenUAD save", MovementFuelContinuation);
+        yield return ("An imported task force reaching its destination port docks its ships there", TaskForceArrival);
         yield return ("OpenUAD save rejects active battles and keeps the previous file after a failed write", FailedWrite);
         yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
         yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
@@ -341,6 +342,52 @@ internal static class OpenUadCampaignSaveTests
         Assert(Fuels(straight).SequenceEqual(Fuels(resumed)) && Fuels(straight).All(f => f < 80f) &&
             Fuels(straight)[0] != Fuels(straight)[1],
             $"same burn after reload: {string.Join(",", Fuels(straight))} vs {string.Join(",", Fuels(resumed))}");
+    }
+
+    private static void TaskForceArrival()
+    {
+        var campaign = Campaign();
+        var player = campaign.Nations.First();
+        var rival = campaign.Nations[1];
+        player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+        campaign.ImportedSeaAreas = new[] { new SavedSeaArea("sea", new CampaignWorldPoint(3, 0, 4), new[] { "port" }) };
+        campaign.ImportedPorts = new[] { new SavedPort("port", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 100_000, SeaAreaId = "sea" } };
+        var start = new CampaignWorldPoint(0, 0, 0);
+        var end = new CampaignWorldPoint(3, 0, 4);
+        var far = new CampaignWorldPoint(9, 0, 12);
+        SavedTaskForce Force(string id, string destination, params CampaignWorldPoint[] path) =>
+            new(id, "a", new[] { id }, null, destination, "home", 0, path[0], path, Array.Empty<CampaignWorldPoint>());
+        campaign.ImportedTaskForces = new[]
+        {
+            Force("docking", "port", start, end) with { VesselIds = new[] { "docking", "second", "sunk", "theirs" } },
+            Force("open", "", start, end),
+            Force("unknown", "nowhere", start, end),
+            Force("underway", "port", start, end, far),
+            Force("waiting", "port", new CampaignWorldPoint(150, 0, 0), end) with { PendingBattleTurn = campaign.CurrentTurn + 1 },
+            Force("orphan", "port", start, end) with { Nation = "gone" },
+        };
+        var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+        SavedVesselState State(string id) => new(SavedVesselStatus.AtSea, id, "open_sea", "", "", null, null)
+            { VesselId = id, Fuel = 80f, RangeKm = 10_000 };
+        foreach (string id in new[] { "docking", "open", "unknown", "underway", "waiting", "second", "sunk" })
+            player.Fleet.Add(ship with { ImportedState = State(id), IsSunk = id == "sunk" });
+        rival.Fleet.Add(ship with { ImportedState = State("theirs") });
+        campaign.NextTurn();
+        SavedVesselState Of(string id) => player.Fleet.Single(f => f.ImportedState!.VesselId == id).ImportedState!;
+        foreach (string id in new[] { "docking", "second" })
+            Assert(Of(id) is { Status: SavedVesselStatus.InPort, Port: "port", Location: "sea", TaskForceId: "00000000-0000-0000-0000-000000000000" } &&
+                Of(id).Fuel < 80f, $"{id} docks at its destination after the last step's fuel and no sea refuelling: {Of(id)}");
+        Assert(Of("sunk").Status == SavedVesselStatus.AtSea && rival.Fleet[0].ImportedState!.Status == SavedVesselStatus.AtSea,
+            "a sunk member and another nation's ship do not dock");
+        Assert(Of("open").Fuel == 100f, $"a force ending at sea beside the port refuels at sea: {Of("open").Fuel}");
+        Assert(campaign.ImportedTaskForces.Select(f => f.Id).SequenceEqual(new[] { "open", "unknown", "underway", "waiting" }),
+            "docked and ownerless arrivals are gone; forces at sea, bound for an unknown port, under way or held by a battle remain");
+        // Far from port it still draws 0.25 x 0.1 x 1.5 of a 25-point step at sea, but burns nothing.
+        Assert(Of("waiting").Status == SavedVesselStatus.AtSea && Math.Abs(Of("waiting").Fuel!.Value - (80f + 25f * 0.0375f)) < 1e-4 &&
+            campaign.ImportedTaskForces.Single(f => f.Id == "waiting").PathIndex == 0, $"a force held by a battle neither moves nor burns: {Of("waiting").Fuel}");
+        campaign.NextTurn();
+        Assert(Of("waiting").Status == SavedVesselStatus.InPort && campaign.ImportedTaskForces.All(f => f.Id != "waiting"),
+            "it docks the turn after");
     }
 
     private static void ArmyAllocation()
