@@ -117,8 +117,8 @@ public sealed partial class CampaignSimulation
                     float blend = Math.Clamp(amount / total, 0f, 1f);
                     state = CheckLowCrew(state with
                     {
-                        // The missing men are counted rounded, so taking them fills the ship.
-                        CrewPercent = 1f,
+                        // As in the game, the rounded count can leave a sliver short, topped up by one man next month.
+                        CrewPercent = Math.Clamp((share * total + amount) / total, 0f, 1f),
                         CrewTraining = current + (poolTraining - current) * blend,
                     }, Params);
                 }

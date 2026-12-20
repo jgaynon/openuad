@@ -362,14 +362,18 @@ internal static class FleetBattleTests
         // are too small to train, so both only slip from the blended value.
         Assert(CampaignSimulation.CrewTrainingOf(fleet[0]) is > 20f and <= 26f && CampaignSimulation.CrewTrainingOf(fleet[1]) is > 44f and <= 50f,
             $"new men bring the pool's training: {CampaignSimulation.CrewTrainingOf(fleet[0])} {CampaignSimulation.CrewTrainingOf(fleet[1])}");
-        // A fractional shortfall is filled in one month and costs nothing the next.
+        // A fractional shortfall leaves a sliver after rounding, which the next month tops up with one man; then no more.
         var odd = Campaign(5000);
         odd.Nations[0].Fleet[0] = odd.Nations[0].Fleet[0] with { ImportedState = odd.Nations[0].Fleet[0].ImportedState! with { CrewPercent = 0.59975f } };
         odd.NextTurn();
         int afterFirst = odd.Nations[0].ImportedEconomy!.CrewPool!.Value;
+        float sliver = odd.Nations[0].Fleet[0].ImportedState!.CrewPercent!.Value;
         odd.NextTurn();
-        Assert(odd.Nations[0].Fleet[0].ImportedState?.CrewPercent == 1f && afterFirst == 5000 - 400 - 1000 &&
-            odd.Nations[0].ImportedEconomy?.CrewPool == afterFirst, $"a full ship takes no more men: {afterFirst} {odd.Nations[0].ImportedEconomy?.CrewPool}");
+        int afterSecond = odd.Nations[0].ImportedEconomy!.CrewPool!.Value;
+        odd.NextTurn();
+        Assert(sliver is > 0.999f and < 1f && afterFirst == 5000 - 400 - 1000 && afterSecond == afterFirst - 1 &&
+            odd.Nations[0].Fleet[0].ImportedState?.CrewPercent == 1f && odd.Nations[0].ImportedEconomy?.CrewPool == afterSecond,
+            $"the sliver costs one man, then a full ship takes none: {sliver} {afterFirst} {afterSecond} {odd.Nations[0].ImportedEconomy?.CrewPool}");
         var empty = Campaign(400);
         empty.NextTurn();
         Assert(empty.Nations[0].Fleet[0].ImportedState?.CrewPercent == 0.6f && empty.Nations[0].Fleet[1].ImportedState?.Status == SavedVesselStatus.LowCrew &&
