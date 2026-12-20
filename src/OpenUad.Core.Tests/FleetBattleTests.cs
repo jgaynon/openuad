@@ -26,6 +26,7 @@ internal static class FleetBattleTests
         yield return ("Computer nations take their personalities from the players table and bring them to battle", NationPersonalities);
         yield return ("Without the historical AI, computer nations take random personalities among those marked random", RandomPersonalities);
         yield return ("A new campaign may start in any decade as any enabled major power", NewCampaignChoices);
+        yield return ("A nation's designs list each plan among its ships afloat and on order once", NationDesigns);
         yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
         yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
         yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
@@ -293,6 +294,27 @@ internal static class FleetBattleTests
         Assert(other.NextTurn().Battles.Count == 0, "an empty type table brings no battles");
         other.BattleTypes = null;
         Assert(other.NextTurn().Battles.Count == 1, "without battle types every meeting is fought");
+    }
+
+    private static void NationDesigns()
+    {
+        static ShipBlueprint Plan(string name, string hull, float tons, float belt = 6f) =>
+            new(name, hull, tons, 21f, new ArmorScheme(BeltInches: belt), Array.Empty<string>(), Array.Empty<PlacedPart>());
+        var nation = new NationState("n", "N", true, 1_000_000, 1_000_000);
+        // Two ships of one plan under their own names, one of another tonnage, a sunk one, one without a plan, and one on order.
+        nation.Fleet.Add(Ship("A", 0, 12f, 1f, 2f) with { Blueprint = Plan("A", "bb_1", 20000f) });
+        nation.Fleet.Add(Ship("B", 0, 12f, 1f, 2f) with { Blueprint = Plan("B", "bb_1", 20000f) });
+        nation.Fleet.Add(Ship("C", 0, 12f, 1f, 2f) with { Blueprint = Plan("C", "bb_1", 22000f) });
+        nation.Fleet.Add(Ship("Sunk", 0, 12f, 1f, 2f) with { Blueprint = Plan("Sunk", "ca_1", 9000f), IsSunk = true });
+        nation.Fleet.Add(Ship("Plain", 0, 12f, 1f, 2f));
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        campaign.Nations.Add(nation);
+        Assert(campaign.TryOrderShip(nation, Ship("D", 0, 12f, 1f, 2f) with { Blueprint = Plan("D", "bb_1", 20000f, belt: 8f), ShipClass = "bc" }, 1000),
+            "the order is placed");
+        var designs = DesignLibrary.Designs(nation);
+        Assert(designs.Select(d => (d.Design.Name, d.Design.TargetDisplacementTons, d.Ships, d.ShipClass)).SequenceEqual(new[]
+            { ("A", 20000f, 2, "bb"), ("C", 22000f, 1, "bb"), ("D", 20000f, 1, "bc") }),
+            $"one entry per plan, in fleet then yard order, counting its ships: {string.Join(";", designs.Select(d => (d.Design.Name, d.Ships)))}");
     }
 
     private static void NewCampaignChoices()

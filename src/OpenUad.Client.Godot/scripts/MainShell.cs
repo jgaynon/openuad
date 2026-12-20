@@ -547,6 +547,7 @@ public partial class MainShell : Control
     private void RefreshFleetView()
     {
         if (_fleetText is null) return;
+        RefreshDesignList();
         RefreshEncounterControls();
         RefreshFleetOrders();
         RefreshCampaignMap();
@@ -733,6 +734,7 @@ public partial class MainShell : Control
         overviewBox.AddChild(_designSections);
         overview.AddChild(overviewBox);
         viewStack.AddChild(overview);
+        viewStack.AddChild(BuildDesignsPanel());
         split.AddChild(viewStack);
 
         // The shipyard basin is sheltered: low ripples and no whitecaps, as in the original's dock.
