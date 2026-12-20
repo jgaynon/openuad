@@ -230,6 +230,7 @@ internal static class BattleTests
         yield return ("Ships turn 85 degrees away from a torpedo whose track passes near them", TestTorpedoEvasion);
         yield return ("A retreating division's leader sails directly away from the enemy it fights", TestDivisionRetreat);
         yield return ("The computer's divisions retreat once their ships are broken and flooded", TestComputerRetreat);
+        yield return ("Ships and torpedoes move along the battle speed curve", TestBattleSpeedCurve);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1288,6 +1289,74 @@ internal static class BattleTests
         var scouts = scoutDd.Division;
         Assert(scouts.Scouting && scout.Retreat(scouts) && !scouts.Scouting, "the retreat ends scouting");
         Assert(scout.Join(scoutDd, scout.Ships[0].Division) && !scouts.Retreating, "an emptied division keeps no retreat");
+    }
+
+    // Test values, not the game's: everything doubles from zero, then past 10 knots a further half.
+    private static readonly (string, string)[] SpeedCurve =
+        { ("speed_modifiers_total", "2"), ("speed_threshold_1", "0"), ("speed_mult_1", "2"), ("speed_threshold_2", "10"), ("speed_mult_2", "1.5") };
+
+    private static void TestBattleSpeedCurve()
+    {
+        const float K = Angles.KnotsToMps;
+        var plain = Rules();
+        Close(plain.MovingSpeed(20f * K), 20f * K, msg: "with no curve a ship moves at its rated speed");
+        var rules = RulesWith(SpeedCurve);
+        Close(rules.MovingSpeed(20f * K), 55f * K, msg: "20 knots doubles to 40, then (40 - 10) x 1.5 + 10 = 55");
+        Close(rules.MovingSpeed(4f * K), 8f * K, msg: "below the second threshold only the first applies");
+        Close(rules.RatedSpeed(55f * K), 20f * K, msg: "the backward walk undoes the curve");
+        Close(rules.MovingSpeed(0f), 0f, msg: "a stopped ship stays stopped");
+        Assert(rules.MovingSpeed(-1f) == -1f, "speeds below the first threshold pass through");
+        var partial = RulesWith(("speed_modifiers_total", "1"), ("speed_threshold_1", "0"), ("speed_mult_1", "2"), ("speed_threshold_2", "10"), ("speed_mult_2", "1.5"));
+        Close(partial.MovingSpeed(20f * K), 40f * K, msg: "pairs past the total are ignored");
+
+        var none = Array.Empty<BattleGunSpec>();
+        var sim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var ship = sim.AddShip(Battleship("mover", 0, ShipType(), 1000f, new ArmorScheme(), none), 0f, 0f, 0f, 20f);
+        ship.OrderedSpeedKnots = 20f;
+        sim.AddShip(Battleship("far", 1, ShipType(), 1000f, new ArmorScheme(), none), 0f, 60000f, 180f, 0f);
+        for (int i = 0; i < 40; i++) sim.NextTick();
+        Assert(Math.Abs(ship.Z - 55f * K * 10f) < 1f, $"ten seconds at 20 knots rated covers 55 knots' worth of sea, got {ship.Z:F1} m");
+        Close(ship.SpeedKnots, 20f, msg: "the ship's own speed stays its rated speed");
+
+        var torpedoes = TorpedoSim(RulesWith(SpeedCurve.Append(NoPremature).Append(NoDeviation).Append(("torpedo_inaccuracy", "0")).Append(("speed_torpedo_mod", "1.1")).ToArray()), 4000f, targetHeading: 0f, tubes: 1);
+        torpedoes.NextTick();
+        Close(torpedoes.TorpedoesInWater[0].SpeedMps, 1.1f * rules.MovingSpeed(40f * K), msg: "torpedoes run at the curve's speed times speed_torpedo_mod");
+
+        // Guns lead a target by the distance it moves, not the distance its rated speed would take it.
+        var gunSim = new BattleSimulation(RulesWith(SpeedCurve), 5ul) { AutoOrders = false };
+        var armed = new[] { BattleGun("g", Gun("g", 12f), 0f, 0f, 180f) };
+        var gunner = gunSim.AddShip(Battleship("gunner", 0, ShipType(), 20000f, new ArmorScheme(), armed), 0f, 0f, 0f, 0f);
+        var crossing = gunSim.AddShip(Battleship("crossing", 1, ShipType(), 20000f, new ArmorScheme(), none), 0f, 8000f, 90f, 20f);
+        crossing.OrderedSpeedKnots = 20f;
+        gunner.Target = crossing;
+        ShellInFlight? shell = null;
+        float atFire = 0f;
+        for (int i = 0; i < 2400 && shell is null; i++)
+        {
+            gunSim.NextTick();
+            if (gunSim.Shells.FirstOrDefault(sh => sh.WillHit) is { } first) (shell, atFire) = (first, crossing.X);
+        }
+        Assert(shell is not null, "fixture: the gunner lands a hit");
+        float moved = gunSim.MovingMps(crossing) * shell!.Arc.FlightTime, rated = crossing.SpeedMps * shell.Arc.FlightTime;
+        Assert(Math.Abs(shell.EndX - atFire - moved) < (moved - rated) / 4f, $"the aim point leads by the moving speed: {shell.EndX - atFire:F0} m against {moved:F0} (rated {rated:F0})");
+
+        var crossingTorpedo = TorpedoSim(RulesWith(SpeedCurve.Append(NoPremature).Append(NoDeviation).Append(("torpedo_inaccuracy", "0")).ToArray()), 4000f, targetHeading: 90f, tubes: 1);
+        var aimedAt = crossingTorpedo.Ships[1];
+        float targetMoving = crossingTorpedo.MovingMps(aimedAt), fish = rules.MovingSpeed(40f * K);
+        float run = BattleSimulation.TorpedoRunTime(aimedAt.X, aimedAt.Z, targetMoving, 0f, fish)!.Value;
+        float intercept = Angles.Bearing(aimedAt.X + targetMoving * run, aimedAt.Z);
+        crossingTorpedo.NextTick();
+        Assert(MathF.Abs(Angles.Delta(crossingTorpedo.TorpedoesInWater[0].Heading - intercept)) < 0.5f,
+            $"a torpedo aims where a crossing target will be at its moving speed: {crossingTorpedo.TorpedoesInWater[0].Heading:F1} against {intercept:F1}");
+        Close(rules.MovingSpeed(30f * K), RulesWith(SpeedCurve.Skip(1).Prepend(("speed_modifiers_total", "3")).Append(("speed_threshold_3", "5")).Append(("speed_mult_3", "0")).ToArray()).MovingSpeed(30f * K),
+            msg: "a pair that would stop ships is left out");
+
+        // Battle fuel's throttle is the rated speed over the moving top speed.
+        var fuelSim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var full = fuelSim.AddShip(Battleship("full", 0, ShipType(), 1000f, new ArmorScheme(), none) with { MaxSpeedKnots = 20f }, 0f, 0f, 0f, 20f);
+        full.OrderedSpeedKnots = 20f;
+        float top = MathF.Pow((full.Spec.Tonnage + 5000f) / 25000f, 0.25f) * 0.5f;
+        Close(fuelSim.BattleFuelRate(full), top * 20f / 55f, msg: "full rated speed is 20/55 of the moving top speed's burn");
     }
 
     private static void TestComputerRetreat()

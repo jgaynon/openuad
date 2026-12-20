@@ -26,6 +26,37 @@ public sealed class BattleRules
 
     internal float Param(string key, float fallback) => _p.GetFloat(key, fallback);
 
+    private (float Threshold, float Mult)[]? _speedCurve;
+
+    // The speed curve: for each of speed_modifiers_total pairs in turn, the part of the speed above the pair's
+    // threshold (knots) is multiplied by its multiplier. Ships and torpedoes move at the result; the ship's rated
+    // speed stays its own. With no pairs set the curve changes nothing.
+    private (float Threshold, float Mult)[] SpeedCurve => _speedCurve ??= Enumerable
+        .Range(1, Math.Max(0, (int)Param("speed_modifiers_total", 1f)))
+        .Select(n => (Threshold: Param($"speed_threshold_{n}", 0f) * Angles.KnotsToMps, Mult: Param($"speed_mult_{n}", 1f)))
+        // A pair that would stop or reverse speeds (or is not a number) cannot be undone, so it is left out.
+        .Where(pair => float.IsFinite(pair.Threshold) && float.IsFinite(pair.Mult) && pair.Mult > 0f)
+        .ToArray();
+
+    /// <summary>The speed, in m/s, that a ship rated at <paramref name="ratedMps"/> moves at in battle.</summary>
+    internal float MovingSpeed(float ratedMps)
+    {
+        float speed = ratedMps;
+        foreach (var (threshold, mult) in SpeedCurve)
+            if (threshold <= speed) speed = (speed - threshold) * mult + threshold;
+        return speed;
+    }
+
+    /// <summary>The rated speed, in m/s, of a ship moving at <paramref name="movingMps"/>: the curve walked backwards.</summary>
+    internal float RatedSpeed(float movingMps)
+    {
+        float speed = movingMps;
+        var curve = SpeedCurve;
+        for (int i = curve.Length - 1; i >= 0; i--)
+            if (curve[i].Threshold <= speed) speed = (speed - curve[i].Threshold) / curve[i].Mult + curve[i].Threshold;
+        return speed;
+    }
+
     private static float Lerp(float a, float b, float t) => a + (b - a) * Math.Clamp(t, 0f, 1f);
     private static float Sin(float degrees) => MathF.Sin(degrees * MathF.PI / 180f);
     private static float Cos(float degrees) => MathF.Cos(degrees * MathF.PI / 180f);

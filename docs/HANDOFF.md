@@ -65,6 +65,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 9b0e26a | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
 | c568195 | A Retreat order (button and R key) sends a division directly away from the enemy it fights; follow and guard orders end it and a split ship keeps it |
 | b7dca61 | The computer's divisions retreat on their own when the median of their afloat ships' health (structure damage times flooding) falls below `division_retreat_threshold`, checked at the start and every 30 s |
+| (this commit) | Ships and torpedoes move along the battle speed curve (`speed_threshold_n`, `speed_mult_n`), as the original's do: about twice their rated speed with the game's values. Guns and torpedoes aim at the moving speed, fuel throttle is rated over moving top speed, and capture replays convert recorded speeds back. With local captures the Repulse replay comparison, which failed before, now passes |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -72,9 +73,10 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 176 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 177 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 186 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -87,6 +89,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-speed-curve.png`: a campaign battle with ships moving along the speed curve.
 - `division-retreat.png`: a division retreating from the start of a campaign battle.
 - `battle-avoid-torpedoes.png`: the Avoid torpedoes button.
 - `battle-damage-silhouette.png`: the damage map on side and top hull outlines.
@@ -96,6 +99,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Decisions
 
+- Ships keep their rated speed for turning, acceleration and hit chance; only motion and aiming use the moving speed, as the original converts back for those. A curve pair with a non-positive multiplier is ignored so the curve can always be undone.
 - Radar has no detection effect. The evidence shows it only drives the UI radar ring and campaign mission weighting.
 - Starting squadrons fall back to any nation's hull when a nation has none of a type. This was kept deliberately.
 - The firing-reveal chance is 0 when the parameter is missing, so no random draw happens.
@@ -132,5 +136,5 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Recommended next three tasks
 
 1. How retreating ships end a battle: recover the original's rule for finishing combat when ships withdraw, then the side-wide retreat once its strength estimate is recovered.
-2. Trace the below-cruising branch of battle fuel (the speed curve below cruising) so slow ships burn as the original's do.
+2. Carry each ship's cruising-speed technology and stat into battle so the below-cruising fuel rate (traced) can apply.
 3. Draw the damage map over the ship's own rendered profile (the original paints damage onto side and top images of the actual ship; OpenUAD uses a generic hull outline).

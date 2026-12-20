@@ -313,11 +313,13 @@ public sealed class BattleSimulation
     // Every three seconds a ship afloat burns fuel at a rate rising with its ordered share of full speed, up to a
     // maximum that grows slowly with displacement: (tonnage + 5000) / 25000 to the quarter power, times the full-throttle
     // modifier.
-    private float BattleFuelRate(BattleShip ship)
+    internal float BattleFuelRate(BattleShip ship)
     {
         float sizeRatio = (ship.Spec.Tonnage + 5000f) / 25000f;
         float full = MathF.Pow(sizeRatio, 0.25f) * _rules.Param("fuel_battle_max_throttle_mod", 0.5f);
-        float throttle = ship.Spec.MaxSpeedKnots > 0f ? ship.OrderedSpeedKnots / ship.Spec.MaxSpeedKnots : 0f;
+        // The rated speed asked for over the top speed the ship moves at, so full speed is under full throttle.
+        float top = _rules.MovingSpeed(ship.Spec.MaxSpeedKnots * Angles.KnotsToMps) / Angles.KnotsToMps;
+        float throttle = top > 0f ? ship.OrderedSpeedKnots / top : 0f;
         return float.IsFinite(throttle) ? Lerp(0f, full, throttle) : 0f;
     }
 
@@ -905,6 +907,9 @@ public sealed class BattleSimulation
         }
     }
 
+    /// <summary>How fast the ship actually moves, in m/s: its speed through the battle speed curve.</summary>
+    internal float MovingMps(BattleShip ship) => _rules.MovingSpeed(ship.SpeedMps);
+
     private void Move(BattleShip ship)
     {
         float limit = SpeedLimitKnots(ship);
@@ -915,8 +920,9 @@ public sealed class BattleSimulation
         ship.TurnRate = Angles.Approach(ship.TurnRate, wanted, 0.15f * TickSeconds);
         ship.Heading = Angles.Wrap360(ship.Heading + ship.TurnRate * TickSeconds);
         var (fx, fz) = Angles.Forward(ship.Heading);
-        ship.X += fx * ship.SpeedMps * TickSeconds;
-        ship.Z += fz * ship.SpeedMps * TickSeconds;
+        float moving = MovingMps(ship);
+        ship.X += fx * moving * TickSeconds;
+        ship.Z += fz * moving * TickSeconds;
     }
 
     private void WorkGuns(BattleShip ship)
@@ -963,7 +969,7 @@ public sealed class BattleSimulation
         var arc = _rules.Arc(spec.Gun, spec.Mark, ShellType.AP, distance) ?? BattleArc.Instant(distance);
         var armor = target.Spec.Armor;
         var shell = arc.IsInstant ? ShellType.AP : _rules.ChooseShell(spec.Gun, spec.Mark, arc, armor.BeltInches * 25.4f, armor.DeckInches * 25.4f, dx);
-        float lead = target.SpeedMps * arc.FlightTime;
+        float lead = MovingMps(target) * arc.FlightTime;
         int shots = Math.Min(gun.Spec.Barrels, gun.Ammo);
         for (int i = 0; i < shots; i++)
         {
@@ -1299,13 +1305,14 @@ public sealed class BattleSimulation
         {
             tube.ReloadLeft = MathF.Max(0f, tube.ReloadLeft - TickSeconds);
             if (ship.HoldTorpedoes || tube.Ammo <= 0 || tube.ReloadLeft > 0f || ship.Target is not { } target) continue;
-            float speed = tube.Spec.SpeedKnots * Angles.KnotsToMps;
+            float speed = _rules.Param("speed_torpedo_mod", 1f) * _rules.MovingSpeed(tube.Spec.SpeedKnots * Angles.KnotsToMps);
             if (speed <= 0f || Distance(ship, target) > tube.Spec.RangeMeters) continue;
             var (x, z) = ToWorld(ship, tube.Spec.X, tube.Spec.Z);
             var (vx, vz) = Angles.Forward(target.Heading);
-            if (TorpedoRunTime(target.X - x, target.Z - z, vx * target.SpeedMps, vz * target.SpeedMps, speed) is not { } time) continue;
+            float targetSpeed = MovingMps(target);
+            if (TorpedoRunTime(target.X - x, target.Z - z, vx * targetSpeed, vz * targetSpeed, speed) is not { } time) continue;
             if (time > tube.Spec.RangeMeters / speed * 1.3f) continue;
-            float bearing = Angles.Bearing(target.X + vx * target.SpeedMps * time - x, target.Z + vz * target.SpeedMps * time - z);
+            float bearing = Angles.Bearing(target.X + vx * targetSpeed * time - x, target.Z + vz * targetSpeed * time - z);
             float relative = Angles.Delta(bearing - ship.Heading);
             bool Bears(float rest) => MathF.Abs(Angles.Delta(relative - rest)) <= tube.Spec.ArcHalfAngle;
             if (!Bears(tube.Spec.RestBearing) && !(tube.Spec.BothSides && Bears(-tube.Spec.RestBearing))) continue;

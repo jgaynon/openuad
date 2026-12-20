@@ -104,7 +104,8 @@ internal static class BattleReplayTests
             var track = ship == first ? firstTrack : secondTrack;
             var motion = track.At(start + time);
             ship.SetPose(motion.X, motion.Z, motion.Heading);
-            ship.SpeedKnots = motion.SpeedMps / Angles.KnotsToMps;
+            // Captures record how fast a ship moves; the simulation keeps its rated speed and moves it along the curve.
+            ship.SpeedKnots = rules.RatedSpeed(motion.SpeedMps) / Angles.KnotsToMps;
             ship.TurnRate = motion.TurnRate;
         }
 
