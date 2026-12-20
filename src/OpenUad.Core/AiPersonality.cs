@@ -89,7 +89,7 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
     }
 
     // FNV-1a over the id, mixed with the seed: stable across runs, unlike string.GetHashCode.
-    private static ulong Mix(string id, int seed)
+    internal static ulong Mix(string id, int seed)
     {
         ulong hash = 14695981039346656037UL ^ (uint)seed;
         foreach (char c in id) hash = (hash ^ c) * 1099511628211UL;

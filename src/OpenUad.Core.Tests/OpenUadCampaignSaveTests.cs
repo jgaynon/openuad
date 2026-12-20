@@ -105,9 +105,10 @@ internal static class OpenUadCampaignSaveTests
             "commissioning uses the base build duration and saved port");
         Assert(fleet[4].ImportedState is
             { Status: SavedVesselStatus.Commissioning, Port: "port", Location: "sea", BuildProgress: 0f,
-              RepairProgress: 0f, CrewTraining: 0.25f } &&
+              RepairProgress: 0f, CrewTraining: float training } && training is >= 0f and < 0.25f &&
             fleet[3].ImportedState is { Status: SavedVesselStatus.Mothballed, Port: "port" } &&
             reopened.Nations.First().ImportedEconomy?.CrewPool == 20,
+            // The new crew comes from the pool at its training (0.25) and then trains with the month, which here loses a little.
             "the last completed build takes crew first, and a pool equal to the requirement cannot commission the next");
         Assert(reopened.ImportedSeaAreas.Single().ProvinceIds.SequenceEqual(new[] { "port" }),
             "saved geography survives an OpenUAD reload");

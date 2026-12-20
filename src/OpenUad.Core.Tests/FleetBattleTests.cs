@@ -28,6 +28,7 @@ internal static class FleetBattleTests
         yield return ("A new campaign may start in any decade as any enabled major power", NewCampaignChoices);
         yield return ("A nation's designs list each plan among its ships afloat and on order once", NationDesigns);
         yield return ("Crew training levels come from the table, least trained first", TrainingLevels);
+        yield return ("Crews train each month by the training budget, up to a ceiling", MonthlyCrewTraining);
         yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
         yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
         yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
@@ -295,6 +296,87 @@ internal static class FleetBattleTests
         Assert(other.NextTurn().Battles.Count == 0, "an empty type table brings no battles");
         other.BattleTypes = null;
         Assert(other.NextTurn().Battles.Count == 1, "without battle types every meeting is fought");
+    }
+
+    private static void MonthlyCrewTraining()
+    {
+        var p = new ParamStore(new Dictionary<string, string>
+            { ["min_training_points"] = "-4", ["max_training_points"] = "8", ["base_max_crew_training"] = "20" });
+        static bool Near(float a, float b) => MathF.Abs(a - b) < 1e-4f;
+        // Full funds and a full roll give the most; none give the least; a half roll halves the change.
+        Assert(Near(CampaignSimulation.TrainedCrew(5f, 1f, false, 1f, p), 13f), "full funds gain the most");
+        Assert(Near(CampaignSimulation.TrainedCrew(5f, 0f, false, 1f, p), 1f), "no funds lose the least");
+        Assert(Near(CampaignSimulation.TrainedCrew(5f, 0.5f, false, 0.5f, p), 6f), "funds blend the change and the roll scales it");
+        Assert(Near(CampaignSimulation.TrainedCrew(5f, 1f, true, 1f, p), 5f + 8f * 1.15f), "ships at sea train faster");
+        Assert(Near(CampaignSimulation.TrainedCrew(15f, 1f, false, 1f, p), 20f), "training stops at the ceiling");
+        Assert(Near(CampaignSimulation.TrainedCrew(40f, 1f, false, 1f, p), 40f), "a crew above the ceiling keeps its training");
+        Assert(Near(CampaignSimulation.TrainedCrew(40f, 0f, false, 1f, p), 36f), "but still loses it without funds");
+        Assert(Near(CampaignSimulation.TrainedCrew(2f, 0f, false, 1f, p), 0f) && Near(CampaignSimulation.TrainedCrew(float.NaN, 1f, false, 1f, p), 8f),
+            "training stays within 0 to 100 and an unknown amount counts as none");
+
+        // Each month every afloat ship trains: built ships in their spec, imported ships in their saved state.
+        static CampaignSimulation Campaign(bool funded, int seed)
+        {
+            var values = new Dictionary<string, string>();
+            if (funded) values["training_budget_start"] = "1";
+            var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(values), null, seed);
+            sim.Nations.Add(new NationState("n0", "N0", true, 1000, 1000));
+            return sim;
+        }
+        var campaign = Campaign(false, 3);
+        var nation = campaign.Nations[0];
+        var spec = Ship("built", 0, 10f, 1f, 5f).Spec;
+        nation.Fleet.Add(new FleetShip("built", "c", spec));
+        nation.Fleet.Add(new FleetShip("imported", "c", spec with { Name = "imported" })
+            { ImportedState = new SavedVesselState(SavedVesselStatus.InPort, null, null, null, null, null, null) { CrewTraining = 10f } });
+        nation.TrainingBudgetPercent = 5f;
+        campaign.NextTurn();
+        float built = CampaignSimulation.CrewTrainingOf(nation.Fleet[0]);
+        float imported = CampaignSimulation.CrewTrainingOf(nation.Fleet[1]);
+        Assert(built == 0f && imported < 10f && imported >= 10f - 5f && nation.Fleet[1].Spec.CrewTrainingAmount == 0f,
+            $"the starting budget is too small to train, so crews slip: {built} {imported}");
+        Assert(ReferenceEquals(nation.Fleet[0].Spec, spec), "a ship whose training does not change keeps its record");
+        var funded = Campaign(true, 4);
+        funded.Nations[0].Fleet.Add(new FleetShip("built", "c", spec));
+        funded.Nations[0].Fleet.Add(new FleetShip("lost", "c", spec with { Name = "lost", CrewTrainingAmount = 10f }) { IsSunk = true });
+        funded.Nations[0].Fleet.Add(new FleetShip("yard", "c", spec with { Name = "yard" })
+            { ImportedState = new SavedVesselState(SavedVesselStatus.Building, null, null, null, null, 10f, null) { CrewTraining = 10f } });
+        funded.NextTurn();
+        Assert(CampaignSimulation.CrewTrainingOf(funded.Nations[0].Fleet[0]) is > 0f and <= 5f &&
+            funded.Nations[0].Fleet[1].Spec.CrewTrainingAmount == 10f &&
+            CampaignSimulation.CrewTrainingOf(funded.Nations[0].Fleet[2]) == 10f,
+            $"full funds train a crew in service, not one still building or sunk: {CampaignSimulation.CrewTrainingOf(funded.Nations[0].Fleet[0])}");
+        var twin = Campaign(false, 3);
+        twin.Nations[0].Fleet.AddRange(new[] { new FleetShip("built", "c", spec),
+            new FleetShip("imported", "c", spec with { Name = "imported" }) { ImportedState = new SavedVesselState(SavedVesselStatus.InPort, null, null, null, null, null, null) { CrewTraining = 10f } } });
+        twin.NextTurn();
+        Assert(CampaignSimulation.CrewTrainingOf(twin.Nations[0].Fleet[1]) == imported, "the same seed trains the same way");
+
+        // Exact rolls over two months: each month and nation has its own stream, separate from the campaign's draws.
+        var steady = Campaign(true, 9);
+        var plain = Campaign(true, 9);
+        steady.Nations[0].Fleet.Add(new FleetShip("a", "c", spec));
+        // A mixed imported fleet with no theatre: only the ship at sea gets the sea bonus.
+        steady.Nations[0].Fleet.Add(new FleetShip("sea", "c", spec with { Name = "sea" })
+            { ImportedState = new SavedVesselState(SavedVesselStatus.AtSea, null, null, null, null, null, null) { CrewTraining = 1f } });
+        steady.Nations[0].Fleet.Add(new FleetShip("port", "c", spec with { Name = "port" })
+            { ImportedState = new SavedVesselState(SavedVesselStatus.InPort, null, null, null, null, null, null) { CrewTraining = 1f } });
+        float a = 0f, sea = 1f, port = 1f;
+        for (int month = 0; month < 2; month++)
+        {
+            steady.NextTurn();
+            plain.NextTurn();
+            var rolls = CampaignSimulation.CrewRandom("n0", steady.CurrentTurn, 9);
+            a = CampaignSimulation.TrainedCrew(a, 1f, false, rolls.NextFloat(), steady.Params);
+            sea = CampaignSimulation.TrainedCrew(sea, 1f, true, rolls.NextFloat(), steady.Params);
+            port = CampaignSimulation.TrainedCrew(port, 1f, false, rolls.NextFloat(), steady.Params);
+            var fleet = steady.Nations[0].Fleet;
+            Assert(CampaignSimulation.CrewTrainingOf(fleet[0]) == a && CampaignSimulation.CrewTrainingOf(fleet[1]) == sea &&
+                CampaignSimulation.CrewTrainingOf(fleet[2]) == port,
+                $"month {month}: {a} {sea} {port} against {string.Join(" ", fleet.Select(CampaignSimulation.CrewTrainingOf))}");
+        }
+        Assert(sea != port, "the ship at sea trains differently from the one in port");
+        Assert(steady.RandomDraws.SequenceEqual(plain.RandomDraws), "training leaves the campaign's own draws alone");
     }
 
     private static void TrainingLevels()
