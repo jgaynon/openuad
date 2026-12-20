@@ -52,7 +52,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | d61db99 | Theatre ports that match a game port by name take its capacity; a crowded port limits refuelling in port and at sea and raises upkeep for the fleet lying in it |
 | 3d9b1df | Theatre ports named for a province with one game port (Malta, Bermuda) take that port's capacity |
 | 21ebd4a | Battle divisions can sail in line abreast (Line abreast order, key L): each ship keeps station on the beam of the ship two places up, alternating port and starboard (screenshot `line-formation.png`) |
-| (this commit) | Table-built campaigns keep the medium nations as minors: each month an unallied minor with a port may join a random major (base chance plus a liked bonus), adding a tenth of its province income to that major's budget, and an alliance lapses in heavy unrest after a year. The formation rate matches the vanilla China 1900 save series (6 to 7 a year) |
+| 7cbd910 | Table-built campaigns keep the medium nations as minors: each month an unallied minor with a port may join a random major (base chance plus a liked bonus), adding a tenth of its province income to that major's budget, and an alliance lapses in heavy unrest after a year. The formation rate matches the vanilla China 1900 save series (6 to 7 a year) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
