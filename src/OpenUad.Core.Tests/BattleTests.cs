@@ -234,6 +234,7 @@ internal static class BattleTests
         yield return ("The computer's divisions retreat once their ships are broken and flooded", TestComputerRetreat);
         yield return ("Ships and torpedoes move along the battle speed curve", TestBattleSpeedCurve);
         yield return ("Ships turn by the original's rudder, turn rate and turn change", TestTurning);
+        yield return ("Ships gather and lose speed at the original's acceleration and deceleration", TestAcceleration);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1365,6 +1366,96 @@ internal static class BattleTests
         Close(fuelSim.BattleFuelRate(full), top * 20f / 55f, msg: "full rated speed is 20/55 of the moving top speed's burn");
     }
 
+    private static void TestAcceleration()
+    {
+        var none = Array.Empty<BattleGunSpec>();
+        var rules = RulesWith(SpeedCurve.Concat(new[] { ("acceleration_mod", "0.5"), ("deceleration_mod", "1.5"),
+            ("acceleration_bottom_from", "0.25"), ("acceleration_bottom_mod", "2"), ("acceleration_top_start", "0.6") }).ToArray());
+        var sim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        // Tonnage 45,000 doubles the size ratio, (45000 + 5000) / 25000.
+        var spec = Battleship("acc", 0, ShipType(), 45000f, new ArmorScheme(), none) with
+        {
+            MaxSpeedKnots = 30f, AccelerationTech = 1.2f, AccelerationStat = 1.5f, AccelerationTopStat = 2f, DecelerationMod = 0.8f,
+        };
+        var ship = sim.AddShip(spec, 0f, 0f, 0f, 0f);
+        sim.AddShip(Battleship("far", 1, ShipType(), 20000f, new ArmorScheme(), none), 0f, 60000f, 180f, 0f);
+        float top = rules.MovingSpeed(30f * Angles.KnotsToMps);
+        float accBase = 0.5f * MathF.Pow(2f, -0.5f) * 1.2f * 1.5f;
+        float decBase = 1.5f * MathF.Pow(2f, -0.7f) * 0.8f;
+        float Pace(float moving) => 5f + (0.0575f - 5f) * Math.Clamp(moving / 19f, 0f, 1f);
+        void At(float share) => ship.SpeedKnots = share * top / Angles.KnotsToMps;
+
+        Close(sim.Acceleration(ship), 5f * BattleSimulation.AccelerationWave * 2f * 1.5f * accBase,
+            msg: "from a standstill: full pace, the low-speed band (mod x acceleration stat) and the base");
+        Close(BattleSimulation.AccelerationWave, (0.013 + 4.0) / 2.0, msg: "the calm wave's average");
+        Close(BattleSimulation.DecelerationWave, (1.46 + 0.03) / 2.0, msg: "the calm deceleration wave's average");
+        At(0.3f);
+        Close(sim.SpeedShare(ship), 0.3, msg: "the speed share is rated over moving top speed");
+        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * BattleSimulation.AccelerationWave * 0.5f * 2f * accBase,
+            msg: "the middle band is half the top-acceleration stat");
+        At(0.8f);
+        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * BattleSimulation.AccelerationWave * 2f * accBase,
+            msg: "the top band is the top-acceleration stat");
+        Close(sim.Deceleration(ship), (1f - 0.75f * 0.64f) * BattleSimulation.DecelerationWave * decBase,
+            msg: "deceleration falls with the square of the speed share");
+        At(0.1f);
+        Close(sim.Deceleration(ship), (1f - 0.75f * 0.01f) * BattleSimulation.DecelerationWave * decBase, msg: "and is near full when slow");
+        Assert(sim.MovingMps(ship) is > 1f and < 18f, "fixture: slow enough that the pace has not bottomed out");
+        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * BattleSimulation.AccelerationWave * 2f * 1.5f * accBase,
+            msg: "the pace falls from 5 toward 0.0575 as the moving speed nears 19 m/s");
+
+        // A tick moves the moving speed by the rate times the tick, up or down, and lands exactly on the order.
+        At(0.3f);
+        float moving = sim.MovingMps(ship), rate = sim.Acceleration(ship);
+        ship.OrderedSpeedKnots = 30f;
+        sim.NextTick();
+        Close(sim.MovingMps(ship), moving + rate * BattleSimulation.TickSeconds, msg: "speeding up gains the acceleration");
+        moving = sim.MovingMps(ship);
+        rate = sim.Deceleration(ship);
+        ship.OrderedSpeedKnots = 5f;
+        sim.NextTick();
+        Close(sim.MovingMps(ship), moving - rate * BattleSimulation.TickSeconds, msg: "slowing loses the deceleration");
+        for (int i = 0; i < 4000 && ship.SpeedKnots != 5f; i++) sim.NextTick();
+        Assert(ship.SpeedKnots == 5f, $"the speed settles exactly on the order ({ship.SpeedKnots})");
+
+        // Flooding cuts acceleration and multiplies deceleration.
+        At(0.3f);
+        float dryAcc = sim.Acceleration(ship), dryDec = sim.Deceleration(ship);
+        for (float water = 0f; ship.FloodingRatio < 0.4f && water < 100f; water += 0.5f)
+            foreach (var section in ship.Sections) section.Water = water;
+        float flood = ship.FloodingRatio;
+        Assert(flood > 0.3f && flood < 0.6f, $"fixture: the ship is part flooded ({flood})");
+        Close(sim.Acceleration(ship), dryAcc * (1f - 0.75f * flood), msg: "flooding takes three quarters of acceleration at most");
+        Close(sim.Deceleration(ship), dryDec * (1f + 9f * flood), msg: "and adds up to nine times the deceleration");
+
+        // A flooded ship above its reduced limit slows at its (flooded) deceleration and settles on the limit.
+        ship.SpeedKnots = 28f;
+        ship.OrderedSpeedKnots = 30f;
+        float limit = sim.SpeedLimitKnots(ship);
+        Assert(limit < 25f, $"fixture: flooding brings the limit under the speed ({limit})");
+        moving = sim.MovingMps(ship);
+        rate = sim.Deceleration(ship);
+        sim.NextTick();
+        Close(sim.MovingMps(ship), moving - rate * BattleSimulation.TickSeconds, msg: "a flooded ship over its limit slows at its deceleration");
+        for (int i = 0; i < 4000 && ship.SpeedKnots != sim.SpeedLimitKnots(ship); i++) sim.NextTick();
+        Close(ship.SpeedKnots, sim.SpeedLimitKnots(ship), msg: "and settles on the reduced limit");
+
+        // Bad technology, stats or tables stop the ship changing speed rather than poisoning it; two bad tables do not
+        // cancel out.
+        foreach (float bad in new[] { float.NaN, -1f, 0f })
+        {
+            var stuck = sim.AddShip(spec with { Name = $"bad {bad}", AccelerationTech = bad, DecelerationMod = bad }, 5000f, 0f, 0f, 12f);
+            stuck.OrderedSpeedKnots = 20f;
+            Assert(sim.Acceleration(stuck) == 0f && sim.Deceleration(stuck) == 0f, $"invalid modifiers ({bad}) give no rate");
+            sim.NextTick();
+            Assert(stuck.SpeedKnots == 12f, $"and the ship holds its speed exactly ({bad}: {stuck.SpeedKnots})");
+        }
+        var negative = new BattleSimulation(RulesWith(("acceleration_mod", "-1"), ("acceleration_bottom_mod", "-3"), ("deceleration_mod", "-2")), 1ul)
+            { AutoOrders = false };
+        var still = negative.AddShip(spec, 0f, 0f, 0f, 0f);
+        Assert(negative.Acceleration(still) == 0f && negative.Deceleration(still) == 0f, "negative tables give no rate, even in pairs");
+    }
+
     private static void TestTurning()
     {
         var none = Array.Empty<BattleGunSpec>();
@@ -1506,7 +1597,8 @@ internal static class BattleTests
             var sim = new BattleSimulation(RulesWith(("torpedo_evade_range", "800")), 3ul) { PlayerSide = 0 };
             var lead = sim.AddShip(SmokeShip("L", 0, false) with { Type = ShipType("dd"), Guns = armed }, 0f, 0f, 0f, 0f);
             var second = sim.AddShip(SmokeShip("S", 0, false) with { Type = ShipType("dd"), Guns = armed }, 0f, -400f, 0f, 0f);
-            var enemy = sim.AddShip(SmokeShip("E", 1, false) with { Type = ShipType("dd"), Guns = armed }, 0f, 30000f, 0f, 0f);
+            // The evading ship barely moves, so where it turns to can be checked against where it is.
+            var enemy = sim.AddShip(SmokeShip("E", 1, false) with { Type = ShipType("dd"), Guns = armed, MaxSpeedKnots = 0.01f }, 0f, 30000f, 0f, 0f);
             foreach (var ship in sim.Ships) ship.HoldFire = true;
             return (sim, lead, second, enemy);
         }

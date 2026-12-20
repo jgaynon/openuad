@@ -86,6 +86,14 @@ public sealed record BattleShipSpec(
     public float RudderMod { get; init; } = 1f;
     /// <summary>Technology's <c>turning_change</c> "add" multiplier times the <c>rotation_speed_change</c> stat effect: how fast a turn builds.</summary>
     public float TurnChangeMod { get; init; } = 1f;
+    /// <summary>Technology's <c>accel</c> "add" multiplier: scales how fast the ship gathers speed.</summary>
+    public float AccelerationTech { get; init; } = 1f;
+    /// <summary>The <c>acceleration</c> stat effect: scales acceleration, and again at low speed.</summary>
+    public float AccelerationStat { get; init; } = 1f;
+    /// <summary>The <c>acceleration_top</c> stat effect: scales acceleration from the middle of the speed range up.</summary>
+    public float AccelerationTopStat { get; init; } = 1f;
+    /// <summary>Technology's <c>decel</c> "add" multiplier times the <c>deceleration</c> stat effect: scales how fast the ship loses speed.</summary>
+    public float DecelerationMod { get; init; } = 1f;
     /// <summary>Cruising speed in knots. Zero (unknown) uses the simulation's standard fraction of top speed.</summary>
     public float CruiseSpeedKnots { get; init; }
 

@@ -146,6 +146,10 @@ public static class OutfittedDesign
             TurningMod = design.Tech.Add("turning") * StatEffect("rotation_speed"),
             RudderMod = design.Tech.Add("rudder_max"),
             TurnChangeMod = design.Tech.Add("turning_change") * StatEffect("rotation_speed_change"),
+            AccelerationTech = design.Tech.Add("accel"),
+            AccelerationStat = StatEffect("acceleration"),
+            AccelerationTopStat = StatEffect("acceleration_top"),
+            DecelerationMod = design.Tech.Add("decel") * StatEffect("deceleration"),
         };
         if (!stats.Has("vis")) return spec;
         return spec with

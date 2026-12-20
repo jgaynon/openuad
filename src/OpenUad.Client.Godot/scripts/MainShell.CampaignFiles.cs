@@ -225,9 +225,9 @@ public partial class MainShell
                     ? design with { Tech = design.Tech with { StatPercents = TechFor(hull).StatPercents } }
                     : design;
                 var spec = OutfittedDesign.WithDetection(ship.Spec, outfit, detected, _shipStats);
-                if ((spec.VisibilityMeters != ship.Spec.VisibilityMeters || spec.SpottingMeters != ship.Spec.SpottingMeters ||
-                     spec.CruiseSpeedKnots != ship.Spec.CruiseSpeedKnots) &&
-                    campaign.ReplaceShipSpec(nation, ship, spec) is { } updated)
+                // The spec is derived from the saved one, so record equality catches any field the rules now set
+                // (detection, cruising, turning, acceleration).
+                if (spec != ship.Spec && campaign.ReplaceShipSpec(nation, ship, spec) is { } updated)
                     ship = updated;
             }
             outfits.Add(ship.Spec, outfit);

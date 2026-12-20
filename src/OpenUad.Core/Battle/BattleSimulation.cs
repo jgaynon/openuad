@@ -953,13 +953,68 @@ public sealed class BattleSimulation
     /// <summary>The share of the rudder's rate the ship turns at: full once it moves at 10.8 m/s for each unit of size ratio.</summary>
     internal float TurnSpeedFactor(BattleShip ship) => Math.Clamp(MovingMps(ship) / (10.8033f * SizeRatio(ship)), -1f, 1f);
 
+    // The original's acceleration and deceleration also swing with a sine of wall-clock time, whose rate rises with a
+    // weather value. OpenUAD takes the sine's average in calm weather (rate 2), so a battle replays the same:
+    // acceleration's wave runs 0.013 to 8 / 2, deceleration's 1.46 to 0.015 × 2.
+    internal const float AccelerationWave = (0.013f + 8f / 2f) / 2f;
+    internal const float DecelerationWave = (1.46f + 0.015f * 2f) / 2f;
+
+    /// <summary>The rated speed over the top speed the ship moves at, from 0 to 1.</summary>
+    internal float SpeedShare(BattleShip ship)
+    {
+        float top = _rules.MovingSpeed(ship.Spec.MaxSpeedKnots * Angles.KnotsToMps);
+        float share = ship.SpeedMps / top;
+        return float.IsFinite(share) && top > 0f ? Math.Clamp(share, 0f, 1f) : 0f;
+    }
+
+    private float Flooding(BattleShip ship) => float.IsFinite(ship.FloodingRatio) ? Math.Clamp(ship.FloodingRatio, 0f, 1f) : 0f;
+
+    /// <summary>
+    /// How fast the ship gathers speed, in m/s²: high from a standstill and falling off toward 19 m/s, larger for small
+    /// ships, raised at low speed by the acceleration stat and above it by the top-acceleration stat, and cut by flooding.
+    /// </summary>
+    internal float Acceleration(BattleShip ship)
+    {
+        var spec = ship.Spec;
+        float base_ = Positive(_rules.Param("acceleration_mod", 1f)) * MathF.Pow(SizeRatio(ship), -0.5f) * Positive(spec.AccelerationTech)
+            * Positive(spec.AccelerationStat);
+        float share = SpeedShare(ship);
+        float band = share < _rules.Param("acceleration_bottom_from", 0.2f) ? Positive(_rules.Param("acceleration_bottom_mod", 3f)) * Positive(spec.AccelerationStat)
+            : share < _rules.Param("acceleration_top_start", 0.7f) ? 0.5f * Positive(spec.AccelerationTopStat)
+            : Positive(spec.AccelerationTopStat);
+        float pace = Lerp(5f, 0.0575f, MathF.Abs(MovingMps(ship)) / 19f);
+        float rate = pace * (1f - 0.75f * Flooding(ship)) * AccelerationWave * band * base_;
+        return float.IsFinite(rate) && rate > 0f ? rate : 0f;
+    }
+
+    /// <summary>How fast the ship loses speed, in m/s²: larger for small ships, less near top speed, more when flooded.</summary>
+    internal float Deceleration(BattleShip ship)
+    {
+        float share = SpeedShare(ship);
+        float rate = (1f - 0.75f * share * share) * DecelerationWave * (1f + 9f * Flooding(ship))
+            * Positive(_rules.Param("deceleration_mod", 2f)) * MathF.Pow(SizeRatio(ship), -0.7f) * Positive(ship.Spec.DecelerationMod);
+        return float.IsFinite(rate) && rate > 0f ? rate : 0f;
+    }
+
+    /// <summary>Moves the ship's speed toward its order: the moving speed changes at its acceleration or deceleration.</summary>
+    private void ChangeSpeed(BattleShip ship)
+    {
+        float wanted = Math.Clamp(ship.OrderedSpeedKnots, 0f, MathF.Max(0f, SpeedLimitKnots(ship)));
+        if (!float.IsFinite(wanted)) wanted = 0f;
+        float moving = MovingMps(ship), target = _rules.MovingSpeed(wanted * Angles.KnotsToMps);
+        float rate = target > moving ? Acceleration(ship) : Deceleration(ship);
+        // No rate (bad modifiers) or nothing to change holds the speed exactly, without a round trip through the curve.
+        if (!(rate > 0f) || moving == target) return;
+        float next = Angles.Approach(moving, target, rate * TickSeconds);
+        ship.SpeedKnots = next == target ? wanted : _rules.RatedSpeed(next) / Angles.KnotsToMps;
+    }
+
     /// <summary>How fast the ship actually moves, in m/s: its speed through the battle speed curve.</summary>
     internal float MovingMps(BattleShip ship) => _rules.MovingSpeed(ship.SpeedMps);
 
     private void Move(BattleShip ship)
     {
-        float limit = SpeedLimitKnots(ship);
-        ship.SpeedKnots = Angles.Approach(ship.SpeedKnots, Math.Clamp(ship.OrderedSpeedKnots, 0f, limit), 0.08f * TickSeconds);
+        ChangeSpeed(ship);
         // The rudder asks for a turn rate that grows with the heading error up to the ship's turn rate; the turn builds
         // toward it at the ship's turn change, and the ship turns at that rate scaled by how fast it moves for its size.
         float error = Angles.Delta(ship.OrderedHeading - ship.Heading);

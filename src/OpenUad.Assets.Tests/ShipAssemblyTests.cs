@@ -87,6 +87,17 @@ internal static class ShipAssemblyTests
         }));
         True(Math.Abs(turning.TurningMod - 1.5f * 2f) < 1e-4f && Math.Abs(turning.RudderMod - 1.2f) < 1e-4f && Math.Abs(turning.TurnChangeMod - 1.1f * 0.5f) < 1e-4f,
             $"turning takes technology's add multipliers times the stat effects: {turning.TurningMod}, {turning.RudderMod}, {turning.TurnChangeMod}");
+        var accelTech = sampleDesign with { Tech = sampleDesign.Tech with { Effects = new Dictionary<string, float> { ["accel"] = 30f, ["decel"] = -20f } } };
+        var accel = OutfittedDesign.WithDetection(bare, sample, accelTech, new ShipStatTable(new[]
+        {
+            new ShipStatDefinition("no_part_has_this", "sum", new[]
+            {
+                new ShipStatEffect("acceleration", 50f, 0f), new ShipStatEffect("acceleration_top", -25f, 0f), new ShipStatEffect("deceleration", 20f, 0f),
+            }),
+        }));
+        True(Math.Abs(accel.AccelerationTech - 1.3f) < 1e-4f && Math.Abs(accel.AccelerationStat - 1.5f) < 1e-4f
+                && Math.Abs(accel.AccelerationTopStat - 0.75f) < 1e-4f && Math.Abs(accel.DecelerationMod - 0.8f * 1.2f) < 1e-4f,
+            $"acceleration takes technology's add multipliers and the stat effects: {accel.AccelerationTech}, {accel.AccelerationStat}, {accel.AccelerationTopStat}, {accel.DecelerationMod}");
 
         // A battleship stands out further than a destroyer.
         True(seen["bb_7_bismarck"].VisibilityMeters > seen["dd_4_japan"].VisibilityMeters,

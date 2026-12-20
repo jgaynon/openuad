@@ -71,16 +71,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | a04716d | Ships turn by the original's model: a turn rate falling with size and raised by turning technology and stats, a rudder that asks for less as the heading closes, a turn that builds at the ship's turn change, and a turn scaled by speed for size. Checked against a capture's opening turn |
 
 | 89216c4 | A **Leave battle** button lets the player leave a campaign battle after 30 minutes when no enemy afloat that they can see is within gun range of one of their ships (ships with no usable gun reach nothing); the battle ends where it stands and is decided by harm taken |
+| (this commit) | Ships gather and lose speed at the original's acceleration and deceleration: fast from a standstill and slow near 19 m/s, larger for small ships, scaled by acceleration technology and stats in low, middle and top speed bands, and changed by flooding. Loaded campaigns rework every derived ship value (turning was missed before) |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 179 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 180 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 188 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 189 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -93,6 +94,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-acceleration.png`: a campaign battle 20 s in, ships at 15 kn after gathering speed.
 - `battle-leave.png`: the Leave battle button in a campaign battle.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
 - `battle-damage-profile.png`: the damage map on the ship's own side profile and plan.
@@ -106,8 +108,9 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Decisions
 
+- Acceleration and deceleration replace the original's wave, a sine of wall-clock time, with its average in calm weather (rate 2), so battles stay deterministic. With the game's tables, every acceleration in the positions capture falls inside the calm wave's range (0.013 to 4), and one reaches its top, which rules out rougher weather there. The rate is worked out every tick rather than every 3.5 s.
 - Test hulls carry a turning value of 2.5 (real hulls measure 1.2 to 7.7); a separate test keeps neutral turning and gives it longer to close on station. The manual-helm test allows the slow final approach the original's rudder gives.
-- Ships keep their rated speed for turning, acceleration and hit chance; only motion and aiming use the moving speed, as the original converts back for those. A curve pair with a non-positive multiplier is ignored so the curve can always be undone.
+- Ships keep their rated speed for turning and hit chance; motion, aiming and acceleration use the moving speed, as the original does. A curve pair with a non-positive multiplier is ignored so the curve can always be undone.
 - Radar has no detection effect. The evidence shows it only drives the UI radar ring and campaign mission weighting.
 - Starting squadrons fall back to any nation's hull when a nation has none of a type. This was kept deliberately.
 - The firing-reveal chance is 0 when the parameter is missing, so no random draw happens.
@@ -143,6 +146,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Acceleration and deceleration (traced in the research repo, battle formulas §16): the technology and stat plumbing is now in place (cruising speed and turning use it). It needs a decision about the original's wave term, which follows wall-clock time.
-2. Module damage: the original damages modules (rudder, engines and others) in hit sections, and a damaged rudder makes turns build five times slower. OpenUAD only models the conning tower and fire control.
-3. The computer's side-wide retreat: it compares fleet strength estimates and AI personality values that are not yet recovered (see Blockers).
+1. Module damage: the original damages modules (rudder, engines and others) in hit sections, and a damaged rudder makes turns build five times slower. OpenUAD only models the conning tower and fire control.
+2. The computer's side-wide retreat: it compares fleet strength estimates and AI personality values that are not yet recovered (see Blockers).
+3. Weather in acceleration: trace which weather value sets the wave's rate, then tie the averaged wave to OpenUAD's battle conditions instead of calm.
