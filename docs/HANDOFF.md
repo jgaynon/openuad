@@ -157,11 +157,12 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Ships OpenUAD builds itself from saves made before upkeep carry no price, so they stay free. These fleets have no roles, so role upkeep does not apply; theatre ports with no game port of the same name or one-port province (the two North Sea starter ports and Sydney) have no capacity, so crowding never limits them. Imported fuel still holds the zone radius at its minimum (an estimate; see the audit), places ports at their sea area's centre, and does not model ammunition replenishment. The movement, refuelling and battle fuel rules are recorded in the research repo's campaign parity audit.
 - Minefields on paths: no available save contains a minefield and OpenUAD has no mine laying, so there is nothing to apply or test.
 - Ammunition replenishment: not needed for save parity. Vanilla saves store no per-ship ammunition (0 of 4,114 ship rows in three saves), so a loaded vanilla campaign starts every battle with full magazines, as OpenUAD does. The runtime refill rule is recorded in the audit.
+- The sea in rolled weather: the original's wave scale is weather-preset asset data per weather type and time of day (battle formulas §19), not code, so OpenUAD keeps its own rule (the sea follows the wind class).
 - Retreating ships cannot leave the battle area: OpenUAD has no escape rule, so a retreat lasts until the battle's time limit or a win.
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
 1. Graphics parity, next differences: whitecaps and foam on the battle sea, status icons (fire, flooding, rudder) on the name plates, and the constructor against `vanilla-constructor3d.png`.
-2. The sea in rolled weather: trace how the original's ocean parameter follows the wind, and replace the wave-equals-wind decision.
-3. Escape from battle: trace how the original's retreating ships leave the battle area and end their part in it, so division and general retreats can end a battle.
+2. Escape from battle: trace how the original's retreating ships leave the battle area and end their part in it, so division and general retreats can end a battle.
+3. AI personalities: give computer nations the original's personalities from `aiPersonalities`, so the general retreat's defence-over-offence scale (and other AI choices) stop defaulting to 1.
