@@ -56,6 +56,15 @@ public static class OutfittedDesign
     }
 
     /// <summary>The stretch from the foremost to the aftmost main gun, tower or funnel.</summary>
+    /// <summary>The engine room's centre: midway between the end funnels, inside the citadel. Null with no funnels.</summary>
+    internal static float? EngineRoom(OutfittedShip ship, float citadelMin, float citadelMax)
+    {
+        var funnels = ship.Fittings.Where(f => f.Role == FittingRole.Funnel).Select(f => f.Position.Z).ToList();
+        if (funnels.Count == 0) return null;
+        float centre = (funnels.Min() + funnels.Max()) * 0.5f;
+        return citadelMax > citadelMin ? Math.Clamp(centre, citadelMin, citadelMax) : centre;
+    }
+
     private static (float Min, float Max) Citadel(OutfittedShip ship)
     {
         var z = ship.Fittings.Where(f => f.Role is FittingRole.MainGun or FittingRole.MainTower or FittingRole.SecondaryTower or FittingRole.Funnel)
@@ -126,6 +135,7 @@ public static class OutfittedDesign
             SmokeCooldownMod = design.Tech.Reduce("smoke_cooldown"),
             ConningTowerZ = ship.Fittings.FirstOrDefault(f => f.Role == FittingRole.MainTower)?.Position.Z,
             FireControlZ = ship.Fittings.FirstOrDefault(f => f.Role == FittingRole.SecondaryTower)?.Position.Z,
+            EngineRoomZ = EngineRoom(ship, min, max),
             Torpedoes = ship.Fittings.Where(f => f.Role == FittingRole.Torpedo).Select(f => Launcher(f, torpedo)).ToArray(),
         };
     }
@@ -150,6 +160,7 @@ public static class OutfittedDesign
             AccelerationStat = StatEffect("acceleration"),
             AccelerationTopStat = StatEffect("acceleration_top"),
             DecelerationMod = design.Tech.Add("decel") * StatEffect("deceleration"),
+            EngineRoomZ = EngineRoom(ship, spec.CitadelMinZ, spec.CitadelMaxZ),
             EngineHitMod = design.Tech.Reduce("engine_d"),
             EngineSlowdownMod = design.Tech.Reduce("engine_r"),
             ModuleRepairMod = design.Tech.Add("module_repair") * StatEffect("module_repair"),

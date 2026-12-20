@@ -123,6 +123,8 @@ public sealed record BattleShipSpec(
     public float? ConningTowerZ { get; init; }
     /// <inheritdoc cref="ConningTowerZ"/>
     public float? FireControlZ { get; init; }
+    /// <summary>Where the engine rooms are centred, in metres along the hull; null keeps them in their default sections.</summary>
+    public float? EngineRoomZ { get; init; }
 }
 
 /// <summary>One tenth of the hull's length in one of the hull's three rows: lower side, upper side or deck.</summary>
@@ -222,6 +224,12 @@ public sealed class BattleShip
         Spec = spec;
         (X, Z, Heading, SpeedKnots) = (x, z, Angles.Wrap360(heading), speedKnots);
         (OrderedHeading, OrderedSpeedKnots) = (Heading, speedKnots);
+        // The engine rooms sit side by side around the engine room's centre, clear of the rudder's section.
+        if (spec.EngineRoomZ is { } engineZ && float.IsFinite(engineZ) && float.IsFinite(spec.Length) && spec.Length > 0f)
+        {
+            int centre = Math.Clamp(SectionAt(engineZ, 1), BattleSimulation.RudderSection + 2, 8);
+            EngineSections = new[] { centre - 1, centre, centre + 1 };
+        }
         Sections = Enumerable.Range(0, 30).Select(i =>
         {
             float center = ((i % 10 + 0.5f) / 10f - 0.5f) * spec.Length;
@@ -257,6 +265,8 @@ public sealed class BattleShip
     /// <summary>Which of the three engine rooms a hit has knocked out, stern first; each slows the ship until repaired.</summary>
     public IReadOnlyList<bool> EngineDamaged => EngineRooms;
     internal bool[] EngineRooms { get; } = new bool[3];
+    /// <summary>The lowest-row sections holding the three engine rooms, stern first.</summary>
+    internal int[] EngineSections { get; private set; } = BattleSimulation.DefaultEngineSections;
     /// <summary>The share of the engine rooms knocked out, 0 to 1.</summary>
     public float EngineDamage => EngineRooms.Count(d => d) / (float)EngineRooms.Length;
     /// <summary>Temporary fractional aiming penalty from recent salvos.</summary>

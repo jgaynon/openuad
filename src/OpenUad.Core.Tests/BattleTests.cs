@@ -1480,12 +1480,21 @@ internal static class BattleTests
         Close(sim.GunModuleChance(HitResult.Blocked), 0.4, msg: "as does a blocked one");
         Assert(sim.GunModuleChance(HitResult.Ricochet) == 0f, "a ricochet none");
         Close(sim.ModuleHitChance(ship, ship.Sections[BattleSimulation.RudderSection], 40f), 32.0, msg: "the rudder is hit at 0.8 of the chance");
-        foreach (int index in BattleSimulation.EngineSections)
+        foreach (int index in ship.EngineSections)
             Close(sim.ModuleHitChance(ship, ship.Sections[index], 40f), 28.0, msg: $"engine room {index} at the chance times engine protection");
         foreach (int index in new[] { 0, 2, 6, 9, 11, 14, 24 })
             Assert(sim.ModuleHitChance(ship, ship.Sections[index], 40f) == 0f, $"section {index} holds no module");
-        Assert(BattleSimulation.RudderSection == 1 && BattleSimulation.EngineSections.SequenceEqual(new[] { 3, 4, 5 }),
-            "the rudder is second from the stern in the lowest row, the engine rooms fourth to sixth");
+        Assert(BattleSimulation.RudderSection == 1 && ship.EngineSections.SequenceEqual(new[] { 3, 4, 5 }),
+            "the rudder is second from the stern in the lowest row, the engine rooms fourth to sixth with no engine room given");
+        // A hull's engine room centres the three rooms, kept clear of the rudder and the bow.
+        int[] Rooms(float? z) => sim.AddShip(spec with { Name = $"rooms {z}", EngineRoomZ = z }, 3000f, 0f, 0f, 0f).EngineSections;
+        float length = spec.Length;
+        Assert(Rooms(0f).SequenceEqual(new[] { 4, 5, 6 }), "an engine room amidships takes the middle three");
+        Assert(Rooms(-0.45f * length).SequenceEqual(new[] { 2, 3, 4 }), "one near the stern stops clear of the rudder");
+        Assert(Rooms(0.49f * length).SequenceEqual(new[] { 7, 8, 9 }), "one near the bow stops at the bow");
+        Assert(Rooms(float.NaN).SequenceEqual(new[] { 3, 4, 5 }), "a bad position keeps the default rooms");
+        Assert(sim.AddShip(spec with { Name = "endless", EngineRoomZ = 50f, Length = float.PositiveInfinity }, 6000f, 0f, 0f, 0f)
+            .EngineSections.SequenceEqual(new[] { 3, 4, 5 }), "as does a bad hull length");
 
         // A certain hit knocks the module out; it cannot be knocked out twice.
         ulong before = sim.Checksum();
@@ -1579,6 +1588,37 @@ internal static class BattleTests
         bool high = Knocked("100000"), zero = Knocked("0");
         Assert(high && !zero, $"gun hits knock out modules at module_damage_chance_gun ({high}, {zero})");
 
+        // A magazine detonation rolls for the module low in its part of the hull.
+        (bool Knocked, int Detonations) Blast(string chance, bool column = false)
+        {
+            var rules = RulesWith(("ammo_detonation_chance", "200"), ("ammo_detonation_big_cal", "1"), ("module_damage_chance_gun", "0"),
+                ("module_damage_chance_ammo_detonation", chance), ("repair_module_chance", "0"));
+            var big = Gun("fixture", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f, ammo: 1000, muzzleVelocity: 950f, rangeMeters: 10000f, fireRate: 10f);
+            var blast = new BattleSimulation(rules, 17) { AutoOrders = false };
+            blast.AddShip(Battleship("shooter", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", big, 5f, 0f, 180f, barrels: 96) }), 0f, 0f, 0f, 0f);
+            // With column set, every magazine sits over the middle of three engine rooms moved forward to sections 6 to 8.
+            var mounts = Enumerable.Range(0, 10).Select(i => BattleGun($"mount {i}", big, column ? 50f : -90f + 20f * i, 0f, 0f)).ToArray();
+            var targetSpec = Battleship("target", 1, ShipType(), 30000f, new ArmorScheme(), mounts) with { EngineRoomZ = column ? 50f : null };
+            var target = blast.AddShip(targetSpec, 0f, 200f, 90f, 0f);
+            if (column)
+            {
+                var columnBlasts = Enumerable.Range(0, 30).SelectMany(_ => blast.NextTick())
+                    .Count(e => e.Ship == target && e.Kind == BattleEventKind.Detonation);
+                Assert(target.EngineSections.SequenceEqual(new[] { 6, 7, 8 }) && columnBlasts > 0, "fixture: magazines detonate over moved engine rooms");
+                Assert(target.EngineDamaged.SequenceEqual(new[] { false, true, false }) && !target.RudderDamaged,
+                    "a detonation knocks out only the module under its own magazine");
+                return (true, columnBlasts);
+            }
+            var modules = new HashSet<int>(target.EngineSections) { BattleSimulation.RudderSection };
+            int detonations = Enumerable.Range(0, 30).SelectMany(_ => blast.NextTick())
+                .Count(e => e.Ship == target && e.Kind == BattleEventKind.Detonation && modules.Contains(e.Index % 10));
+            return (target.RudderDamaged || target.EngineDamage > 0f, detonations);
+        }
+        var (blasted, detonated) = Blast("100000");
+        Assert(detonated > 0, "fixture: magazines detonate under module sections");
+        Assert(blasted && !Blast("0").Knocked, "detonations knock out modules at module_damage_chance_ammo_detonation");
+        Blast("100000", column: true);
+
         // A torpedo under the rudder jams it at the torpedo table's chance.
         bool Torpedoed(string chance)
         {
@@ -1619,7 +1659,7 @@ internal static class BattleTests
         foreach (var s in sure.Ships) s.HoldFire = true;
         fixer.RudderDamaged = true;
         fixer.EngineRooms[0] = fixer.EngineRooms[2] = true;
-        fixer.Sections[BattleSimulation.EngineSections[2]].Water = 100f;
+        fixer.Sections[fixer.EngineSections[2]].Water = 100f;
         for (int i = 0; i < 39; i++) sure.NextTick();
         Assert(fixer.RudderDamaged && fixer.EngineDamaged[0], "nothing is repaired before ten seconds");
         sure.NextTick();

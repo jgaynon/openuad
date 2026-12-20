@@ -600,9 +600,9 @@ public sealed class BattleSimulation
     }
 
     // Modules sit in sections of the lowest row, counted from the stern: the rudder in the second, and the three engine
-    // rooms in the fourth to sixth (the original moves them to the hull's engine room; OpenUAD keeps its default place).
+    // rooms around the engine room between the funnels, or in the fourth to sixth when the hull gives no engine room.
     internal const int RudderSection = 1;
-    internal static readonly int[] EngineSections = { 3, 4, 5 };
+    internal static readonly int[] DefaultEngineSections = { 3, 4, 5 };
     private const float RudderHitMod = 0.8f;
     private const float ModuleRepairSeconds = 10f;
     private const int TicksPerModuleRepair = (int)(ModuleRepairSeconds / TickSeconds);
@@ -616,7 +616,7 @@ public sealed class BattleSimulation
     {
         float chance;
         if (section.Index == RudderSection) chance = ship.RudderDamaged ? 0f : RudderHitMod * hitChance;
-        else if (Array.IndexOf(EngineSections, section.Index) is var engine and >= 0)
+        else if (Array.IndexOf(ship.EngineSections, section.Index) is var engine and >= 0)
             chance = ship.EngineRooms[engine] ? 0f : hitChance * Positive(ship.Spec.EngineHitMod);
         else chance = 0f;
         return float.IsFinite(chance) && chance > 0f ? chance : 0f;
@@ -635,7 +635,7 @@ public sealed class BattleSimulation
         float chance = ModuleHitChance(ship, section, hitChance);
         if (chance <= 0f || !_random.Chance(chance)) return;
         if (section.Index == RudderSection) ship.RudderDamaged = true;
-        else ship.EngineRooms[Array.IndexOf(EngineSections, section.Index)] = true;
+        else ship.EngineRooms[Array.IndexOf(ship.EngineSections, section.Index)] = true;
     }
 
     /// <summary>A module whose section is wrecked (at the strongest section's hit points) or full of water stays out.</summary>
@@ -657,8 +657,8 @@ public sealed class BattleSimulation
     {
         if (ship.RudderDamaged && Repaired(ship, ship.Sections[RudderSection], engine: false))
             ship.RudderDamaged = false;
-        for (int i = 0; i < EngineSections.Length; i++)
-            if (ship.EngineRooms[i] && Repaired(ship, ship.Sections[EngineSections[i]], engine: true))
+        for (int i = 0; i < ship.EngineSections.Length; i++)
+            if (ship.EngineRooms[i] && Repaired(ship, ship.Sections[ship.EngineSections[i]], engine: true))
                 ship.EngineRooms[i] = false;
     }
 
@@ -1432,6 +1432,8 @@ public sealed class BattleSimulation
         _events.Add(new BattleEvent(BattleEventKind.Detonation, Time, ship, x, 8f, z) { Damage = extra, CaliberInch = gun.Spec.Gun.CaliberInch, Index = section.Index });
         gun.Ammo = 0;
         Wreck(ship, gun);
+        // The blast reaches the module low in the magazine's part of the hull.
+        DamageModule(ship, ship.Sections[section.Index % 10], _rules.Param("module_damage_chance_ammo_detonation", 80f));
         return extra;
     }
 

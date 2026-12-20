@@ -73,6 +73,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 89216c4 | A **Leave battle** button lets the player leave a campaign battle after 30 minutes when no enemy afloat that they can see is within gun range of one of their ships (ships with no usable gun reach nothing); the battle ends where it stands and is decided by harm taken |
 | 5c1ffa3 | Ships gather and lose speed at the original's acceleration and deceleration: fast from a standstill and slow near 19 m/s, larger for small ships, scaled by acceleration technology and stats in low, middle and top speed bands, and changed by flooding. Loaded campaigns rework every derived ship value (turning was missed before) |
 | d73bdb6 | Hits knock out the rudder (turns build five times slower) and the three engine rooms (each slows the ship) at the original's gun and torpedo module chances, and crews repair them every ten seconds unless the section is wrecked or flooded. The speed limit now follows the original's damage rule: engines, structure damage and flooding (eased by bulkheads) each slow the ship, capped alone and together. The battle panel lists knocked-out modules |
+| (this commit) | The engine rooms sit around each hull's engine room, midway between the end funnels inside the citadel, as in the original, and a magazine detonation can knock out the module low in its part of the hull |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -110,7 +111,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Decisions
 
-- Engine rooms stay in the lowest row's fourth to sixth sections from the stern, the original's default; the original moves them to the hull's engine room, which OpenUAD does not measure. Module rolls happen on the hit section only, and ammunition detonations do not roll for modules yet.
+- The three engine rooms are centred on the midpoint of the end funnels, clamped into the citadel and kept clear of the rudder and the bow; the original's span of two or three sections from its own funnel measure is not copied. A hull with no funnels keeps the original's default fourth to sixth sections. Module rolls happen on the hit section only; a detonation rolls for the module in the lowest row of its magazine's section.
 - Acceleration and deceleration replace the original's wave, a sine of wall-clock time, with its average in calm weather (rate 2), so battles stay deterministic. With the game's tables, every acceleration in the positions capture falls inside the calm wave's range (0.013 to 4), and one reaches its top, which rules out rougher weather there. The rate is worked out every tick rather than every 3.5 s.
 - Test hulls carry a turning value of 2.5 (real hulls measure 1.2 to 7.7); a separate test keeps neutral turning and gives it longer to close on station. The manual-helm test allows the slow final approach the original's rudder gives.
 - Ships keep their rated speed for turning and hit chance; motion, aiming and acceleration use the moving speed, as the original does. A curve pair with a non-positive multiplier is ignored so the curve can always be undone.
@@ -149,6 +150,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Engine room placement and detonation module damage: place the engine rooms from the hull's engine sections, as the original does, and roll `module_damage_chance_ammo_detonation` when a magazine detonates.
+1. Weather in acceleration (in progress): tie the averaged acceleration wave to the chosen sea state through the original's wave power.
 2. The computer's side-wide retreat: it compares fleet strength estimates and AI personality values that are not yet recovered (see Blockers).
-3. Weather in acceleration: trace which weather value sets the wave's rate, then tie the averaged wave to OpenUAD's battle conditions instead of calm.
+3. Graphics parity: compare the battle, constructor and campaign map against vanilla screenshots again and fix the biggest remaining difference.

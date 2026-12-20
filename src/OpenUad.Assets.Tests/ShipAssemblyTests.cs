@@ -66,6 +66,19 @@ internal static class ShipAssemblyTests
             True(campaignSpec.CruiseSpeedKnots == spec.CruiseSpeedKnots, $"{hull.Name}: a battle spec built with the stat table carries the cruising speed");
             True(spec.TurningMod > 0.2f && spec.TurningMod < 20f && spec.TurnChangeMod > 0.1f && spec.TurnChangeMod < 20f && spec.RudderMod > 0f,
                 $"{hull.Name}: turning {spec.TurningMod}, turn change {spec.TurnChangeMod} and rudder {spec.RudderMod} are implausible");
+            var funnels = ship.Fittings.Where(f => f.Role == FittingRole.Funnel).Select(f => f.Position.Z).ToList();
+            if (funnels.Count > 0)
+            {
+                float expected = Math.Clamp((funnels.Min() + funnels.Max()) * 0.5f, spec.CitadelMinZ, spec.CitadelMaxZ);
+                True(spec.EngineRoomZ is { } engineZ && Math.Abs(engineZ - expected) < 1e-3f,
+                    $"{hull.Name}: the engine room {spec.EngineRoomZ} is midway between the end funnels, inside the citadel ({expected})");
+            }
+            else True(spec.EngineRoomZ is null, $"{hull.Name}: a hull with no funnels keeps the default engine rooms");
+            var plain = OutfittedDesign.ToBattleSpec(ship, design, game.Catalog, TorpedoTech.ForYear(game.Data, OutfittedDesign.YearOf(ship.Hull)), 0);
+            True(plain.EngineRoomZ == spec.EngineRoomZ, $"{hull.Name}: a battle spec built without stats places the engine rooms too");
+            var legacy = OutfittedDesign.WithDetection(plain with { EngineRoomZ = null }, ship, design, stats);
+            True(legacy.EngineRoomZ == spec.EngineRoomZ && legacy == OutfittedDesign.WithDetection(legacy, ship, design, stats),
+                $"{hull.Name}: reworking a saved spec without an engine room places it, and reworking again changes nothing");
             seen[hull.Name] = spec;
         }
         // Controlled tables: technology's best cruising percentage times the stat effect, and no visibility stat at all.
