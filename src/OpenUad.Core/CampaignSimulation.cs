@@ -50,6 +50,9 @@ public sealed partial class CampaignSimulation
     public List<NationState> Nations { get; } = new();
     public List<ProvinceState> Provinces { get; } = new();
     public List<DiplomaticRelation> Relations { get; } = new();
+    /// <summary>Medium nations kept for minor alliances (table-built campaigns only).</summary>
+    public List<MinorNation> MinorNations { get; } = new();
+    public List<MinorAllianceState> MinorAlliances { get; } = new();
 
     private readonly Random _rng;
     // Random exposes no state. Replay its original calls, including their bounds, when loading.
@@ -170,6 +173,7 @@ public sealed partial class CampaignSimulation
                 completed));
         }
 
+        UpdateMinorAlliances(byId);
         ReplenishImportedFuelInPorts();
         AdvanceImportedTaskForcePaths();
         AdvanceFleetOrders(byId);

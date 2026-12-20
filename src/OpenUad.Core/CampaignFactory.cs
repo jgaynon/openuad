@@ -37,6 +37,65 @@ public static class CampaignFactory
         };
     }
 
+    private static string[] NameList(string cell) =>
+        cell.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static string ProvinceController(IReadOnlyDictionary<string, string> row, string controllerColumn)
+    {
+        string controller = row.GetValueOrDefault(controllerColumn, "").Trim();
+        return string.IsNullOrEmpty(controller) ? row.GetValueOrDefault("controller", "").Trim() : controller;
+    }
+
+    /// <summary>
+    /// Keeps each enabled medium nation that is not simulated as a minor for alliances: its yearly province income
+    /// (development times the province income, its government's development modifier and the start-year scale) and
+    /// whether an enabled port lies in one of its provinces.
+    /// </summary>
+    private static void AddMinorNations(CampaignSimulation sim, LoadedGameData data, CsvTable players, CsvTable provinces,
+        string controllerColumn, IReadOnlyDictionary<string, NationState> simulated, int startYear, CsvTable? governments,
+        double incomePerDevelopment)
+    {
+        var controllerByProvince = new Dictionary<string, string>(StringComparer.Ordinal);
+        var development = new Dictionary<string, List<double>>(StringComparer.Ordinal);
+        foreach (string pid in provinces.Order)
+        {
+            if (pid is "default" or "start") continue;
+            var row = provinces.Rows[pid];
+            string controller = ProvinceController(row, controllerColumn);
+            if (controller.Length == 0) continue;
+            controllerByProvince[pid] = controller;
+            if (!development.TryGetValue(controller, out var list)) development[controller] = list = new List<double>();
+            list.Add(ParseDouble(row.GetValueOrDefault("development", ""), 1.0));
+        }
+        var withPorts = new HashSet<string>(StringComparer.Ordinal);
+        if (data.GetTable("ports") is { } ports)
+        {
+            foreach (string id in ports.Order)
+            {
+                if (id is "default" or "start") continue;
+                var row = ports.Rows[id];
+                if (row.GetValueOrDefault("enabled", "").Trim() is "0" or "-1") continue;
+                if (controllerByProvince.TryGetValue(row.GetValueOrDefault("province", "").Trim(), out var owner))
+                    withPorts.Add(owner);
+            }
+        }
+        foreach (string id in players.Order)
+        {
+            if (id is "default" or "start" || simulated.ContainsKey(id)) continue;
+            var row = players.Rows[id];
+            if (row.GetValueOrDefault("enabled", "").Trim() is "0" or "-1" ||
+                !row.GetValueOrDefault("type", "").Trim().Equals("medium", StringComparison.OrdinalIgnoreCase)) continue;
+            double modifier = governments is not null && StartingGovernment(row, startYear) is int government &&
+                GovernmentModifiers(governments, government, StartingMainParty(row) ?? -1) is { } modifiers
+                ? modifiers("RegionDevelopmentMod") : 1;
+            string display = row.GetValueOrDefault("nameUi", id);
+            double income = development.TryGetValue(id, out var owned)
+                ? owned.Sum(dev => Math.Max(0.01, dev * incomePerDevelopment * modifier)) : 0;
+            sim.MinorNations.Add(new MinorNation(id, string.IsNullOrWhiteSpace(display) ? id : display, income,
+                withPorts.Contains(id)));
+        }
+    }
+
     /// <summary>
     /// A nation's government at the start year from the players table: the last listed government whose year has come.
     /// Only the three government kinds are read; anything else gives null.
@@ -144,7 +203,8 @@ public static class CampaignFactory
                 var nation = new NationState(id, display, id == humanPlayerId, initialCash: 0.0, stateBudget: Math.Max(10_000.0, baseIncome))
                 {
                     IsMajorPower = ptype.Equals("major", StringComparison.OrdinalIgnoreCase),
-                    ResearchTypeCount = researchTypeCount
+                    ResearchTypeCount = researchTypeCount,
+                    LikedNations = NameList(row.GetValueOrDefault("liked", "")),
                 };
                 sim.Nations.Add(nation);
                 nationMap[id] = nation;
@@ -198,6 +258,10 @@ public static class CampaignFactory
                 budgetByNation[controller] = budgetByNation.GetValueOrDefault(controller) + contrib;
             }
         }
+
+        if (newGameEconomy && playersTable is not null && provTable is not null)
+            AddMinorNations(sim, data, playersTable, provTable, controllerCol, nationMap, startYear, governmentTable,
+                provIncomeScalar * yearIncomeScale);
 
         var budgetRandom = new Random(seed);
         var growthRandom = new Random(unchecked(seed * 17 + 3));

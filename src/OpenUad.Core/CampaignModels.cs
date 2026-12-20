@@ -74,12 +74,21 @@ public sealed class ProvinceState
     }
 }
 
+/// <summary>A medium nation that is not simulated, kept for minor alliances: its starting yearly province income and
+/// whether any port lies in its provinces.</summary>
+public sealed record MinorNation(string Id, string DisplayName, double ProvinceIncome, bool HasPorts);
+
+/// <summary>A major's alliance with a minor nation and the yearly income it added to the major's state budget.</summary>
+public sealed record MinorAllianceState(string Major, string Minor, int FormedTurn, double BudgetShare);
+
 public sealed class NationState
 {
     public string Id { get; }
     public string DisplayName { get; }
     public bool IsHuman { get; }
     public bool IsMajorPower { get; set; } = true;
+    /// <summary>The nations named in the nation's own "liked" list; a minor it likes is likelier to join it.</summary>
+    public IReadOnlyList<string> LikedNations { get; set; } = Array.Empty<string>();
     public int ResearchTypeCount { get; set; }
     public bool UsesSavedResearchQueue { get; set; }
     public SavedEconomyInputs? ImportedEconomy { get; set; }

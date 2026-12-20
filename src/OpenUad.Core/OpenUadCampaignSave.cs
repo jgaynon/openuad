@@ -34,6 +34,8 @@ public static class OpenUadCampaignSave
             ImportedPorts = campaign.ImportedPorts.Count > 0 ? campaign.ImportedPorts.ToArray() : null,
             ImportedSeaAreas = campaign.ImportedSeaAreas.Count > 0 ? campaign.ImportedSeaAreas.ToArray() : null,
             Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
+            MinorNations = campaign.MinorNations.Count > 0 ? campaign.MinorNations.ToArray() : null,
+            MinorAlliances = campaign.MinorAlliances.Count > 0 ? campaign.MinorAlliances.ToArray() : null,
             FleetMovement = campaign.FleetTheatre is { } theatre
                 ? new FleetMovementSnapshot(null, theatre.Stations.ToArray(),
                     new CampaignMapSnapshot(theatre.Map.Places.ToArray(), theatre.Map.Passages.ToArray())) : null,
@@ -92,6 +94,8 @@ public static class OpenUadCampaignSave
         campaign.Nations.AddRange(snapshot.Nations.Select(nation => nation.Restore()));
         campaign.Provinces.AddRange(snapshot.Provinces);
         campaign.Relations.AddRange(snapshot.Relations);
+        if (snapshot.MinorNations is not null) campaign.MinorNations.AddRange(snapshot.MinorNations);
+        if (snapshot.MinorAlliances is not null) campaign.MinorAlliances.AddRange(snapshot.MinorAlliances);
         if (number >= 2 && snapshot.FleetMovement is { } movement)
         {
             try
@@ -149,6 +153,18 @@ public static class OpenUadCampaignSave
         if (snapshot.Provinces.Any(p => p?.Id is null || p.ControllerId is null) ||
             snapshot.Relations.Any(r => r?.NationA is null || r.NationB is null))
             throw new InvalidDataException("A campaign province or relation is invalid.");
+
+        var minorIds = new HashSet<string>(StringComparer.Ordinal);
+        if (snapshot.MinorNations?.Any(m => m is null || string.IsNullOrWhiteSpace(m.Id) || m.DisplayName is null ||
+                !double.IsFinite(m.ProvinceIncome) || m.ProvinceIncome < 0 || nationIds.Contains(m.Id) || !minorIds.Add(m.Id)) == true ||
+            snapshot.MinorAlliances?.Any(a => a is null || a.Major is null ||
+                snapshot.Nations.FirstOrDefault(n => n.Id == a.Major) is not { IsMajorPower: true } ||
+                a.Minor is null || snapshot.MinorNations?.FirstOrDefault(m => m.Id == a.Minor) is not { HasPorts: true } || a.FormedTurn < 0 || a.FormedTurn > snapshot.Turn ||
+                !double.IsFinite(a.BudgetShare) || a.BudgetShare < 0) == true ||
+            snapshot.MinorAlliances?.GroupBy(a => a.Minor).Any(g => g.Count() > 1) == true)
+            throw new InvalidDataException("A campaign minor nation or minor alliance is invalid.");
+        if (snapshot.Nations.Any(n => n.LikedNations?.Any(name => name is null) == true))
+            throw new InvalidDataException("A campaign nation or its fleet is invalid.");
     }
 
     private static bool ValidShipyard(NationSnapshot nation)
@@ -203,6 +219,8 @@ public static class OpenUadCampaignSave
         public SavedTaskForce[]? ImportedTaskForces { get; init; }
         public SavedPort[]? ImportedPorts { get; init; }
         public SavedSeaArea[]? ImportedSeaAreas { get; init; }
+        public MinorNation[]? MinorNations { get; init; }
+        public MinorAllianceState[]? MinorAlliances { get; init; }
     }
 
     private sealed record FleetMovementSnapshot(string? PatrolArea, FleetStation[] Stations, CampaignMapSnapshot? Map);
@@ -218,7 +236,8 @@ public static class OpenUadCampaignSave
         ShipyardOrder[]? Shipyard = null, bool IsMajorPower = true, int ResearchTypeCount = 0,
         SavedEconomyInputs? ImportedEconomy = null, double? ImportedAnnualIncomeEstimate = null,
         double? ImportedNavalShareEstimate = null, bool UsesSavedResearchQueue = false,
-        double ImportedAnnualArmyBudget = 0, float? ImportedConstructionCapacity = null, double? WealthGrowthForecast = null)
+        double ImportedAnnualArmyBudget = 0, float? ImportedConstructionCapacity = null, double? WealthGrowthForecast = null,
+        string[]? LikedNations = null)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -228,7 +247,8 @@ public static class OpenUadCampaignSave
             nation.PriorityTechTypes.ToArray(), nation.TechModifiers, nation.Technologies.ToArray(), nation.Fleet.ToArray(),
             nation.Shipyard.ToArray(), nation.IsMajorPower, nation.ResearchTypeCount, nation.ImportedEconomy,
             nation.ImportedAnnualIncomeEstimate, nation.ImportedNavalShareEstimate, nation.UsesSavedResearchQueue,
-            nation.ImportedAnnualArmyBudget, nation.ImportedConstructionCapacity, nation.WealthGrowthForecast);
+            nation.ImportedAnnualArmyBudget, nation.ImportedConstructionCapacity, nation.WealthGrowthForecast,
+            nation.LikedNations.Count > 0 ? nation.LikedNations.ToArray() : null);
 
         internal NationState Restore()
         {
@@ -243,6 +263,7 @@ public static class OpenUadCampaignSave
                 ImportedAnnualArmyBudget = ImportedAnnualArmyBudget,
                 ImportedConstructionCapacity = ImportedConstructionCapacity,
                 WealthGrowthForecast = WealthGrowthForecast,
+                LikedNations = LikedNations ?? Array.Empty<string>(),
                 TrainingBudgetPercent = TrainingBudgetPercent, ShipyardBudgetPercent = ShipyardBudgetPercent,
                 TransportCapacity = TransportCapacity, Unrest = Unrest,
                 ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,

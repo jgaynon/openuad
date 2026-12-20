@@ -26,6 +26,7 @@ internal static class CampaignSaveTests
         yield return ("Imported research starts the earliest eligible project after the monthly update", ImportedResearchQueue);
         yield return ("Vanilla province import uses the table base and saved growth and losses", ProvincePopulation);
         yield return ("A minor ally adds a tenth of its province income to the major's budget", MinorAllyIncome);
+        yield return ("Medium nations with ports join a random major's minor alliances and leave in unrest", MinorAlliances);
         yield return ("New campaigns take each nation's starting government into income, army and naval share", NewCampaignGovernment);
         yield return ("New campaigns forecast each nation's wealth growth from its government, budget and starting year", NewCampaignWealthGrowth);
         yield return ("A real campaign save decodes into campaign state and ranks like ours", RealSave);
@@ -424,6 +425,103 @@ internal static class CampaignSaveTests
                 "the forecast survives a save");
         }
         finally { folder.Delete(true); }
+    }
+
+    private static void MinorAlliances()
+    {
+        var players = UadCsvParser.ParseVanilla("players", System.Text.Encoding.UTF8.GetBytes(
+            "@name,enabled,nameUi,type,liked,nation_base_income\n" +
+            "a,,North,major,\"m\",0\n" +
+            "b,,South,major,,0\n" +
+            "m,,Harbour,medium,\"a, b\",0\n" +
+            "n,,Inland,medium,,0\n" +
+            "o,0,Gone,medium,,0\n" +
+            "x,,Tiny,minor,,0\n"), "synthetic players");
+        var provinces = UadCsvParser.ParseVanilla("provinces",
+            "@name,controller,population,development\np,a,1000,2\nq,b,1000,2\nr,m,1000,3\ns,m,1000,2\nt,n,1000,4\nu,o,1000,1\n"u8.ToArray(),
+            "synthetic provinces");
+        var ports = UadCsvParser.ParseVanilla("ports",
+            "@name,enabled,province\nharbour,,s\nclosed,0,t\n"u8.ToArray(), "synthetic ports");
+        CampaignSimulation Create(params (string Key, string Value)[] extra)
+        {
+            var values = new Dictionary<string, string> { ["province_income"] = "1000", ["medium_nation_province_income_percent"] = "0.1" };
+            foreach (var (key, value) in extra) values[key] = value;
+            var data = new LoadedGameData(new Dictionary<string, CsvTable>
+                { ["players"] = players, ["provinces"] = provinces, ["ports"] = ports },
+                new ParamStore(values), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+            return CampaignFactory.CreateFromData(data, 1890, "a");
+        }
+
+        var sim = Create(("minor_ally_event_chance_base", "1"));
+        Assert(sim.MinorNations.Select(m => m.Id).SequenceEqual(new[] { "m", "n" }), "enabled medium nations that are not simulated are kept");
+        var harbour = sim.MinorNations[0];
+        Assert(Math.Abs(harbour.ProvinceIncome - 5000) < 1e-6 && harbour.HasPorts && !sim.MinorNations[1].HasPorts,
+            $"income from development and ports from enabled port rows: {harbour.ProvinceIncome}");
+        Assert(sim.Nations.Single(n => n.Id == "a").LikedNations.SequenceEqual(new[] { "m" }), "a nation's own liked list");
+
+        var control = Create(("minor_ally_event_chance_base", "1"), ("medium_nation_province_income_percent", "0"));
+        sim.NextTurn();
+        control.NextTurn();
+        Assert(sim.MinorAlliances.Count == 1 && sim.MinorAlliances[0] is { Minor: "m", FormedTurn: 1 } alliance,
+            "a certain chance allies the minor with a port, and only it");
+        var ally = sim.Nations.Single(n => n.Id == sim.MinorAlliances[0].Major);
+        double gained = ally.StateBudget - control.Nations.Single(n => n.Id == ally.Id).StateBudget;
+        Assert(Math.Abs(gained - 500) < 1e-3 && Math.Abs(sim.MinorAlliances[0].BudgetShare - gained) < 1e-6,
+            $"the major gains a tenth of the minor's province income: {gained}");
+        var other = sim.Nations.Single(n => n.Id != ally.Id);
+        Assert(other.StateBudget == control.Nations.Single(n => n.Id == other.Id).StateBudget, "the other major gains nothing");
+
+        var folder = Directory.CreateTempSubdirectory("openuad-minor-");
+        try
+        {
+            string path = Path.Combine(folder.FullName, "minor.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            Assert(loaded.MinorNations.SequenceEqual(sim.MinorNations) && loaded.MinorAlliances.SequenceEqual(sim.MinorAlliances) &&
+                loaded.Nations.Single(n => n.Id == "a").LikedNations.SequenceEqual(new[] { "m" }), "minor alliances survive a save");
+            // A loaded campaign rolls exactly as the original would have: both lapse and re-form alike.
+            var original = Create(("minor_ally_event_chance_base", "0.5"), ("minor_ally_depart_chance", "0.5"));
+            original.NextTurn();
+            OpenUadCampaignSave.Write(path, original);
+            var twin = original;
+            loaded = OpenUadCampaignSave.Read(path, original.Params, original.BattleRules);
+            foreach (var campaign in new[] { loaded, twin }) foreach (var n in campaign.Nations) n.Unrest = 60f;
+            for (int turn = 0; turn < 20; turn++)
+            {
+                loaded.NextTurn();
+                twin.NextTurn();
+            }
+            Assert(loaded.MinorAlliances.SequenceEqual(twin.MinorAlliances) &&
+                loaded.Nations.Select(n => n.StateBudget).SequenceEqual(twin.Nations.Select(n => n.StateBudget)),
+                "a loaded campaign keeps rolling deterministically");
+        }
+        finally { folder.Delete(true); }
+
+        // Unrest at its limit ends the alliance at once and takes the income away.
+        double before = ally.StateBudget;
+        ally.Unrest = 100f;
+        sim.NextTurn();
+        Assert(sim.MinorAlliances.Count == 0, "the alliance lapses in full unrest");
+        Assert(ally.StateBudget < before - 400, $"the income goes with it: {before} -> {ally.StateBudget}");
+
+        // A liked minor joins only the major that likes it when the base chance is nil.
+        var liked = Create(("minor_ally_event_chance_base", "0"));
+        for (int turn = 0; turn < 24 && liked.MinorAlliances.Count == 0; turn++) liked.NextTurn();
+        Assert(liked.MinorAlliances.Count == 1 && liked.MinorAlliances[0].Major == "a", "only the liking major wins the minor");
+
+        // After a year, unrest above half lets it leave at the departure chance.
+        var depart = Create(("minor_ally_event_chance_base", "1"), ("minor_ally_depart_chance", "1"));
+        depart.NextTurn();
+        foreach (var nation in depart.Nations) nation.Unrest = 60f;
+        for (int turn = 0; turn < 11; turn++) depart.NextTurn();
+        Assert(depart.MinorAlliances.Count == 1 && depart.MinorAlliances[0].FormedTurn == 1, "it stays for eleven months");
+        depart.NextTurn();
+        Assert(depart.MinorAlliances.Count == 0, "twelve months on it leaves at a certain departure chance");
+        foreach (var nation in depart.Nations) nation.Unrest = 50f;
+        depart.NextTurn();
+        Assert(depart.MinorAlliances.Count == 1 && depart.MinorAlliances[0].FormedTurn == 14, "it may join again the next month");
+        for (int turn = 0; turn < 14; turn++) depart.NextTurn();
+        Assert(depart.MinorAlliances.Count == 1 && depart.MinorAlliances[0].FormedTurn == 14, "unrest of half or less keeps it");
     }
 
     private static void MinorAllyIncome()
