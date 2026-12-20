@@ -110,6 +110,7 @@ public sealed partial class CampaignSimulation
             !assigned.Add(station.NationId) || !ValidStation(map, station)))
             throw new ArgumentException("Assign each fleet to a known nation, home port and patrol area, with a valid location and route.", nameof(stations));
         FleetTheatre = new FleetTheatre(map, fleetStations);
+        UpdateOwnFleetsAtSea();
     }
 
     private static bool ValidStation(CampaignMap map, FleetStation station)
@@ -239,6 +240,7 @@ public sealed partial class CampaignSimulation
             if (StationLegKm(theatre.Map, moving) is double km) BurnStationFuel(nation, km);
             theatre.Update(AdvanceRoute(theatre.Map, moving));
         }
+        UpdateOwnFleetsAtSea();
     }
 
     private static FleetStation AdvanceRoute(CampaignMap map, FleetStation station)

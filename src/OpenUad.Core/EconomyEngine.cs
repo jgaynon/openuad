@@ -127,7 +127,7 @@ public static class EconomyEngine
             TrainingExpense: trainExp,
             ShipyardExpense: yardExp,
             TransportExpense: trExp,
-            ShipMaintenanceExpense: ships?.Maintenance ?? nation.ShipMaintenanceExpense,
+            ShipMaintenanceExpense: ships?.Maintenance ?? nation.ShipMaintenanceExpense + OwnShipUpkeep(nation, parameters),
             ShipBuildingExpense: ships?.Building ?? nation.ShipBuildingExpense,
             ShipRepairExpense: nation.ShipRepairExpense,
             ShipCommissioningExpense: ships?.Commissioning ?? nation.ShipCommissioningExpense,
@@ -205,6 +205,29 @@ public static class EconomyEngine
             }
         }
         return (maintenance, building, commissioning);
+    }
+
+    /// <summary>
+    /// Monthly upkeep of the ships OpenUAD built itself that carry a price: <c>ship_maintenance</c> of the price, raised
+    /// for a ship at sea low on fuel, plus the running cost at sea, as for imported ships at sea.
+    /// </summary>
+    internal static double OwnShipUpkeep(NationState nation, ParamStore parameters)
+    {
+        float upkeepRate = parameters.GetFloat("ship_maintenance", 0.05f);
+        double total = 0;
+        foreach (var ship in nation.Fleet)
+        {
+            if (ship.IsSunk || ship.ImportedState is not null || ship.DesignCost is not (> 0f and float cost)) continue;
+            double upkeep = upkeepRate * cost;
+            if (nation.OwnFleetAtSea)
+            {
+                if (ship.RangeKm is > 0 && ship.Fuel <= parameters.GetFloat("low_fuel_threshold", 10f))
+                    upkeep *= parameters.GetFloat("lowfuel_maintenance_multiplier", 1.25f);
+                upkeep += cost * parameters.GetFloat("ship_movement_cost_turn", 0.0025f);
+            }
+            total += upkeep;
+        }
+        return total;
     }
 
     private static float RoleMaintenance(int? role, ParamStore parameters) => role switch

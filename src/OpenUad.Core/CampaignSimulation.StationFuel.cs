@@ -7,6 +7,13 @@ public sealed partial class CampaignSimulation
 {
     private const double EarthRadiusKm = 6371.0;
 
+    /// <summary>Marks each nation whose theatre fleet is away from port, for its ships' upkeep.</summary>
+    internal void UpdateOwnFleetsAtSea()
+    {
+        foreach (var nation in Nations)
+            nation.OwnFleetAtSea = FleetTheatre?.StationFor(nation.Id) is { Position: not FleetPosition.HomePort };
+    }
+
     /// <summary>
     /// Fills every ship of the nation's own fleet that has a range. This runs in any port the fleet can dock at, as the
     /// original refuels ships in every port their nation holds; the theatre's ports have no capacity limit.

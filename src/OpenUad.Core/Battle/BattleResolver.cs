@@ -19,6 +19,8 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
     public float Fuel { get; init; } = 100f;
     /// <summary>The ship's range in km. Without it the ship burns no fuel.</summary>
     public int? RangeKm { get; init; }
+    /// <summary>The design's price, for a ship OpenUAD built itself. Its monthly upkeep follows from it; without one the ship is kept for free.</summary>
+    public float? DesignCost { get; init; }
     internal bool IsAvailable => !IsSunk && Condition > 0f &&
         ImportedState is null or { Status: SavedVesselStatus.InPort or SavedVesselStatus.AtSea };
 

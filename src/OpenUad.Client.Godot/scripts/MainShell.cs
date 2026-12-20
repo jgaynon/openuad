@@ -389,6 +389,7 @@ public partial class MainShell : Control
                     Blueprint = design with { Name = name },
                     IsStartingShip = true,
                     RangeKm = CampaignFleet.DesignRangeKm(design, _shipCatalog),
+                    DesignCost = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params).TotalCost is > 0f and var price ? price : null,
                 });
                 _fleetOutfits.Add(spec, outfit);
             }
@@ -512,7 +513,7 @@ public partial class MainShell : Control
         var spec = OutfittedDesign.ToBattleSpec(ship, design, _shipCatalog, torpedoTech, side: 0, name: name, stats: _shipStats)
             with { TotalCrew = evaluation.TotalCrew };
         if (!_sim.TryOrderShip(player, new FleetShip(name, ship.Hull.Params.ShipType, spec)
-            { Blueprint = design, RangeKm = CampaignFleet.DesignRangeKm(design, _shipCatalog) }, evaluation.TotalCost))
+            { Blueprint = design, RangeKm = CampaignFleet.DesignRangeKm(design, _shipCatalog), DesignCost = evaluation.TotalCost }, evaluation.TotalCost))
         {
             _fleetAdditionStatus.Text = "This ship cannot be ordered with the current budget or fleet position.";
             return;
@@ -557,7 +558,7 @@ public partial class MainShell : Control
             foreach (var ship in nation.Fleet)
                 lines.Add(ship.ImportedState is { } imported
                     ? $"  {ship.Name} [{ship.ShipClass}] · {imported.Status} · {(string.IsNullOrEmpty(imported.Port) ? imported.Location ?? "—" : imported.Port)}"
-                    : $"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}");
+                    : $"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}{(ship.RangeKm is > 0 ? $" · fuel {ship.Fuel:F0}%" : "")}");
             if (nation.IsHuman && nation.Shipyard.Count > 0)
             {
                 lines.Add("Shipyard");

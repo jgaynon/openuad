@@ -153,6 +153,7 @@ public sealed partial class CampaignSimulation
 
         // 2. Economy & Research ticks per nation
         UpdateImportedPortFullness();
+        UpdateOwnFleetsAtSea();
         var nationSnapshots = new List<NationTurnSnapshot>(Nations.Count);
         foreach (var nation in Nations)
         {

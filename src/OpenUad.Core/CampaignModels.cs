@@ -123,6 +123,11 @@ public sealed class NationState
     public float TransportCapacity { get; set; } = 100f;
     public float Unrest { get; set; }
     public double ShipMaintenanceExpense { get; set; }
+    /// <summary>
+    /// Whether the nation's own (theatre) fleet is away from port. Kept current by the simulation from the fleet's
+    /// station and not saved.
+    /// </summary>
+    public bool OwnFleetAtSea { get; set; }
     public double ShipBuildingExpense { get; set; }
     public double ShipRepairExpense { get; set; }
     public double ShipCommissioningExpense { get; set; }

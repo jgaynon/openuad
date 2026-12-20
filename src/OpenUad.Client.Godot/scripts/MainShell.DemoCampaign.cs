@@ -153,6 +153,7 @@ public partial class MainShell
             new BattleShipSpec(name, side, type, 8400f, 123f, 17f, 21f, armour, -39f, 39f, mounts))
         {
             IsStartingShip = starting,
+            DesignCost = (float)DemoCruiserCost,
         };
     }
 }

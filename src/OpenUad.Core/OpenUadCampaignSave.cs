@@ -173,7 +173,7 @@ public static class OpenUadCampaignSave
 
     private static bool ValidShip(FleetShip? ship) =>
         ship is { Name: not null, ShipClass: not null, Condition: >= 0f and <= 1f, Fuel: >= 0f and <= 100f } &&
-        ship.RangeKm is null or >= 0 &&
+        ship.RangeKm is null or >= 0 && ship.DesignCost is null or (>= 0f and <= float.MaxValue) &&
         ship.Spec is { Name: not null, Type: { Name: not null }, Armor: not null, Guns: not null, Torpedoes: not null } spec &&
         spec.Guns.All(g => g?.Gun is { Marks: not null } gun && gun.Marks.All(mark => mark is not null)) &&
         spec.Torpedoes.All(t => t is not null) &&

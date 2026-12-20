@@ -26,6 +26,7 @@ internal static class FleetMovementTests
         yield return ("A stock version four campaign can sail to Bombay and resume its voyage", IntercontinentalVoyage);
         yield return ("An optional waypoint survives save and reload and is cleared upon passing the Cape", WaypointVoyage);
         yield return ("Own fleets burn fuel by the great-circle length of each month's leg and refill in their home port", StationFuel);
+        yield return ("Own ships with a price pay upkeep, more at sea and when low on fuel there", OwnShipUpkeep);
         yield return ("Pacific and Atlantic routes connect the stock map and preserve a date-line crossing across saves", OceanCrossing);
     }
 
@@ -545,6 +546,67 @@ internal static class FleetMovementTests
         Check(campaign.TrySetFleetOrder("player", FleetOrder.ReturnToPort));
         Check(campaign.BeginInteractiveTurn() is { Turn: 3 } && Station(campaign).Position == FleetPosition.HomePort && fleet[0].Fuel < burnt);
         Check(campaign.BeginInteractiveTurn() is { Turn: 4 } && fleet[0].Fuel == 100f);
+    }
+
+    private static void OwnShipUpkeep()
+    {
+        var p = new ParamStore(new Dictionary<string, string>());
+        var nation = new NationState("n", "N", false, 0, 1e9) { ShipMaintenanceExpense = 7 };
+        var basic = FleetBattleTests.Ship("A", 0, 8f, 1f, 4f);
+        nation.Fleet.Add(basic with { DesignCost = 1000f, RangeKm = 3000, Fuel = 5f });
+        nation.Fleet.Add(basic with { Name = "B", DesignCost = 1000f, RangeKm = 3000, Fuel = 50f });
+        nation.Fleet.Add(basic with { Name = "Free" });
+        nation.Fleet.Add(basic with { Name = "Sunk", DesignCost = 1000f, IsSunk = true });
+        // In port: 5% of each price.
+        Check(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(nation, p).ShipMaintenanceExpense - (7 + 50 + 50)) < 1e-9);
+        // At sea: a quarter more for the ship at 5% fuel, plus 0.25% of each price as running cost.
+        nation.OwnFleetAtSea = true;
+        Check(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(nation, p).ShipMaintenanceExpense - (7 + 50 * 1.25 + 2.5 + 50 + 2.5)) < 1e-9);
+
+        // The simulation keeps the flag from the fleet's station.
+        var campaign = Regional(atWar: false);
+        var player = campaign.Nations[0];
+        Check(!player.OwnFleetAtSea);
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.EnglishChannel) && campaign.BeginInteractiveTurn() is { Turn: 1 });
+        Check(player.OwnFleetAtSea);
+        Check(campaign.TrySetFleetOrder("player", FleetOrder.ReturnToPort) && campaign.BeginInteractiveTurn() is { Turn: 2 });
+        Check(!player.OwnFleetAtSea);
+
+        // End to end: the month a fleet leaves is charged at port rates, the months at sea at sea rates, also after a
+        // reload, and the preview matches what is paid.
+        var voyage = Regional(atWar: false);
+        var own = voyage.Nations[0];
+        own.Fleet[0] = own.Fleet[0] with { DesignCost = 1000f, RangeKm = 50000 };
+        double Maintenance(CampaignSimulation c) => EconomyEngine.ComputeMonthlyBreakdown(c.Nations[0], c.Params).ShipMaintenanceExpense;
+        double Paid(CampaignSimulation c)
+        {
+            double preview = EconomyEngine.ComputeMonthlyBreakdown(c.Nations[0], c.Params).NetMonthlyIncome, before = c.Nations[0].Cash;
+            Check(c.BeginInteractiveTurn() is not null);
+            Check(Math.Abs(c.Nations[0].Cash - before - preview) < 1e-6);
+            return preview;
+        }
+        Check(voyage.TrySetPatrolOrder("player", NorthSeaCampaignMap.WesternApproaches));
+        Check(Maintenance(voyage) == 50);
+        Paid(voyage);
+        Check(own.OwnFleetAtSea && Maintenance(voyage) == 52.5);
+        var folder = Directory.CreateTempSubdirectory("openuad-own-upkeep-");
+        string path = Path.Combine(folder.FullName, "upkeep.openuad");
+        try
+        {
+            OpenUadCampaignSave.Write(path, voyage);
+            var reloaded = OpenUadCampaignSave.Read(path, voyage.Params, voyage.BattleRules);
+            Check(reloaded.Nations[0].OwnFleetAtSea && Maintenance(reloaded) == 52.5 && reloaded.Nations[0].Fleet[0].DesignCost == 1000f);
+            Paid(reloaded);
+
+            var invalid = JsonNode.Parse(File.ReadAllText(path))!;
+            FindShip(invalid, own.Fleet[0].Name)["designCost"] = 1e50;
+            File.WriteAllText(path, invalid.ToJsonString());
+            Check(RejectsSave(path, voyage));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
     }
 
     private static void StripFuel(JsonNode node)
