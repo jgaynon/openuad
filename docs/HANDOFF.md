@@ -71,7 +71,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | a04716d | Ships turn by the original's model: a turn rate falling with size and raised by turning technology and stats, a rudder that asks for less as the heading closes, a turn that builds at the ship's turn change, and a turn scaled by speed for size. Checked against a capture's opening turn |
 
 | 89216c4 | A **Leave battle** button lets the player leave a campaign battle after 30 minutes when no enemy afloat that they can see is within gun range of one of their ships (ships with no usable gun reach nothing); the battle ends where it stands and is decided by harm taken |
-| (this commit) | Ships gather and lose speed at the original's acceleration and deceleration: fast from a standstill and slow near 19 m/s, larger for small ships, scaled by acceleration technology and stats in low, middle and top speed bands, and changed by flooding. Loaded campaigns rework every derived ship value (turning was missed before) |
+| 5c1ffa3 | Ships gather and lose speed at the original's acceleration and deceleration: fast from a standstill and slow near 19 m/s, larger for small ships, scaled by acceleration technology and stats in low, middle and top speed bands, and changed by flooding. Loaded campaigns rework every derived ship value (turning was missed before) |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
