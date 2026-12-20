@@ -42,6 +42,34 @@ public sealed partial class CampaignSimulation
         return km / passage.Months;
     }
 
+    /// <summary>The length of one map unit in km, as the original measures distances (its 200-unit width round the world).</summary>
+    private const double KmPerMapUnit = 200.375;
+
+    /// <summary>
+    /// Refuelling at sea, as for imported task forces: the nearest port the fleet can dock at (by great circle from
+    /// its current place; ties by id) supplies it at <see cref="CampaignFuel.SeaModifier"/> of a port's rate, falling
+    /// with distance in map units. The theatre's ports have no capacity limit, so the supply is a full load.
+    /// </summary>
+    private void RefuelStationAtSea(FleetTheatre theatre, NationState nation, FleetStation station)
+    {
+        if (station.LocationId is not { } locationId || theatre.Map.FindPlace(locationId) is not { } here) return;
+        if (!nation.Fleet.Any(s => s is { IsSunk: false, ImportedState: null, RangeKm: > 0, Fuel: < 100f })) return;
+        var nearest = theatre.Map.Places
+            .Where(p => FleetTheatre.CanDock(station, p))
+            .Select(p => (Port: p, Km: GreatCircleKm(here.Longitude, here.Latitude, p.Longitude, p.Latitude)))
+            .OrderBy(p => p.Km).ThenBy(p => p.Port.Id, StringComparer.Ordinal).FirstOrDefault();
+        if (nearest.Port is null) return;
+        float transport = Math.Clamp(nation.TransportCapacity / 100f, 0f, 1f);
+        float modifier = CampaignFuel.SeaModifier(nearest.Km / KmPerMapUnit, transport, !nation.IsHuman, Params);
+        for (int i = 0; i < nation.Fleet.Count; i++)
+        {
+            if (nation.Fleet[i] is not { IsSunk: false, ImportedState: null, RangeKm: > 0, Fuel: < 100f } ship) continue;
+            float refuelled = CampaignFuel.PortRefuel(ship.Fuel, ship.Spec.Tonnage, ship.Blueprint?.Tech.FuelWeight ?? 1f,
+                float.MaxValue, transport, !nation.IsHuman, Params, out _, modifier);
+            nation.Fleet[i] = ship with { Fuel = refuelled };
+        }
+    }
+
     internal static double GreatCircleKm(double lon1, double lat1, double lon2, double lat2)
     {
         double rad = Math.PI / 180.0, dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;

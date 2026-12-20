@@ -1,4 +1,5 @@
 using System;
+using OpenUad.Core.Battle;
 using OpenUad.Data;
 
 namespace OpenUad.Core;
@@ -208,7 +209,8 @@ public static class EconomyEngine
     }
 
     /// <summary>
-    /// Monthly upkeep of the ships OpenUAD built itself that carry a price: <c>ship_maintenance</c> of the price, raised
+    /// Monthly upkeep of the ships OpenUAD built itself that carry a price: <c>ship_maintenance</c> of the price, lowered
+    /// by the design's maintenance technology, raised
     /// for a ship at sea low on fuel, plus the running cost at sea, as for imported ships at sea.
     /// </summary>
     internal static double OwnShipUpkeep(NationState nation, ParamStore parameters)
@@ -218,7 +220,7 @@ public static class EconomyEngine
         foreach (var ship in nation.Fleet)
         {
             if (ship.IsSunk || ship.ImportedState is not null || ship.DesignCost is not (> 0f and float cost)) continue;
-            double upkeep = upkeepRate * cost;
+            double upkeep = upkeepRate * cost * OwnMaintenanceTechFactor(ship);
             if (nation.OwnFleetAtSea)
             {
                 if (ship.RangeKm is > 0 && ship.Fuel <= parameters.GetFloat("low_fuel_threshold", 10f))
@@ -229,6 +231,11 @@ public static class EconomyEngine
         }
         return total;
     }
+
+    /// <summary>One less a hundredth of the design's <c>maintenance_tech</c> technology, never below zero; 1 without a design.</summary>
+    internal static float OwnMaintenanceTechFactor(FleetShip ship) =>
+        ship.Blueprint?.Tech.Effects.GetValueOrDefault("maintenance_tech") is float reduction && float.IsFinite(reduction)
+            ? MathF.Max(0f, 1f - reduction / 100f) : 1f;
 
     private static float RoleMaintenance(int? role, ParamStore parameters) => role switch
     {

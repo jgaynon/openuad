@@ -238,7 +238,9 @@ public sealed partial class CampaignSimulation
                     moving = moving with { Route = null, PendingOrder = null };
             }
             if (StationLegKm(theatre.Map, moving) is double km) BurnStationFuel(nation, km);
-            theatre.Update(AdvanceRoute(theatre.Map, moving));
+            var moved = AdvanceRoute(theatre.Map, moving);
+            theatre.Update(moved);
+            if (moved.Position != FleetPosition.HomePort) RefuelStationAtSea(theatre, nation, moved);
         }
         UpdateOwnFleetsAtSea();
     }

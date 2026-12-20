@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
 
 namespace OpenUad.Core.Tests;
@@ -26,14 +27,18 @@ internal static class FleetMovementTests
         yield return ("A stock version four campaign can sail to Bombay and resume its voyage", IntercontinentalVoyage);
         yield return ("An optional waypoint survives save and reload and is cleared upon passing the Cape", WaypointVoyage);
         yield return ("Own fleets burn fuel by the great-circle length of each month's leg and refill in their home port", StationFuel);
+        yield return ("Own fleets at sea draw fuel from their nearest dockable port", SeaRefuel);
+        yield return ("Sea refuelling picks the nearest port the fleet may dock at", SeaRefuelPortChoice);
+        yield return ("Sea refuelling runs each month at sea and not on the month a fleet reaches port", SeaRefuelVoyage);
         yield return ("Own ships with a price pay upkeep, more at sea and when low on fuel there", OwnShipUpkeep);
         yield return ("Pacific and Atlantic routes connect the stock map and preserve a date-line crossing across saves", OceanCrossing);
     }
 
-    private static CampaignSimulation Campaign(bool atWar = true, bool configureTheatre = true, bool fleetBlockades = false)
+    private static CampaignSimulation Campaign(bool atWar = true, bool configureTheatre = true, bool fleetBlockades = false,
+        Dictionary<string, string>? parameters = null)
     {
         var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal,
-            new ParamStore(new Dictionary<string, string>()), new OpenUadRuleset(FleetPositionBlockades: fleetBlockades))
+            new ParamStore(parameters ?? new Dictionary<string, string>()), new OpenUadRuleset(FleetPositionBlockades: fleetBlockades))
         {
             BattleRules = FleetBattleTests.Rules(),
             BattleRangeMeters = 3000f,
@@ -208,9 +213,9 @@ internal static class FleetMovementTests
         Check(map.FindRoute("c", "home")?.Months == 3 && map.FindRoute("home", "isolated") is null);
     }
 
-    private static CampaignSimulation Regional(bool atWar = true)
+    private static CampaignSimulation Regional(bool atWar = true, Dictionary<string, string>? parameters = null)
     {
-        var campaign = Campaign(atWar, configureTheatre: false);
+        var campaign = Campaign(atWar, configureTheatre: false, parameters: parameters);
         campaign.ConfigureFleetTheatre("North Sea", new[]
         {
             new FleetStation("player", "Western port"),
@@ -472,7 +477,7 @@ internal static class FleetMovementTests
         Check(Math.Abs(CampaignSimulation.GreatCircleKm(0, 0, 1, 0) - 111.195) < 0.01);
         Check(Math.Abs(CampaignSimulation.GreatCircleKm(10, 60, 10, 61) - 111.195) < 0.01);
 
-        var campaign = Regional(atWar: false);
+        var campaign = Regional(atWar: false, NoSeaRefuel());
         var fleet = campaign.Nations[0].Fleet;
         fleet[0] = fleet[0] with { RangeKm = 2000 };
         fleet.Add(fleet[0] with { Name = "Unranged", RangeKm = null });
@@ -495,7 +500,7 @@ internal static class FleetMovementTests
         Check(fleet[1].Fuel == 100f);
         // Only the ranged ship draws: the same voyage without ranges draws the same numbers less that one.
         Check(campaign.RandomDraws.Count(d => d == 1_000_001) == 1);
-        var unranged = Regional(atWar: false);
+        var unranged = Regional(atWar: false, NoSeaRefuel());
         Check(unranged.TrySetPatrolOrder("player", NorthSeaCampaignMap.EnglishChannel) && unranged.BeginInteractiveTurn() is { Turn: 1 });
         Check(unranged.RandomDraws.SequenceEqual(campaign.RandomDraws.Where(d => d != 1_000_001)));
 
@@ -527,7 +532,7 @@ internal static class FleetMovementTests
             Check(old.Nations[0].Fleet.All(s => s.Fuel == 100f && s.RangeKm is null));
 
             // A three-month crossing burns each month, across a reload.
-            var voyage = Regional(atWar: false);
+            var voyage = Regional(atWar: false, NoSeaRefuel());
             voyage.Nations[0].Fleet[0] = voyage.Nations[0].Fleet[0] with { RangeKm = 5000 };
             Check(voyage.TrySetPatrolOrder("player", NorthSeaCampaignMap.WesternApproaches));
             Check(voyage.BeginInteractiveTurn() is { Turn: 1 });
@@ -562,9 +567,13 @@ internal static class FleetMovementTests
         // At sea: a quarter more for the ship at 5% fuel, plus 0.25% of each price as running cost.
         nation.OwnFleetAtSea = true;
         Check(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(nation, p).ShipMaintenanceExpense - (7 + 50 * 1.25 + 2.5 + 50 + 2.5)) < 1e-9);
+        // Maintenance technology lowers the base upkeep (not the running cost): 20% off the second ship.
+        nation.Fleet[1] = nation.Fleet[1] with { Blueprint = new ShipBlueprint("B", "hull", 1000f, 10f, new ArmorScheme(), Array.Empty<string>(), Array.Empty<PlacedPart>())
+            { Tech = new DesignTech { Effects = new Dictionary<string, float> { ["maintenance_tech"] = 20f } } } };
+        Check(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(nation, p).ShipMaintenanceExpense - (7 + 50 * 1.25 + 2.5 + 40 + 2.5)) < 1e-9);
 
         // The simulation keeps the flag from the fleet's station.
-        var campaign = Regional(atWar: false);
+        var campaign = Regional(atWar: false, NoSeaRefuel());
         var player = campaign.Nations[0];
         Check(!player.OwnFleetAtSea);
         Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.EnglishChannel) && campaign.BeginInteractiveTurn() is { Turn: 1 });
@@ -574,7 +583,7 @@ internal static class FleetMovementTests
 
         // End to end: the month a fleet leaves is charged at port rates, the months at sea at sea rates, also after a
         // reload, and the preview matches what is paid.
-        var voyage = Regional(atWar: false);
+        var voyage = Regional(atWar: false, NoSeaRefuel());
         var own = voyage.Nations[0];
         own.Fleet[0] = own.Fleet[0] with { DesignCost = 1000f, RangeKm = 50000 };
         double Maintenance(CampaignSimulation c) => EconomyEngine.ComputeMonthlyBreakdown(c.Nations[0], c.Params).ShipMaintenanceExpense;
@@ -607,6 +616,93 @@ internal static class FleetMovementTests
         {
             folder.Delete(recursive: true);
         }
+    }
+
+    private static Dictionary<string, string> NoSeaRefuel() => new() { ["fuel_replenishment_sea_mod"] = "0" };
+
+    private static void SeaRefuel()
+    {
+        // A fleet holding a patrol area burns nothing and draws from its nearest dockable port.
+        var campaign = Regional(atWar: false);
+        var player = campaign.Nations[0];
+        player.Fleet[0] = player.Fleet[0] with { RangeKm = 3000 };
+        player.TransportCapacity = 60f;
+        Check(campaign.TrySetPatrolOrder("player", NorthSeaCampaignMap.EnglishChannel) && campaign.BeginInteractiveTurn() is { Turn: 1 });
+        player.Fleet[0] = player.Fleet[0] with { Fuel = 50f };
+        var theatre = campaign.FleetTheatre!;
+        var here = theatre.Map.FindPlace(Station(campaign).LocationId!)!;
+        var nearest = theatre.Map.Places.Where(p => campaign.CanDockAt("player", p.Id))
+            .Select(p => (Port: p, Km: CampaignSimulation.GreatCircleKm(here.Longitude, here.Latitude, p.Longitude, p.Latitude)))
+            .OrderBy(p => p.Km).ThenBy(p => p.Port.Id, StringComparer.Ordinal).First();
+        float modifier = CampaignFuel.SeaModifier(nearest.Km / 200.375, 0.6f, false, campaign.Params);
+        float expected = CampaignFuel.PortRefuel(50f, player.Fleet[0].Spec.Tonnage, 1f, float.MaxValue, 0.6f, false, campaign.Params, out _, modifier);
+        int draws = campaign.RandomDraws.Count;
+        Check(campaign.BeginInteractiveTurn() is { Turn: 2 } && Station(campaign).LocationId == here.Id);
+        Check(player.Fleet[0].Fuel == expected && expected > 50f && expected <= 100f);
+        Check(!campaign.RandomDraws.Skip(draws).Contains(1_000_001));
+    }
+
+    private static void SeaRefuelPortChoice()
+    {
+        // An own port nearer than home supplies the fleet; a foreign port nearer still does not.
+        var campaign = Campaign(atWar: false, configureTheatre: false);
+        var map = new CampaignMap(new[]
+        {
+            new CampaignPlace("home", "Home", CampaignPlaceKind.Port, 0, 50, "player"),
+            new CampaignPlace("near", "Near", CampaignPlaceKind.Port, 9, 50, "player"),
+            new CampaignPlace("foreign", "Foreign", CampaignPlaceKind.Port, 9.8, 50, "rival"),
+            new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 10, 50),
+        }, new[] { new SeaPassage("home", "sea", 1), new SeaPassage("near", "sea", 1), new SeaPassage("foreign", "sea", 1) });
+        campaign.ConfigureFleetTheatre(map, new[]
+        {
+            new FleetStation("player", "Home", FleetPosition.PatrolArea) { HomePortId = "home", PatrolAreaId = "sea", LocationId = "sea" },
+            new FleetStation("rival", "Foreign") { HomePortId = "foreign", PatrolAreaId = "sea", LocationId = "foreign" },
+        });
+        var player = campaign.Nations[0];
+        player.Fleet[0] = player.Fleet[0] with { RangeKm = 3000, Fuel = 50f };
+        double km = CampaignSimulation.GreatCircleKm(10, 50, 9, 50);
+        float modifier = CampaignFuel.SeaModifier(km / 200.375, 1f, false, campaign.Params);
+        float expected = CampaignFuel.PortRefuel(50f, player.Fleet[0].Spec.Tonnage, 1f, float.MaxValue, 1f, false, campaign.Params, out _, modifier);
+        float fromHome = CampaignFuel.PortRefuel(50f, player.Fleet[0].Spec.Tonnage, 1f, float.MaxValue, 1f, false, campaign.Params, out _,
+            CampaignFuel.SeaModifier(CampaignSimulation.GreatCircleKm(10, 50, 0, 50) / 200.375, 1f, false, campaign.Params));
+        float fromForeign = CampaignFuel.PortRefuel(50f, player.Fleet[0].Spec.Tonnage, 1f, float.MaxValue, 1f, false, campaign.Params, out _,
+            CampaignFuel.SeaModifier(CampaignSimulation.GreatCircleKm(10, 50, 9.8, 50) / 200.375, 1f, false, campaign.Params));
+        Check(expected != fromHome && expected != fromForeign);
+        Check(campaign.BeginInteractiveTurn() is { Turn: 1 } && Station(campaign).LocationId == "sea");
+        Check(player.Fleet[0].Fuel == expected);
+    }
+
+    private static void SeaRefuelVoyage()
+    {
+        // The same voyage with and without refuelling at sea burns alike; the gap grows each month at sea and holds on
+        // the month the fleet reaches port, and both fill up the month after.
+        var with = Regional(atWar: false);
+        var without = Regional(atWar: false, NoSeaRefuel());
+        foreach (var c in new[] { with, without })
+        {
+            c.Nations[0].Fleet[0] = c.Nations[0].Fleet[0] with { RangeKm = 50000, Fuel = 40f };
+            Check(c.TrySetPatrolOrder("player", NorthSeaCampaignMap.WesternApproaches));
+        }
+        float Gap() => with.Nations[0].Fleet[0].Fuel - without.Nations[0].Fleet[0].Fuel;
+        float gap = 0f;
+        while (true)
+        {
+            Check(with.BeginInteractiveTurn() is not null && without.BeginInteractiveTurn() is not null);
+            Check(Gap() > gap);
+            gap = Gap();
+            if (Station(with).LocationId == NorthSeaCampaignMap.WesternApproaches) break;
+            Check(Station(with).Position == FleetPosition.InTransit);
+        }
+        foreach (var c in new[] { with, without }) Check(c.TrySetFleetOrder("player", FleetOrder.ReturnToPort));
+        while (Station(with).Position != FleetPosition.HomePort)
+        {
+            float before = Gap();
+            Check(with.BeginInteractiveTurn() is not null && without.BeginInteractiveTurn() is not null);
+            if (Station(with).Position == FleetPosition.HomePort) Check(Math.Abs(Gap() - before) < 1e-4f);
+            else Check(Gap() >= before);
+        }
+        Check(with.BeginInteractiveTurn() is not null && without.BeginInteractiveTurn() is not null);
+        Check(with.Nations[0].Fleet[0].Fuel == 100f && without.Nations[0].Fleet[0].Fuel == 100f);
     }
 
     private static void StripFuel(JsonNode node)
