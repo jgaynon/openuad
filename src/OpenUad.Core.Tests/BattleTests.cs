@@ -224,6 +224,7 @@ internal static class BattleTests
         yield return ("Followers keep station astern and the leader keeps to the slowest ship", TestColumnFollowing);
         yield return ("In line abreast ships keep station on both beams, two places up the division", TestLineFormation);
         yield return ("Light divisions screen or scout for the flagship's division from their own bearings", TestDivisionGuards);
+        yield return ("A ship split off forms its own division; a ship can join any division of its side", TestDivisionSplitJoin);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1217,6 +1218,76 @@ internal static class BattleTests
         foreach (var ship in screened.Ships[0].Division.Ships) ship.SinkReason = "structure";
         screened.NextTick();
         Assert(guards.All(d => d.Guards is null) && flag.TakenGuardSlots.Count == 0, "guards are released when the guarded division is lost");
+    }
+
+    private static void TestDivisionSplitJoin()
+    {
+        var sim = new BattleSimulation(Rules(), 2ul) { AutoOrders = false };
+        var ships = Enumerable.Range(0, 3).Select(i => sim.AddShip(SmokeShip($"S{i}", 0, true) with { Type = ShipType("dd") with { CanLaySmoke = true } }, i * 300f, 0f, 0f, 0f)).ToArray();
+        var heavy = sim.AddShip(SmokeShip("H", 0, false) with { Type = ShipType("bb") }, 0f, -2000f, 0f, 0f);
+        var foe = sim.AddShip(SmokeShip("F", 1, false), 0f, 60000f, 0f, 0f);
+        var first = ships[0].Division;
+        Assert(ships.All(s => s.Division == first), "fixture: one division of three");
+        first.Formation = DivisionFormation.Line;
+        first.Spread = DivisionSpread.Far;
+        Assert(sim.LaySmoke(first) && sim.IsLayingSmoke(ships[1]), "fixture: the division makes smoke");
+        ulong before = sim.Checksum();
+
+        var split = sim.SplitOff(ships[1]);
+        Assert(split is not null && ships[1].Division == split && split.Ships.SequenceEqual(new[] { ships[1] }) &&
+            first.Ships.SequenceEqual(new[] { ships[0], ships[2] }), "the ship leaves for a division of its own");
+        Assert(split!.Formation == DivisionFormation.Line && split.Spread == DivisionSpread.Far && split.Side == 0,
+            "the new division keeps the old one's formation and spread");
+        Assert(!sim.IsLayingSmoke(ships[1]) && sim.IsLayingSmoke(ships[2]), "it leaves its old division's smoke screen");
+        Assert(first.Ahead(ships[2]) == ships[0] && split.Ahead(ships[1]) is null, "it leads itself, and the column closes up");
+        Assert(sim.Checksum() != before, "the checksum sees the split");
+        Assert(sim.SplitOff(ships[1]) is null, "a ship alone cannot split again");
+
+        Assert(sim.Join(ships[1], heavy.Division) && heavy.Division.Ships.SequenceEqual(new[] { heavy, ships[1] }) &&
+            heavy.Division.Ahead(ships[1]) == heavy, "a ship joins the end of any division of its side");
+        Assert(split.Leader is null, "the division it left is empty");
+        Assert(!sim.Join(ships[1], heavy.Division) && !sim.Join(ships[1], foe.Division) && !sim.Join(ships[1], split),
+            "not its own division, the enemy's, or an empty one");
+
+        var late = sim.AddShip(SmokeShip("Late", 0, true) with { Type = ShipType("dd") }, 0f, 500f, 0f, 0f);
+        Assert(late.Division != split, "a ship added later never joins an emptied split division");
+
+        // The last smoke maker leaving ends its division's screen at once.
+        var lone = sim.SplitOff(ships[2])!;
+        Assert(lone is not null, "fixture: the smoke maker splits off");
+        var smoker = new BattleSimulation(Rules(), 4ul) { AutoOrders = false };
+        var dd = smoker.AddShip(SmokeShip("D", 0, true) with { Type = ShipType("dd") with { CanLaySmoke = true } }, 0f, 0f, 0f, 0f);
+        var bb = smoker.AddShip(SmokeShip("B", 0, false) with { Type = ShipType("bb") }, 0f, -1000f, 0f, 0f);
+        smoker.AddShip(SmokeShip("Z", 1, false), 0f, 60000f, 0f, 0f);
+        var screen = dd.Division;
+        Assert(smoker.LaySmoke(screen) && smoker.Join(dd, bb.Division), "fixture: a smoking destroyer joins the battleship");
+        smoker.NextTick();
+        Assert(float.IsNaN(smoker.SmokeEndsAt(screen)) && !smoker.IsLayingSmoke(dd), "its old division's screen ends with it gone");
+
+        // Splitting off one ship or the other leaves different checksums.
+        ulong Hash(int which)
+        {
+            var twin = new BattleSimulation(Rules(), 6ul) { AutoOrders = false };
+            var a = twin.AddShip(SmokeShip("A", 0, false) with { Type = ShipType("dd") }, 0f, 0f, 0f, 0f);
+            var b = twin.AddShip(SmokeShip("B", 0, false) with { Type = ShipType("bb") }, 0f, -500f, 0f, 0f);
+            twin.Join(a, b.Division);
+            var moved = which == 0 ? a : b;
+            twin.SplitOff(moved);
+            twin.Join(moved, (which == 0 ? b : a).Division);
+            return twin.Checksum();
+        }
+        Assert(Hash(0) != Hash(1), "different split histories leave different checksums");
+
+        // A guard that loses its last ship by a transfer gives up its slot.
+        var flagSim = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "100")), 5ul) { AutoOrders = false };
+        var flag = flagSim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true }, 0f, 0f, 0f, 0f);
+        var escort = flagSim.AddShip(SmokeShip("E", 0, false) with { Type = ShipType("dd") }, 500f, 0f, 0f, 0f);
+        flagSim.AddShip(SmokeShip("X", 1, false), 0f, 60000f, 0f, 0f);
+        flagSim.NextTick();
+        var guard = escort.Division;
+        Assert(guard.Guards == flag.Division, "fixture: the escort screens");
+        Assert(flagSim.Join(escort, flag.Division) && guard.Guards is null && flag.Division.TakenGuardSlots.Count == 0,
+            "an emptied guard frees its slot");
     }
 
     private static void TestDivisionSmoke()

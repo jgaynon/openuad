@@ -47,6 +47,11 @@ public sealed class BattleDivision
     public BattleShip? Leader => _ships.FirstOrDefault(s => !s.IsSunk);
     internal bool IsFull => _ships.Count >= Size;
     internal void Add(BattleShip ship) => _ships.Add(ship);
+    internal void Remove(BattleShip ship)
+    {
+        _ships.Remove(ship);
+        SmokeLayers.Remove(ship);
+    }
 
     /// <summary>
     /// The ship <paramref name="ship"/> keeps station on, or null for the leader. In column it is the ship afloat before

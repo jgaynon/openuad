@@ -54,6 +54,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 21ebd4a | Battle divisions can sail in line abreast (Line abreast order, key L): each ship keeps station on the beam of the ship two places up, alternating port and starboard (screenshot `line-formation.png`) |
 | 7cbd910 | Table-built campaigns keep the medium nations as minors: each month an unallied minor with a port may join a random major (base chance plus a liked bonus), adding a tenth of its province income to that major's budget, and an alliance lapses in heavy unrest after a year. The formation rate matches the vanilla China 1900 save series (6 to 7 a year) |
 | bd95067 | Light divisions screen or scout for the flagship's division: at the start each may follow, screen or scout at vanilla's chances, taking the next free bearing (bow and stern first, beams last) at the screen or scout range (screenshot `division-screens.png`) |
+| (this commit) | The player can split a ship off into its own division (X) or join it to the nearest other division (J); the new division keeps the old one's formation and spread (screenshot `division-split.png`) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -61,7 +62,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 169 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 170 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -93,7 +94,9 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Commissioning port choice already follows the original's rule (uniform draw among fitting ports); remaining differences are its random draw.
 - Design technology: a saved ship's technology list is used when present, minus components it does not carry. Otherwise a year-based list is used: every non-component technology of that year plus the newest component of each kind.
 
-- Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station. Line formation is not modelled.
+- Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station.
+- Screen and scout bearings of equal rank keep a fixed order (the original shuffles them once per run), and a light division that rolls "follow the flagship" keeps its own course; guards never break off to attack, as that rule was not traced.
+- Minor alliances exist only in table-built campaigns, which start with none (the original's 48 preparation months are not run). Province battles, special events and ship sales to minors are not modelled.
 
 - Movement fuel holds each force's zone radius at its minimum; the original's power-projection widening is estimated to add only a few km with the shipped scaling. Ports are placed at their sea area's centre for refuelling at sea.
 - New-campaign wealth growth uses the original's desired growth at the start (cycle at its midpoint, no oil, war or revolution). The original's saved starting rate is lower and set elsewhere; that seed is not traced.
@@ -109,6 +112,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
-2. Give the North Sea starter ports and Sydney a capacity (they have no game port), for example from the map file.
-3. Import per-ship flaws (engine first) so imported designs match the original weight for weight.
+1. Trace how screens and scouts break off to attack (`screen_range_away`, `scout_range_away`) so guarding divisions join the fight as the original's do.
+2. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
+3. Graphical gun and damage cards in the battle panel (ROADMAP parity row 3), compared against a vanilla battle screenshot.

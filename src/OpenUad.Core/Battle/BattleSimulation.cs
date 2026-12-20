@@ -73,6 +73,48 @@ public sealed class BattleSimulation
         return division;
     }
 
+    /// <summary>
+    /// Splits <paramref name="ship"/> off into a division of its own, which takes its old division's formation and
+    /// spread. Returns null when the ship is sunk or already alone.
+    /// </summary>
+    public BattleDivision? SplitOff(BattleShip ship)
+    {
+        if (ship.IsSunk || !_ships.Contains(ship) || ship.Division.Ships.Count(s => !s.IsSunk) < 2) return null;
+        var old = ship.Division;
+        // Size 0: ships added later never join it as they would a division still forming, even once it is empty.
+        var division = new BattleDivision(_divisions.Count, old.Side, ship.Spec.Type.Name ?? "", 0)
+        {
+            Formation = old.Formation,
+            Spread = old.Spread,
+        };
+        _divisions.Add(division);
+        Transfer(ship, division);
+        return division;
+    }
+
+    /// <summary>
+    /// Moves <paramref name="ship"/> to the end of <paramref name="division"/>, a division of its own side of any type.
+    /// Returns false when either is gone or the ship is already there.
+    /// </summary>
+    public bool Join(BattleShip ship, BattleDivision division)
+    {
+        if (ship.IsSunk || !_ships.Contains(ship) || !_divisions.Contains(division) || division == ship.Division ||
+            division.Side != ship.Spec.Side || division.Leader is null) return false;
+        Transfer(ship, division);
+        return true;
+    }
+
+    private void Transfer(BattleShip ship, BattleDivision division)
+    {
+        var old = ship.Division;
+        old.Remove(ship);
+        // A screen with no ship left to make it is over; its cooldown runs from now.
+        if (old.SmokeActive && old.SmokeLayers.Count == 0) old.SmokeEndsAt = Time;
+        ship.Division = division;
+        division.Add(ship);
+        ReleaseLostGuards();
+    }
+
     // Each division lays one smoke screen at a time: every smoke-capable ship of the division makes smoke where it
     // sails until the screen's time is up, then the division waits out a cooldown before it can lay another.
 
@@ -1178,6 +1220,12 @@ public sealed class BattleSimulation
             Add((ulong)d.Spread);
             // Hashed only off the default, so replays recorded before formations keep their checksums.
             if (d.Formation != DivisionFormation.Column) Add(0xF0UL + (ulong)d.Formation);
+            // Divisions made by splitting also hash their type, which decides nothing for divisions formed at the start.
+            if (d.Size == 0)
+            {
+                Add(0x5B117UL);
+                foreach (char c in d.Type) Add(c);
+            }
             if (d.Guards is { } guarded)
             {
                 Add(0x6A0UL + (ulong)guarded.Id);

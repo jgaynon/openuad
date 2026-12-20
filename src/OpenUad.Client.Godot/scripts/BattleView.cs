@@ -194,7 +194,7 @@ public sealed partial class BattleView : HSplitContainer
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
         left.AddChild(_log);
-        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
 
         var container = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         container.GuiInput += OnViewInput;
@@ -1044,6 +1044,39 @@ public sealed partial class BattleView : HSplitContainer
         _lineFormation = new Button { Text = "Line abreast", ToggleMode = true, TooltipText = "Your divisions sail in line abreast instead of in column (L)." };
         _lineFormation.Toggled += pressed => _sim?.SetFormation(0, pressed ? DivisionFormation.Line : DivisionFormation.Column);
         fire.AddChild(_lineFormation);
+        var divisionRow = new HBoxContainer();
+        parent.AddChild(divisionRow);
+        _splitOff = new Button { Text = "Split off", TooltipText = "The selected ship leaves its division and sails as one of its own (X)." };
+        _splitOff.Pressed += SplitOff;
+        divisionRow.AddChild(_splitOff);
+        _joinNearest = new Button { Text = "Join nearest division", TooltipText = "The selected ship joins the end of your nearest other division (J)." };
+        _joinNearest.Pressed += JoinNearest;
+        divisionRow.AddChild(_joinNearest);
+    }
+
+    private Button _splitOff = null!, _joinNearest = null!;
+
+    /// <summary>Splits the commanded ship off into a division of its own, as the Split off button does.</summary>
+    public void OrderSplitOff() => SplitOff();
+
+    private void SplitOff()
+    {
+        if (_sim is null || _fleetBattle?.Result is not null || Commanded() is not { } ship || _sim.SplitOff(ship) is null) return;
+        Log($"{ship.Spec.Name} leaves its division.");
+        SyncOrders();
+    }
+
+    private BattleDivision? NearestOtherDivision(BattleShip ship) => _sim?.Divisions
+        .Where(d => d.Side == ship.Spec.Side && d != ship.Division && d.Leader is not null)
+        .OrderBy(d => MathF.Pow(d.Leader!.X - ship.X, 2) + MathF.Pow(d.Leader!.Z - ship.Z, 2))
+        .FirstOrDefault();
+
+    private void JoinNearest()
+    {
+        if (_sim is null || _fleetBattle?.Result is not null || Commanded() is not { } ship ||
+            NearestOtherDivision(ship) is not { } division || !_sim.Join(ship, division)) return;
+        Log($"{ship.Spec.Name} joins {division.Leader!.Spec.Name}'s division.");
+        SyncOrders();
     }
 
     /// <summary>Orders the player's ships to lay smoke, as the Lay smoke button does.</summary>
@@ -1122,6 +1155,8 @@ public sealed partial class BattleView : HSplitContainer
             case Key.T: _holdTorpedoes.ButtonPressed = !_holdTorpedoes.ButtonPressed; break;
             case Key.G: LaySmoke(); break;
             case Key.L: _lineFormation.ButtonPressed = !_lineFormation.ButtonPressed; break;
+            case Key.X: SplitOff(); break;
+            case Key.J: JoinNearest(); break;
             default: return;
         }
         GetViewport().SetInputAsHandled();
@@ -1135,6 +1170,9 @@ public sealed partial class BattleView : HSplitContainer
         _holdFire.SetPressedNoSignal(ship?.HoldFire ?? false);
         _holdTorpedoes.SetPressedNoSignal(ship?.HoldTorpedoes ?? false);
         _laySmoke.Disabled = _sim is null || _fleetBattle?.Result is not null || !_sim.CanLaySmoke(0);
+        bool commandable = _sim is not null && _fleetBattle?.Result is null && ship is not null;
+        _splitOff.Disabled = !commandable || ship!.Division.Ships.Count(s => !s.IsSunk) < 2;
+        _joinNearest.Disabled = !commandable || NearestOtherDivision(ship!) is null;
         _lineFormation.SetPressedNoSignal(_sim?.Divisions.Any(d => d.Side == 0 && d.Formation == DivisionFormation.Line) ?? false);
         if (ship is not null) _speedOrder.Select(NearestSpeedOrder(ship));
         // Only ships in sight can be named as targets; an existing order stands until it is changed.
