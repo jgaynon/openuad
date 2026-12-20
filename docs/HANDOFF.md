@@ -100,7 +100,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | bb99f7e | Crew training technology: researched `training_efficiency` raises the most a month can teach and `max_crew_training` raises the training ceiling, as add multipliers over the nation's researched technologies |
 | 24ef6d9 | Crew aiming: campaign crews range faster by their whole training level times the blended aiming skill, plus one (Cadets at the base rate) |
 | 54fa37d | Battle objectives: typed campaign battles carry their sides' `sink`, `kill`, `protect` and `sink_tonnage` objectives and their `BattleDuration`; the main side's objectives end the battle as soon as they are met (sink for the main side, kill and sink tonnage for the attacker), and when time runs out a failed protect gives the attacker the win |
-| (this commit) | Crew stations: a ship short of the crew its quarters call for (cramped quarters need the most) reloads guns and torpedoes more slowly, aims more slowly, shoots worse at long range and fights damage less well, by the `crew_*_penalty_*` parameters |
+| ad005b7 | Crew stations: a ship short of the crew its quarters call for (cramped quarters need the most) reloads guns and torpedoes more slowly, aims more slowly, shoots worse at long range and fights damage less well, by the `crew_*_penalty_*` parameters |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
