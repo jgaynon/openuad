@@ -122,6 +122,7 @@ public static class CampaignFleet
                     ConstructionTechnologyFactor = ConstructionTechnologyMultiplier(ship, data),
                     CommissioningCrewRequired = EstimateCommissioningCrew(saved, state, catalog, data.Params),
                     MaintenanceTechFactor = MaintenanceTechnologyMultiplier(ship, data),
+                    FuelTechFactor = DesignTechnologySum(ship, data, "fuel") is float fuel ? MathF.Max(0f, 1f - fuel / 100f) : null,
                     DesignCost = EvaluateDesign(saved, ship, catalog, data, technology)?.TotalCost is > 0f and var cost && float.IsFinite(cost)
                         ? cost : null,
                 } }

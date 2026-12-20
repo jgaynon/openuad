@@ -168,6 +168,7 @@ public sealed partial class CampaignSimulation
                 completed));
         }
 
+        ReplenishImportedFuelInPorts();
         AdvanceImportedTaskForcePaths();
         AdvanceFleetOrders(byId);
         _turn = new TurnProgress(interactive, byId, nationSnapshots);

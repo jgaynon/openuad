@@ -14,6 +14,8 @@ internal static class OpenUadCampaignSaveTests
         yield return ("OpenUAD save preserves the seeded campaign draw sequence", RandomContinuation);
         yield return ("Imported army allocation is deducted before applying the naval share and survives reload", ArmyAllocation);
         yield return ("Imported shipyard advances active work and commissions existing port assignments", ImportedShipyard);
+        yield return ("Imported ships refuel in their own ports: full when the port has room, 25 points when crowded", PortRefuelling);
+        yield return ("Foreign ships in a home port take room but no fuel", PortRefuellingCountsForeignShips);
         yield return ("OpenUAD save rejects active battles and keeps the previous file after a failed write", FailedWrite);
         yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
         yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
@@ -107,6 +109,79 @@ internal static class OpenUadCampaignSaveTests
         Assert(fleet[0].ImportedState is { Status: SavedVesselStatus.Building, BuildProgress: 100f } &&
             fleet[2].ImportedState is { Status: SavedVesselStatus.InPort, RepairProgress: 100f },
             "commissioning completes and new construction waits for port assignment");
+    }
+
+    private static void PortRefuelling()
+    {
+        var p = new ParamStore(new Dictionary<string, string>());
+        // A 10,000 t ship at half fuel lacks 5,000 t. The port's free room, scaled from 0.75 at no transport capacity
+        // to 1.5 at full (and 1.66 times for the computer), fills it if it covers that; otherwise 25 points go in.
+        float Refuel(float fuel, float free, float transport, bool ai = false, float tech = 1f, ParamStore? ps = null) =>
+            CampaignFuel.PortRefuel(fuel, 10_000f, tech, free, transport, ai, ps ?? p, out _);
+        Assert(Refuel(50, 20_000, 1) == 100 && Refuel(50, 4_000, 1) == 100, "room enough: full");
+        Assert(Refuel(50, 4_000, 0) == 75, "4,000 t at 0.75 is 3,000 t, short of 5,000: 25 points");
+        Assert(Refuel(50, 4_000, 0, ai: true) == 75 && Refuel(50, 4_100, 0, ai: true) == 100, "the computer's 1.66");
+        Assert(Refuel(50, -500, 1) == 75 && Refuel(90, -500, 1) == 100, "an over-full port gives 25 points, capped at full");
+        Assert(Refuel(50, 5_300, 0, tech: 0.8f) == 75 && Refuel(50, 5_400, 0, tech: 0.8f) == 100, "fuel technology scales the need");
+        Assert(Refuel(50, 4_000, 0, ps: new ParamStore(new Dictionary<string, string> { ["fuel_replenish_modifier"] = "2" })) == 100,
+            "fuel_replenish_modifier scales the room");
+        Assert(Refuel(100, -500, 1) == 100, "a full ship stays full");
+        Assert(CampaignFuel.PortRefuel(65, 5_400f, 1f, 1_260f, 1, false, p, out _) == 100, "room exactly covering the need fills the ship");
+        CampaignFuel.PortRefuel(50, 10_000f, 1f, 20_000, 1, false, p, out float replenished);
+        Assert(Math.Abs(replenished - 5_000f / 10_000.1f) < 1e-5, $"the share it lacked is recorded: {replenished}");
+
+        foreach (var (capacity, expectedA, expectedD) in new[] { (30_000, 100f, 100f), (21_000, 75f, 85f) })
+        {
+            var campaign = Campaign();
+            var player = campaign.Nations.First();
+            player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+            campaign.Provinces.Add(new ProvinceState("far", "b", 1000));
+            campaign.ImportedPorts = new[]
+            {
+                new SavedPort("port", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = capacity },
+                new SavedPort("abroad", "far", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 100_000 },
+            };
+            var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+            SavedVesselState State(SavedVesselStatus status, string port, float fuel) =>
+                new(status, null, null, null, port, null, null) { Fuel = fuel, ConstructionDisplacement = 10_000f, FuelTechFactor = 0.8f };
+            player.Fleet.Add(ship with { ImportedState = State(SavedVesselStatus.InPort, "port", 50) });
+            player.Fleet.Add(ship with { ImportedState = State(SavedVesselStatus.AtSea, "port", 50) });
+            player.Fleet.Add(ship with { ImportedState = State(SavedVesselStatus.InPort, "abroad", 50) });
+            player.Fleet.Add(ship with { ImportedState = State(SavedVesselStatus.Repairing, "port", 60) });
+            campaign.NextTurn();
+            var fleet = player.Fleet;
+            // Two ships of 10,000 t take room in the home port; at 21,000 t that leaves 1,000, worth 1,500 t of fuel.
+            // With fuel technology at 0.8 they lack 4,000 t and 3,200 t.
+            Assert(fleet[0].ImportedState!.Fuel == expectedA && fleet[3].ImportedState!.Fuel == expectedD,
+                $"capacity {capacity}: in port {fleet[0].ImportedState!.Fuel}, repairing {fleet[3].ImportedState!.Fuel}");
+            Assert(fleet[1].ImportedState!.Fuel == 50 && fleet[2].ImportedState!.Fuel == 50,
+                "a ship at sea and one in a port its nation does not hold take no fuel");
+            using var directory = new SaveDirectory();
+            string path = Path.Combine(directory.FullName, "fuel.openuad");
+            OpenUadCampaignSave.Write(path, campaign);
+            var state = OpenUadCampaignSave.Read(path, campaign.Params, null).Nations.First().Fleet[0].ImportedState!;
+            float lacked = 4_000f / 8_000.1f;
+            Assert(Math.Abs(fleet[0].ImportedState!.FuelReplenished!.Value - lacked) < 1e-6 && state.Fuel == expectedA &&
+                state.FuelTechFactor == 0.8f && state.FuelReplenished == fleet[0].ImportedState!.FuelReplenished,
+                $"fuel state survives a save: {state.FuelReplenished} vs {lacked}");
+        }
+    }
+
+    private static void PortRefuellingCountsForeignShips()
+    {
+        var campaign = Campaign();
+        var player = campaign.Nations.First();
+        player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+        campaign.ImportedPorts = new[] { new SavedPort("port", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 21_000 } };
+        var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+        var state = new SavedVesselState(SavedVesselStatus.InPort, null, null, null, "port", null, null)
+            { Fuel = 50f, ConstructionDisplacement = 10_000f, FuelTechFactor = 1f };
+        player.Fleet.Add(ship with { ImportedState = state });
+        campaign.Nations[1].Fleet.Add(ship with { ImportedState = state });
+        campaign.NextTurn();
+        // The visitor takes 10,000 t of room, leaving 1,000 t: worth 1,500 t of fuel against the 5,000 t lacking.
+        Assert(player.Fleet[0].ImportedState!.Fuel == 75f && campaign.Nations[1].Fleet[0].ImportedState!.Fuel == 50f,
+            $"a foreign ship takes room but no fuel: {player.Fleet[0].ImportedState!.Fuel}, {campaign.Nations[1].Fleet[0].ImportedState!.Fuel}");
     }
 
     private static void ArmyAllocation()
