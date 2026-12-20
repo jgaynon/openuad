@@ -48,7 +48,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 75c9083 | Engine weight follows the hull's form and its beam and draught sliders; empty slider ranges take the parts table's default row |
 | 7167855 | Fleets OpenUAD builds itself carry fuel and a range: they burn fuel for each month of a voyage by the great-circle length of the passage and fill up in any port they can dock at |
 | 16b6e0a | Ships OpenUAD builds itself pay monthly upkeep from their price, more at sea and when low on fuel there; the fleet list shows fuel (screenshot `own-fleet-fuel.png`) |
-| (this commit) | Maintenance technology lowers that upkeep, and fleets OpenUAD builds draw fuel at sea from their nearest dockable port |
+| 199db29 | Maintenance technology lowers that upkeep, and fleets OpenUAD builds draw fuel at sea from their nearest dockable port |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
