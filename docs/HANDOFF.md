@@ -1,6 +1,6 @@
 # OpenUAD handoff
 
-Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 December. Evidence and formulas live in the private research repository (`docs/campaign-parity-audit.md`, `docs/research/openuad-battle-formulas.md`, `docs/research/openuad-ship-weight-formulas.md`). This file names behaviour only. It contains no game values.
+Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, and overnight 19–20 December (the parity backlog: divisions' follow, retreat and torpedo evasion, battle fuel, gun cards, the damage map on each ship's outline, the computer's retreat and the battle speed curve). Evidence and formulas live in the private research repository (`docs/campaign-parity-audit.md`, `docs/research/openuad-battle-formulas.md`, `docs/research/openuad-ship-weight-formulas.md`). This file names behaviour only. It contains no game values.
 
 ## What shipped
 
@@ -137,6 +137,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. How retreating ships end a battle: recover the original's rule for finishing combat when ships withdraw, then the side-wide retreat once its strength estimate is recovered.
-2. Carry each ship's cruising-speed technology and stat into battle so the below-cruising fuel rate (traced) can apply.
-3. Ship acceleration and deceleration (traced in the research repo, battle formulas §16): needs each ship's acceleration technologies and stat effects in battle, and a choice about the original's wave term, which follows wall-clock time.
+1. Carry each ship's technology "add" multipliers and stat effects into battle. One change unlocks three traced rules (research repo, battle formulas §16): the cruising speed behind the below-cruising fuel rate, acceleration and deceleration, and turning (`turning`, `turning_change`, `rotation_speed` and related). The turning step still needs its wanted-turn scaling read; acceleration needs a decision about the original's wave term, which follows wall-clock time.
+2. Module damage: the original damages modules (rudder, engines and others) in hit sections, and a damaged rudder makes turns build five times slower. OpenUAD only models the conning tower and fire control.
+3. The leave-battle rule: the original lets the player leave once no living enemy is both visible and in gun range, after 30 minutes unless the player has already won (partly read; battle formulas §15). OpenUAD ends a battle after a stalemate instead.
