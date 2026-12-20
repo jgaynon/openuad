@@ -1415,6 +1415,8 @@ public sealed partial class BattleView : HSplitContainer
         var opponent = _ships.First(v => v.Ship.Spec.Side == 1);
         string range = Unsighted(_ships.First(v => v.Ship == opponent.Ship)) ? "enemy not in sight" : $"distance {BattleSimulation.Distance(_ships[0].Ship, opponent.Ship):N0} m";
         var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, {range}" };
+        if (_fleetBattle?.BattleType is { } type)
+            lines.Add($"{type.Kind}: {type.Id.Replace('_', ' ')}");
         if (_fleetBattle?.Weather is { } weather)
             lines.Add(string.Join(", ", new[] { ("", weather.Daytime), ("", weather.Weather), ("wind ", weather.Wind), ("sea ", weather.Waves) }
                 .Where(p => p.Item2 is not null).Select(p => p.Item1 + p.Item2!.Label)));

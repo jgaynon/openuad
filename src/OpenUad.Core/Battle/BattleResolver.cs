@@ -58,6 +58,9 @@ public sealed class FleetEngagement
     /// <summary>The conditions rolled for this battle, if any were.</summary>
     public BattleWeather? Weather { get; internal set; }
 
+    /// <summary>The campaign battle type drawn for this battle, if any was.</summary>
+    public CampaignBattleType? BattleType { get; internal set; }
+
     internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds)
     {
         Simulation = simulation;
@@ -125,8 +128,10 @@ public static class BattleResolver
         if (first.Count == 0 || second.Count == 0) throw new ArgumentException("Both fleets need at least one ship.");
         if (!float.IsFinite(maxSeconds) || maxSeconds < 0f) throw new ArgumentOutOfRangeException(nameof(maxSeconds));
         var sim = new BattleSimulation(rules, seed, conditions);
-        Add(sim, first, 0, 0f, rangeMeters);
-        Add(sim, second, 1, rangeMeters, 0f);
+        // The fleets' centres lie on a diagonal, so each offset is the range over the square root of two.
+        float offset = rangeMeters / MathF.Sqrt(2f);
+        Add(sim, first, 0, 0f, offset);
+        Add(sim, second, 1, offset, 0f);
         return new FleetEngagement(sim, first.Concat(second).ToArray(), maxSeconds);
     }
 

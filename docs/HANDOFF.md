@@ -82,16 +82,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | a14558a | AI personalities: computer nations take the personality the players table names (the original's historical AI), and campaign battles scale both retreat rules by its defence over offence (division 0.1–3, side-wide 0.01–1.5) |
 | 59a814f | Name plate status icons: a red rudder wheel, a flame and waves over the bars while the rudder is jammed, a section burns or a section floods, left-aligned as in the original (drawn in code, no assets) |
 | f63f18b | Whitecaps on the battle sea: wind-aligned foam streaks where the longer waves' crests meet, none on a calm sea, scattered in a moderate one and widespread in heavy weather; foam finer than a pixel fades to a faint sheen |
+| (this commit) | Campaign battle types: each wartime meeting draws a battle or ambush type from `battleTypeEx` by weight (up to 60 draws, as in the original), which decides each side's ship types and counts and the starting range; a meeting no type fits is not fought. Fleets now start exactly the given range apart (they started range × √2 apart on a diagonal) |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 188 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 191 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 197 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 200 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -113,6 +114,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `battle-acceleration.png`: a campaign battle 20 s in, ships at 15 kn after gathering speed.
 - `battle-leave.png`: the Leave battle button in a campaign battle.
 - `openuad-status-icons.png` against `vanilla-battle.png`: fire and flooding icons over a damaged ship's bars.
+- `battle-campaign-type.png`: a campaign battle with its drawn type (battle medium) in the status lines.
 - `battle-whitecaps-light.png`, `battle-whitecaps-average.png`, `battle-whitecaps-very_heavy.png` against `vanilla-battle.png`: whitecaps by sea state.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
 - `battle-damage-profile.png`: the damage map on the ship's own side profile and plan.
@@ -127,6 +129,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Decisions
 
 - AI personalities follow the players table (the original's historical AI option). The original's other option, a random personality among those marked random, is not modelled.
+- Battle types: OpenUAD stages only the battle and ambush kinds without transports (no convoys, port strikes, task-force or submarine battles); it ignores the area, port, tonnage-ratio, fleet-share, HP and ammunition conditions; it tosses a coin for which fleet attacks (the original compares the two players); and it reads the type's ship types as the only ships that take part. Battle types do not yet decide which sides may retreat, because the only no-retreat type (`escape_taskforce`, `inside_zone`) is a meeting, which the original never draws for these battles.
 - General retreat: the power estimate's armour average runs over OpenUAD's 17 armour zones (which zones a saved ship's table holds was not checked); a ship with no known price takes the battle's mean price per ton times its tonnage; crew training comes from an imported ship's saved value, else 0; OpenUAD's torpedo damage modifier stands in for the torpedo damage technology; battle types are not modelled, so no no-retreat lists apply. Retreating ships run until the battle ends, as in the original, which has no escape rule: a battle ends by a win, the leave rule or (in OpenUAD) the stalemate timeout.
 - Campaign battle weather: the sea's wave class equals the rolled wind class, because how the original's ocean follows the wind is not traced. The roll draws from its own stream of the battle seed, so it leaves the battle's other rolls unchanged. The synthetic demo campaign stays calm and clear.
 - The three engine rooms are centred on the midpoint of the end funnels, clamped into the citadel and kept clear of the rudder and the bow; the original's span of two or three sections from its own funnel measure is not copied. A hull with no funnels keeps the original's default fourth to sixth sections. Module rolls happen on the hit section only; a detonation rolls for the module in the lowest row of its magazine's section.
@@ -168,6 +171,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Computer fleets in campaign battles: the battle-type tables decide which sides may retreat and how forces are placed; OpenUAD has no battle types yet, so every campaign battle is a line-against-line meeting.
-2. Constructor parity: compare the 3D constructor against `vanilla-constructor3d.png` and fix the biggest difference.
-3. Random AI personalities: the original's non-historical option gives each computer nation a random personality among those marked random; offer it as a new-campaign choice.
+1. Constructor parity: compare the 3D constructor against `vanilla-constructor3d.png` and fix the biggest difference.
+2. Random AI personalities: the original's non-historical option gives each computer nation a random personality among those marked random; offer it as a new-campaign choice.
+3. More battle types: convoys (merchant ships to protect or sink) and the objectives (`sink_tonnage`, `protect`, `kill`) that decide who wins a typed battle.

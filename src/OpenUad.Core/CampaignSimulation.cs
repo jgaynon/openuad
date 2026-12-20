@@ -33,7 +33,11 @@ public sealed record WartimeEncounter(
     NationState Player,
     NationState Opponent,
     IReadOnlyList<FleetShip> AvailableShips,
-    IReadOnlyList<FleetShip> OpposingShips);
+    IReadOnlyList<FleetShip> OpposingShips)
+{
+    /// <summary>The battle type drawn for this encounter, when the campaign has battle types.</summary>
+    public CampaignBattleType? BattleType { get; init; }
+}
 
 /// <summary>
 /// Deterministic, pure-.NET headless campaign simulation loop (Milestone 1).
@@ -61,7 +65,7 @@ public sealed partial class CampaignSimulation
     internal int RandomSeed { get; }
     internal IReadOnlyList<int> RandomDraws => _randomDraws;
     private (FleetEngagement Engagement, NationState First, NationState Second)? _pendingBattle;
-    private (WartimeEncounter Offer, BattleRules Rules, float Range, ulong Seed)? _encounter;
+    private (WartimeEncounter Offer, BattleRules Rules, float Range, ulong Seed, CampaignBattleType? Type)? _encounter;
     private TurnProgress? _turn;
 
     public bool HasPendingFleetBattle => _pendingBattle is not null;
@@ -87,7 +91,13 @@ public sealed partial class CampaignSimulation
     /// </summary>
     public BattleConditionOptions? BattleConditionTable { get; set; }
 
-    /// <summary>How far apart fleets start, in metres.</summary>
+    /// <summary>
+    /// The campaign battle types. When set, each wartime meeting draws one, which decides the ships each side brings
+    /// and the starting range; a meeting no type fits (or any meeting, when the list is empty) is not fought.
+    /// </summary>
+    public IReadOnlyList<CampaignBattleType>? BattleTypes { get; set; }
+
+    /// <summary>How far apart fleets start, in metres, when no battle type decides it.</summary>
     public float BattleRangeMeters { get; set; } = 8000f;
     public IReadOnlyList<SavedTaskForce> ImportedTaskForces { get; internal set; } = Array.Empty<SavedTaskForce>();
     public IReadOnlyList<SavedPort> ImportedPorts { get; internal set; } = Array.Empty<SavedPort>();
@@ -217,17 +227,24 @@ public sealed partial class CampaignSimulation
             var a = ReadyShips(na);
             var b = ReadyShips(nb);
             if (a.Length == 0 || b.Length == 0) continue;
+            float range = BattleRangeMeters;
+            CampaignBattleType? battleType = null;
+            if (BattleTypes is { } types)
+            {
+                if (CampaignBattleType.Plan(types, a, b, seed) is not { } plan) continue;
+                (a, b, range, battleType) = (plan.First.ToArray(), plan.Second.ToArray(), plan.RangeMeters, plan.Type);
+            }
             if (turn.Interactive && (na.IsHuman || nb.IsHuman))
             {
                 // The tactical view always puts the player on side zero.
                 var offer = na.IsHuman
-                    ? new WartimeEncounter(na, nb, Array.AsReadOnly(a), Array.AsReadOnly(b))
-                    : new WartimeEncounter(nb, na, Array.AsReadOnly(b), Array.AsReadOnly(a));
-                _encounter = (offer, rules, BattleRangeMeters, seed);
+                    ? new WartimeEncounter(na, nb, Array.AsReadOnly(a), Array.AsReadOnly(b)) { BattleType = battleType }
+                    : new WartimeEncounter(nb, na, Array.AsReadOnly(b), Array.AsReadOnly(a)) { BattleType = battleType };
+                _encounter = (offer, rules, range, seed, battleType);
                 return null;
             }
 
-            var engagement = StartBattle(na, nb, a, b, rules, BattleRangeMeters, seed, BattleResolver.DefaultMaxSeconds);
+            var engagement = StartBattle(na, nb, a, b, rules, range, seed, BattleResolver.DefaultMaxSeconds, battleType);
             turn.Battles.Add((na.Id, nb.Id, ResolveBattle(engagement)));
         }
 
@@ -280,7 +297,7 @@ public sealed partial class CampaignSimulation
         if (deployment.Length == 0 || deployment.Length != requested.Length)
             throw new ArgumentException("Select at least one available ship and select each ship only once.", nameof(selected));
         return StartBattle(offer.Player, offer.Opponent, deployment, offer.OpposingShips,
-            pending.Rules, pending.Range, pending.Seed, maxSeconds);
+            pending.Rules, pending.Range, pending.Seed, maxSeconds, pending.Type);
     }
 
     public FleetBattleResult AutoResolveWartimeBattle(IEnumerable<FleetShip> selected) =>
@@ -323,11 +340,12 @@ public sealed partial class CampaignSimulation
         nation.Fleet.Where(s => s.IsAvailable).ToArray();
 
     private FleetEngagement StartBattle(NationState first, NationState second, IReadOnlyList<FleetShip> a,
-        IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds)
+        IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds, CampaignBattleType? battleType = null)
     {
         var weather = BattleConditionTable?.Roll(seed);
         var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds, weather?.Conditions);
         engagement.Weather = weather;
+        engagement.BattleType = battleType;
         // Campaign battles let the computer call a general retreat, as the original's do; custom battles never do.
         engagement.Simulation.GeneralRetreatAllowed = true;
         foreach (var (nation, side) in new[] { (first, 0), (second, 1) })

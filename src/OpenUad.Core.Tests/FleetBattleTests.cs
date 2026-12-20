@@ -24,6 +24,9 @@ internal static class FleetBattleTests
         yield return ("A side may leave once no enemy in sight is within its guns' reach, after half an hour", LeaveBattle);
         yield return ("Campaign battles roll their weather from the battle seed when the campaign has the table", CampaignBattleWeather);
         yield return ("Computer nations take their personalities from the players table and bring them to battle", NationPersonalities);
+        yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
+        yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
+        yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
     }
 
     internal static BattleRules Rules() => new(
@@ -165,6 +168,129 @@ internal static class FleetBattleTests
         var result = BattleResolver.Resolve(rules, strong, weak, 3000f, 5, maxSeconds: 1800f);
         Assert(result.Winner == 0, $"the strong fleet should win, got {result.Winner}");
         Assert(result.Sunk.All(s => s.Side == 1), "only the weak side loses ships");
+    }
+
+    // Invented rows: two stageable battles and one of each kind of row that must be left out.
+    private static IReadOnlyList<CampaignBattleType> BattleTypeRows() =>
+        CampaignBattleType.FromGameData(new LoadedGameData(new Dictionary<string, CsvTable>
+        {
+            ["battleTypeEx"] = UadCsvParser.ParseVanilla("battleTypeEx", (
+                "@name,BattleType,ProbabilityWeight,ShipTypesAttacker,ShipTypesDefender,MinShipsAttacker,MaxShipsAttacker,MinShipsDefender,MaxShipsDefender,EngageDistanceMin,EngageDistanceMax,NeedSwap,ObjectivesAttacker,ObjectivesDefender,Disabled\n" +
+                "duel,Battle,10,BB,\"bb, dd(0;1)\",1,1,1,2,7000,9000,1,sink,sink,\n" +
+                "raid,Ambush,5,dd,bb,2,3,1,1,5000,6000,1,sink,sink,\n" +
+                "meet,Meeting,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
+                "convoy,Convoy,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
+                "escort,Battle,100,bb,bb,1,1,1,1,7000,9000,1,\"kill(100;tr), protect(50)\",sink,\n" +
+                "never,Battle,0,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
+                "off,Battle,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,1\n").Select(c => (byte)c).ToArray(), "battleTypeEx"),
+        }, new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>()));
+
+    private static void BattleTypeTable()
+    {
+        var types = BattleTypeRows();
+        Assert(types.Select(t => t.Id).SequenceEqual(new[] { "duel", "raid" }),
+            $"meetings, convoys, transport objectives, zero weights and disabled rows are left out: {string.Join(",", types.Select(t => t.Id))}");
+        var duel = types[0];
+        Assert(duel is { Kind: CampaignBattleKind.Battle, Weight: 10, MinAttackers: 1, MaxAttackers: 1, MaxDefenders: 2, EngageMin: 7000f, EngageMax: 9000f }
+            && duel.AttackerTypes.SequenceEqual(new[] { "bb" }) && duel.DefenderTypes.SequenceEqual(new[] { "bb", "dd" }),
+            "ship type lists drop their count ranges and case");
+        Assert(duel.Allows(true, "BB") && !duel.Allows(true, "dd") && duel.Allows(false, "dd"), "each side has its own ship types");
+    }
+
+    private static void BattleTypePlans()
+    {
+        var types = BattleTypeRows();
+        var duel = types.Where(t => t.Id == "duel").ToArray();
+        FleetShip Typed(string name, string type) => Ship(name, 0, 12f, 1f, 2f) with { ShipClass = type };
+        var first = new[] { Typed("B1", "bb"), Typed("B2", "bb"), Typed("B3", "bb"), Typed("D1", "dd") };
+        var second = new[] { Typed("E1", "bb"), Typed("E2", "dd"), Typed("E3", "dd"), Typed("C1", "ca") };
+        var swaps = new HashSet<bool>();
+        for (ulong seed = 1; seed <= 40; seed++)
+        {
+            var plan = CampaignBattleType.Plan(duel, first, second, seed) ?? throw new Exception($"seed {seed}: the duel fits both fleets");
+            swaps.Add(plan.Swapped);
+            var (attackers, defenders) = plan.Swapped ? (plan.Second, plan.First) : (plan.First, plan.Second);
+            Assert(attackers.Count == 1 && attackers[0].ShipClass == "bb", $"seed {seed}: one battleship attacks");
+            Assert(defenders.Count is 1 or 2 && defenders.All(s => s.ShipClass is "bb" or "dd") && defenders.Distinct().Count() == defenders.Count,
+                $"seed {seed}: at most two allowed defenders, each once");
+            Assert(plan.First.All(first.Contains) && plan.Second.All(second.Contains), $"seed {seed}: each fleet's ships stay on its side");
+            Assert(plan.RangeMeters is >= 7000f and <= 9000f, $"seed {seed}: the range lies in the type's span: {plan.RangeMeters}");
+            var again = CampaignBattleType.Plan(duel, first, second, seed)!;
+            Assert(again.Swapped == plan.Swapped && again.RangeMeters == plan.RangeMeters && again.First.SequenceEqual(plan.First)
+                && again.Second.SequenceEqual(plan.Second), $"seed {seed}: the draw follows the seed");
+        }
+        Assert(swaps.SetEquals(new[] { true, false }), "either fleet may attack");
+        // The raid needs two or three destroyers against a battleship.
+        var raid = types.Where(t => t.Id == "raid").ToArray();
+        Assert(CampaignBattleType.Plan(raid, new[] { Typed("B", "bb") }, new[] { Typed("D", "dd") }, 3) is null,
+            "too few ships of the attacker's types: no battle");
+        var flotilla = new[] { Typed("D1", "dd"), Typed("D2", "dd"), Typed("D3", "dd"), Typed("D4", "dd") };
+        var raided = CampaignBattleType.Plan(raid, first, flotilla, 3) ?? throw new Exception("the flotilla can raid");
+        Assert(raided.Swapped && raided.Second.Count is 2 or 3 && raided.First.Count == 1 && raided.First[0].ShipClass == "bb",
+            "the destroyers attack and at most three of them go");
+        Assert(CampaignBattleType.Plan(duel, new[] { Typed("D", "dd") }, new[] { Typed("C", "ca") }, 1) is null, "no type fits: no battle");
+        Assert(CampaignBattleType.Plan(types, new[] { Typed("C", "ca") }, new[] { Typed("C2", "ca") }, 1) is null, "no type of several fits: no battle");
+        // Contradictory counts can never be met, on either side.
+        var bad = duel[0] with { MinAttackers = 3, MaxAttackers = 2, AttackerTypes = Array.Empty<string>(), DefenderTypes = Array.Empty<string>() };
+        Assert(CampaignBattleType.Plan(new[] { bad }, first, second, 1) is null, "a minimum above the maximum fails the attacker");
+        Assert(CampaignBattleType.Plan(new[] { bad with { MinAttackers = 0, MaxAttackers = -1, MinDefenders = 3, MaxDefenders = 2 } }, first, second, 1) is null,
+            "a minimum above the maximum fails the defender");
+        // Draws follow the weights: the duel (10) comes up about twice as often as the raid (5) when both fit.
+        var both = new[] { Typed("B1", "bb"), Typed("D1", "dd"), Typed("D2", "dd"), Typed("D3", "dd") };
+        int duels = 0, raids = 0;
+        for (ulong seed = 1; seed <= 600; seed++)
+        {
+            var id = CampaignBattleType.Plan(types, both, both, seed)?.Type.Id;
+            if (id == "duel") duels++; else if (id == "raid") raids++;
+        }
+        Assert(duels + raids == 600 && duels > raids * 1.5 && duels < raids * 2.6, $"draws follow the weights: {duels} duels, {raids} raids");
+        // A draw that does not fit is passed over for the next.
+        var misfit = duel[0] with { Id = "misfit", Weight = 30, AttackerTypes = new[] { "ca" }, DefenderTypes = new[] { "ca" } };
+        var fitted = new HashSet<string>();
+        for (ulong seed = 1; seed <= 30; seed++)
+            fitted.Add(CampaignBattleType.Plan(new[] { misfit, duel[0] }, first, second, seed)?.Type.Id ?? "none");
+        Assert(fitted.SetEquals(new[] { "duel" }), $"an unfitting draw is skipped for a fitting one: {string.Join(",", fitted)}");
+    }
+
+    private static void BattleTypeCampaign()
+    {
+        var rules = Rules();
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>())) { BattleRules = rules };
+        var player = new NationState("player", "Player", true, 1000, 1000);
+        var rival = new NationState("rival", "Rival", false, 1000, 1000);
+        campaign.Nations.AddRange(new[] { player, rival });
+        campaign.Relations.Add(new DiplomaticRelation(player.Id, rival.Id) { AtWar = true });
+        player.Fleet.AddRange(new[] { Ship("P1", 0, 12f, 1f, 2f), Ship("P2", 0, 12f, 1f, 2f), Ship("P3", 0, 12f, 1f, 2f) });
+        rival.Fleet.AddRange(new[] { Ship("R1", 1, 12f, 1f, 2f), Ship("R2", 1, 12f, 1f, 2f) });
+        campaign.BattleTypes = BattleTypeRows().Where(t => t.Id == "duel").Select(t => t with { EngageMin = 5300f, EngageMax = 5300f }).ToArray();
+        Assert(campaign.BeginInteractiveTurn() is null && campaign.PendingWartimeEncounter is { } offer, "the war brings an encounter");
+        offer = campaign.PendingWartimeEncounter!;
+        Assert(offer.BattleType?.Id == "duel" && offer.AvailableShips.Count is 1 or 2 && offer.OpposingShips.Count is 1 or 2
+            && offer.AvailableShips.Count + offer.OpposingShips.Count == 3, $"the duel decides who comes: {offer.AvailableShips.Count} against {offer.OpposingShips.Count}");
+        var engagement = campaign.BeginWartimeBattle(offer.AvailableShips);
+        (float X, float Z) Centre(int side)
+        {
+            var ships = engagement.Simulation.Ships.Where(s => s.Spec.Side == side).ToArray();
+            return (ships.Average(s => s.X), ships.Average(s => s.Z));
+        }
+        var (c0, c1) = (Centre(0), Centre(1));
+        float distance = MathF.Sqrt(MathF.Pow(c0.X - c1.X, 2) + MathF.Pow(c0.Z - c1.Z, 2));
+        Assert(engagement.BattleType?.Id == "duel" && MathF.Abs(distance - 5300f) < 1f, $"the fleets' centres start the type's range apart: {distance}");
+
+        // A war whose fleets no type fits brings no battle.
+        var other = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>())) { BattleRules = rules };
+        var a = new NationState("a", "A", false, 1000, 1000);
+        var b = new NationState("b", "B", false, 1000, 1000);
+        other.Nations.AddRange(new[] { a, b });
+        other.Relations.Add(new DiplomaticRelation(a.Id, b.Id) { AtWar = true });
+        a.Fleet.Add(Ship("A1", 0, 12f, 1f, 2f) with { ShipClass = "ca" });
+        b.Fleet.Add(Ship("B1", 1, 12f, 1f, 2f) with { ShipClass = "ca" });
+        other.BattleTypes = campaign.BattleTypes;
+        Assert(other.NextTurn().Battles.Count == 0, "no type fits two cruisers, so they do not fight");
+        other.BattleTypes = Array.Empty<CampaignBattleType>();
+        Assert(other.NextTurn().Battles.Count == 0, "an empty type table brings no battles");
+        other.BattleTypes = null;
+        Assert(other.NextTurn().Battles.Count == 1, "without battle types every meeting is fought");
     }
 
     private static void NationPersonalities()

@@ -327,6 +327,7 @@ public partial class MainShell : Control
     private void ConfigureBattleWeather(CampaignSimulation sim)
     {
         sim.BattleConditionTable = _demoCampaign || _gameData is null ? null : BattleConditionOptions.FromGameData(_gameData);
+        sim.BattleTypes = _demoCampaign || _gameData is null ? null : CampaignBattleType.FromGameData(_gameData);
         // Personalities come from the game data, so a loaded campaign takes them again.
         if (!_demoCampaign && _gameData is not null) AiPersonality.Assign(sim.Nations, _gameData);
     }
