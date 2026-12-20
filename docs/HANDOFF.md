@@ -43,7 +43,8 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 4b9eb52 | New campaigns forecast a year of wealth growth on the state budget from government, budget size and start decade; the monthly naval budget against the original's 1900 start moved from 0.84–0.97 to 0.92–0.99 |
 | 37538d3 | Imported ships refuel in their own ports each month: full when the port has room, 25 points when it is crowded |
 | 5ecee45 | Imported task forces burn fuel for the distance they sail and the zone they hold, against each ship's range from its type, fuel technology and size, and draw fuel at sea from their nearest home port |
-| (this commit) | Imported task forces that reach a destination port dock there; forces with failed routes no longer burn fuel |
+| da64528 | Imported task forces that reach a destination port dock there; forces with failed routes no longer burn fuel |
+| (this commit) | Ships in an over-full port cost up to a quarter more to keep up |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -51,7 +52,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 158 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 159 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -93,10 +94,13 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 - Engine weight is 0.916 of the original with a per-ship spread (0.57 to 1.22). Several unknowns overlap (speed-limit branch, per-ship flaws, an engine-weight stat), so it is not implemented.
 - Campaign fuel covers imported ships only. OpenUAD's own (table-built) fleets have no fuel state, and their station-based movement has no distances. The zone radius is held at its minimum (an estimate; see the audit), ports sit at their sea area's centre, and ammunition replenishment is not modelled. The movement, refuelling and battle fuel rules themselves are recorded in the research repo's campaign parity audit.
+- Minefields on paths: no available save contains a minefield and OpenUAD has no mine laying, so there is nothing to apply or test.
+- Ammunition replenishment: OpenUAD imports no per-gun ammunition state and campaign ships spend none in battle, so there is nothing to refill.
+- Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 - Stern armour rows are heavier than the original's while bow rows agree; not traced.
 
 ## Recommended next three tasks
 
-1. Minefields on imported forces' paths, then ammunition replenishment. Route recalculation needs the original's navigation mesh.
+1. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
 2. Give table-built fleets fuel state once their movement has distances.
 3. Trace the engine weight spread with a probe of the original's intermediate values.

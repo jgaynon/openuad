@@ -81,4 +81,29 @@ public sealed partial class CampaignSimulation
             return Math.Sqrt(dx * dx + dy * dy + dz * dz);
         }
     }
+
+    /// <summary>
+    /// Records on every imported ship assigned to a port how over-full that port is: the tonnage of all ships
+    /// assigned to it, other than those at sea or gone, against its capacity.
+    /// </summary>
+    internal void UpdateImportedPortFullness()
+    {
+        var assigned = Nations.SelectMany(n => n.Fleet)
+            .Where(s => !s.IsSunk && s.ImportedState is { Port: not null } state && state.Status is not
+                (SavedVesselStatus.AtSea or SavedVesselStatus.Sunk or SavedVesselStatus.Scrapped or SavedVesselStatus.Removed))
+            .ToLookup(s => s.ImportedState!.Port!, StringComparer.Ordinal);
+        var fullness = ImportedPorts.Where(p => p.EffectiveCapacity is int)
+            .ToDictionary(p => p.Id, p => CampaignFuel.PortFullness(assigned[p.Id].Sum(PortWeight), p.EffectiveCapacity!.Value, Params),
+                StringComparer.Ordinal);
+        foreach (var nation in Nations)
+            for (int i = 0; i < nation.Fleet.Count; i++)
+            {
+                var ship = nation.Fleet[i];
+                if (ship.ImportedState is not { } state) continue;
+                float? value = !ship.IsSunk && state.Port is { } port && fullness.TryGetValue(port, out float f) &&
+                    state.Status is not (SavedVesselStatus.AtSea or SavedVesselStatus.Sunk or SavedVesselStatus.Scrapped or SavedVesselStatus.Removed)
+                    ? f : null;
+                if (value != state.PortFullness) nation.Fleet[i] = ship with { ImportedState = state with { PortFullness = value } };
+            }
+    }
 }

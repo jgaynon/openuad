@@ -21,6 +21,7 @@ internal static class OpenUadCampaignSaveTests
         yield return ("Sea refuelling picks the nearest held port, breaks ties by id and counts foreign ships' room", SeaRefuellingPortChoice);
         yield return ("Fuel burn continues identically after an OpenUAD save", MovementFuelContinuation);
         yield return ("An imported task force reaching its destination port docks its ships there", TaskForceArrival);
+        yield return ("Ships in an over-full port cost more to keep up", PortCrowding);
         yield return ("OpenUAD save rejects active battles and keeps the previous file after a failed write", FailedWrite);
         yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
         yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
@@ -388,6 +389,73 @@ internal static class OpenUadCampaignSaveTests
         campaign.NextTurn();
         Assert(Of("waiting").Status == SavedVesselStatus.InPort && campaign.ImportedTaskForces.All(f => f.Id != "waiting"),
             "it docks the turn after");
+    }
+
+    private static void PortCrowding()
+    {
+        var p = new ParamStore(new Dictionary<string, string>());
+        // Fullness: how far the port's (weight + 1) / (capacity + 1) exceeds 1, as a share of the way to the threshold (2).
+        Assert(CampaignFuel.PortFullness(5_000f, 10_000, p) == 0f && CampaignFuel.PortFullness(10_000f, 10_000, p) == 0f, "within capacity");
+        Assert(Math.Abs(CampaignFuel.PortFullness(15_000.5f, 10_000, p) - 0.5f) < 1e-4f, "half way to double");
+        Assert(CampaignFuel.PortFullness(40_000f, 10_000, p) == 1f && CampaignFuel.PortFullness(0f, 0, p) == 0f &&
+            CampaignFuel.PortFullness(3f, 0, p) == 1f, "capped at 1; an empty port of no capacity is not over-full");
+        Assert(Math.Abs(CampaignFuel.PortFullness(15_000.5f, 10_000,
+            new ParamStore(new Dictionary<string, string> { ["port_capacity_penalty_threshold"] = "3" })) - 0.25f) < 1e-4f, "threshold");
+
+        CampaignSimulation Build(int capacity)
+        {
+            var campaign = Campaign();
+            var player = campaign.Nations.First();
+            player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+            campaign.ImportedPorts = new[] { new SavedPort("port", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = capacity } };
+            var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+            SavedVesselState State(string? port, SavedVesselStatus status = SavedVesselStatus.InPort) =>
+                new(status, null, null, null, port, null, null) { DesignCost = 1e6f, ConstructionDisplacement = 7_500f, Fuel = 100f };
+            player.Fleet.Add(ship with { ImportedState = State("port") });
+            player.Fleet.Add(ship with { ImportedState = State("port") });
+            campaign.Nations[1].Fleet.Add(ship with { ImportedState = State("port") });
+            player.Fleet.Add(ship with { ImportedState = State("", SavedVesselStatus.AtSea) });
+            player.Fleet.Add(ship with { ImportedState = State("port"), IsSunk = true });
+            return campaign;
+        }
+        var crowdedCampaign = Build(10_000);
+        var roomyCampaign = Build(100_000);
+        double cash = crowdedCampaign.Nations.First().Cash;
+        crowdedCampaign.NextTurn();
+        roomyCampaign.NextTurn();
+        var player = crowdedCampaign.Nations.First();
+        // 22,500 t in a 10,000 t port (the sunk ship does not count): past double, so full.
+        Assert(player.Fleet.Take(2).All(f => f.ImportedState!.PortFullness == 1f) &&
+            crowdedCampaign.Nations[1].Fleet[0].ImportedState!.PortFullness == 1f &&
+            player.Fleet[2].ImportedState!.PortFullness is null && player.Fleet[3].ImportedState!.PortFullness is null,
+            "fullness on the port's live ships only");
+        // The first turn's own tick already pays the surcharge: in-port upkeep x1.25 against the roomy twin.
+        double inPort = EconomyEngine.ComputeMonthlyBreakdown(roomyCampaign.Nations.First(), roomyCampaign.Params).ShipMaintenanceExpense -
+            SeaUpkeep(player, crowdedCampaign.Params);
+        double paidMore = roomyCampaign.Nations.First().Cash - player.Cash;
+        Assert(inPort > 0 && Math.Abs(paidMore - 0.25 * inPort) < 1e-6 * inPort, $"the first tick pays 0.25 more: {paidMore} vs {inPort}");
+
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "crowd.openuad");
+        crowdedCampaign.ImportedPorts = new[] { crowdedCampaign.ImportedPorts[0] with { EffectiveCapacity = 15_000 } };
+        crowdedCampaign.UpdateImportedPortFullness();
+        float half = player.Fleet[0].ImportedState!.PortFullness!.Value;
+        OpenUadCampaignSave.Write(path, crowdedCampaign);
+        var reloaded = OpenUadCampaignSave.Read(path, crowdedCampaign.Params, null);
+        Assert(half > 0.4f && half < 0.6f && reloaded.Nations.First().Fleet[0].ImportedState!.PortFullness == half &&
+            EconomyEngine.ComputeMonthlyBreakdown(reloaded.Nations.First(), reloaded.Params).ShipMaintenanceExpense ==
+            EconomyEngine.ComputeMonthlyBreakdown(player, crowdedCampaign.Params).ShipMaintenanceExpense, $"fractional fullness survives a save: {half}");
+        reloaded.ImportedPorts = Array.Empty<SavedPort>();
+        reloaded.UpdateImportedPortFullness();
+        Assert(reloaded.Nations.SelectMany(n => n.Fleet).All(f => f.ImportedState!.PortFullness is null), "without ports nothing stays over-full");
+    }
+
+    private static double SeaUpkeep(NationState nation, ParamStore parameters)
+    {
+        var only = new NationState("z", "Z", true, 0, 0) { ImportedEconomy = nation.ImportedEconomy, ImportedConstructionCapacity = nation.ImportedConstructionCapacity };
+        only.Fleet.Add(nation.Fleet[2]);
+        only.Fleet.Add(nation.Fleet[3]);
+        return EconomyEngine.ComputeMonthlyBreakdown(only, parameters).ShipMaintenanceExpense;
     }
 
     private static void ArmyAllocation()

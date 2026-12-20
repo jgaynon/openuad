@@ -182,6 +182,9 @@ public static class EconomyEngine
                     else if (state.Status is not (SavedVesselStatus.Building or SavedVesselStatus.Refitting))
                         upkeep *= RoleMaintenance(state.Role, parameters);
                     if (paused) upkeep *= parameters.GetFloat("suspend_cost_multiplier", 0.3f);
+                    // An over-full port raises the upkeep of the ships in it.
+                    if (state.PortFullness is > 0f and float fullness)
+                        upkeep *= 1 + parameters.GetFloat("port_capacity_penalty", 0.25f) * fullness;
                     if (state.Status == SavedVesselStatus.AtSea)
                     {
                         // A ship at sea low on fuel costs more to keep up; its running cost at sea is unchanged.

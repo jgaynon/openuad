@@ -74,4 +74,16 @@ public static class CampaignFuel
     public static float SeaModifier(double distanceMapUnits, float transportRatio, bool isAi, ParamStore parameters) =>
         (float)(parameters.GetFloat("fuel_replenishment_sea_mod", 0.25f) * (isAi ? 1.66 : 1) *
             (1 - 0.9 * Math.Clamp(distanceMapUnits / 100, 0, 1)) * (0.35 + 1.15 * Math.Clamp(transportRatio, 0f, 1f)));
+
+    /// <summary>
+    /// How over-full a port is, 0 to 1: the share of the way from (weight + 1) / (capacity + 1) = 1 to
+    /// <c>port_capacity_penalty_threshold</c> (fallback 2).
+    /// </summary>
+    public static float PortFullness(float weight, int capacity, ParamStore parameters)
+    {
+        double ratio = (weight + 1.0) / (capacity + 1.0);
+        double threshold = parameters.GetFloat("port_capacity_penalty_threshold", 2f);
+        if (ratio <= 1) return 0f;
+        return threshold <= 1 ? 1f : (float)Math.Clamp((ratio - 1) / (threshold - 1), 0, 1);
+    }
 }

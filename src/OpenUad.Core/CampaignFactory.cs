@@ -388,6 +388,7 @@ public static class CampaignFactory
         sim.ImportedTaskForces = save.TaskForces;
         sim.ImportedSeaAreas = save.SeaAreas;
         RestoreConstructionCapacity(sim, save, data, yearFraction);
+        sim.UpdateImportedPortFullness();
         return sim;
     }
 
