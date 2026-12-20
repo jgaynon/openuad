@@ -394,8 +394,8 @@ public static class CampaignFactory
 
     /// <summary>
     /// Capacities for the theatre map's ports: each port whose name matches a row of the game's ports table (by its
-    /// display name, ignoring case) takes that port's capacity, raised by start year as imported ports are. Other ports
-    /// get no entry.
+    /// display name, ignoring case), or else names a province with exactly one port, takes that port's capacity, raised
+    /// by start year as imported ports are. Other ports get no entry.
     /// </summary>
     public static IReadOnlyDictionary<string, int> TheatrePortCapacities(CampaignMap map, LoadedGameData data, int startYear)
     {
@@ -404,19 +404,32 @@ public static class CampaignFactory
         float yearFraction = Math.Clamp((startYear - CampaignLifecycle.MinStartYear) /
             (float)(CampaignLifecycle.FormulasMaxYear - CampaignLifecycle.MinStartYear), 0f, 1f);
         float multiplier = 1 + (data.Params.GetFloat("port_capacity_max_modifier", 3f) - 1) * yearFraction;
-        var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // Every row counts, whether or not its capacity reads: a name or province whose row has no readable capacity
+        // still claims the match, and so gives no capacity rather than letting another row stand in.
+        var byName = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+        var byProvince = new Dictionary<string, List<int?>>(StringComparer.OrdinalIgnoreCase);
         foreach (string id in table.Order)
         {
-            string? name = table.GetCell(id, "nameUi")?.Trim();
+            if (id is "default" or "start") continue;
             string? raw = table.GetCell(id, "portСapacity") ?? table.GetCell(id, "portCapacity");
-            if (string.IsNullOrEmpty(name) || raw is null ||
-                !int.TryParse(raw, NumberStyles.Integer | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out int capacity))
-                continue;
-            byName.TryAdd(name, capacity);
+            int? capacity = raw is not null &&
+                int.TryParse(raw, NumberStyles.Integer | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out int parsed)
+                ? parsed : null;
+            if (table.GetCell(id, "nameUi")?.Trim() is { Length: > 0 } name) byName.TryAdd(name, capacity);
+            if (table.GetCell(id, "province")?.Trim() is { Length: > 0 } province)
+            {
+                if (!byProvince.TryGetValue(province, out var list)) byProvince[province] = list = new List<int?>();
+                list.Add(capacity);
+            }
         }
         foreach (var place in map.Places)
-            if (place.Kind == CampaignPlaceKind.Port && byName.TryGetValue(place.Name.Trim(), out int capacity))
-                result[place.Id] = (int)Math.Clamp(capacity * multiplier, 0d, int.MaxValue);
+        {
+            if (place.Kind != CampaignPlaceKind.Port) continue;
+            string name = place.Name.Trim();
+            int? capacity = byName.TryGetValue(name, out int? named) ? named
+                : byProvince.TryGetValue(name.Replace(' ', '_'), out var only) && only.Count == 1 ? only[0] : null;
+            if (capacity is int found) result[place.Id] = (int)Math.Clamp(found * multiplier, 0d, int.MaxValue);
+        }
         return result;
     }
 

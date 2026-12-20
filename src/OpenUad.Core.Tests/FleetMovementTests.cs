@@ -677,7 +677,10 @@ internal static class FleetMovementTests
     {
         // Capacities come from the game's ports table by display name, either spelling of the column, raised by start year.
         CsvTable Ports(string column) => UadCsvParser.ParseVanilla("ports",
-            System.Text.Encoding.UTF8.GetBytes($"@name,nameUi,province,{column}\nhome_row,Home,x,40000\nnear_row,near ,y,\"1,000\"\n"), "ports");
+            System.Text.Encoding.UTF8.GetBytes($"@name,nameUi,province,{column}\nhome_row,Home,x,40000\nnear_row,near ,y,\"1,000\"\n" +
+                "isle_port,Isle Town,isle,500\nbig_a,A,big_land,1\nbig_b,B,big_land,2\n" +
+                "far_port,,far_coast,700\nbad_a,Bad A,bad_land,900\nbad_b,Bad B,bad_land,x\n" +
+                "clash_row,Clash,y,300\nclash_prov,Other,clash,400\nbroken_row,Broken,z,x\nbroken_prov,Else,broken,800\n"), "ports");
         var map = new CampaignMap(new[]
         {
             new CampaignPlace("home", "Home", CampaignPlaceKind.Port, 0, 50, "player"),
@@ -685,6 +688,18 @@ internal static class FleetMovementTests
             new CampaignPlace("foreign", "Foreign", CampaignPlaceKind.Port, 9.8, 50, "rival"),
             new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 10, 50),
         }, new[] { new SeaPassage("home", "sea", 1), new SeaPassage("near", "sea", 1), new SeaPassage("foreign", "sea", 1) });
+        // A place named for a province with one port takes it; a province with two is ambiguous.
+        var provinceMap = new CampaignMap(new[]
+        {
+            new CampaignPlace("isle", "Isle", CampaignPlaceKind.Port, 0, 0),
+            new CampaignPlace("big", "Big land", CampaignPlaceKind.Port, 1, 0),
+            new CampaignPlace("far", "Far coast", CampaignPlaceKind.Port, 1.5, 0),
+            new CampaignPlace("bad", "Bad land", CampaignPlaceKind.Port, 1.6, 0),
+            new CampaignPlace("clash", "Clash", CampaignPlaceKind.Port, 1.7, 0),
+            new CampaignPlace("broken", "Broken", CampaignPlaceKind.Port, 1.8, 0),
+            new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 2, 0),
+        }, new[] { new SeaPassage("isle", "sea", 1), new SeaPassage("big", "sea", 1), new SeaPassage("far", "sea", 1),
+            new SeaPassage("bad", "sea", 1), new SeaPassage("clash", "sea", 1), new SeaPassage("broken", "sea", 1) });
         foreach (string column in new[] { "portCapacity", "port\u0421apacity" })
         {
             var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["ports"] = Ports(column) },
@@ -692,6 +707,12 @@ internal static class FleetMovementTests
             var early = CampaignFactory.TheatrePortCapacities(map, data, UadCalendar.CampaignLifecycle.MinStartYear);
             Check(early.Count == 2 && early["home"] == 40000 && early["near"] == 1000);
             Check(CampaignFactory.TheatrePortCapacities(map, data, UadCalendar.CampaignLifecycle.FormulasMaxYear)["home"] == 120000);
+            var byProvince = CampaignFactory.TheatrePortCapacities(provinceMap, data, UadCalendar.CampaignLifecycle.MinStartYear);
+            // One-port provinces match (spaces become underscores, a blank display name is fine); a province with an
+            // unreadable second port is still ambiguous; a display name wins over a province; a display name whose
+            // capacity does not read gives none rather than falling back.
+            Check(byProvince.Count == 3 && byProvince["isle"] == 500 && byProvince["far"] == 700 && byProvince["clash"] == 300);
+            Check(!byProvince.ContainsKey("big") && !byProvince.ContainsKey("bad") && !byProvince.ContainsKey("broken"));
         }
 
         CampaignSimulation Docked(int homeCapacity, float fuel)
