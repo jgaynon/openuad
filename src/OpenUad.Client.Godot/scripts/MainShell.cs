@@ -330,6 +330,7 @@ public partial class MainShell : Control
     {
         sim.BattleConditionTable = _demoCampaign || _gameData is null ? null : BattleConditionOptions.FromGameData(_gameData);
         sim.BattleTypes = _demoCampaign || _gameData is null ? null : CampaignBattleType.FromGameData(_gameData);
+        sim.TechnologyEffects = _demoCampaign || _gameData is null ? null : CampaignSimulation.TechnologyEffectsFromGameData(_gameData);
         // Personalities come from the game data, so a loaded campaign takes them again.
         if (!_demoCampaign && _gameData is not null) sim.AssignPersonalities(_gameData);
     }

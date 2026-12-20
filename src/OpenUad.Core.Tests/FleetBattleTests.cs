@@ -420,6 +420,45 @@ internal static class FleetBattleTests
         Assert(Near(CampaignSimulation.TrainedCrew(40f, 0f, false, 1f, p), 36f), "but still loses it without funds");
         Assert(Near(CampaignSimulation.TrainedCrew(2f, 0f, false, 1f, p), 0f) && Near(CampaignSimulation.TrainedCrew(float.NaN, 1f, false, 1f, p), 8f),
             "training stays within 0 to 100 and an unknown amount counts as none");
+        Assert(Near(CampaignSimulation.TrainedCrew(5f, 1f, false, 1f, p, 1.5f), 17f) &&
+            Near(CampaignSimulation.TrainedCrew(5f, 0f, false, 1f, p, 1.5f), 1f), "training efficiency raises only the most a month teaches");
+        Assert(Near(CampaignSimulation.TrainedCrew(25f, 1f, false, 1f, p, 1f, 1.5f), 30f), "crew training technology raises the ceiling");
+
+        // Researched technologies grant their effects to the whole nation.
+        var techTable = UadCsvParser.ParseVanilla("technologies",
+            ("@name,effect\nt1,\"training_efficiency(10), max_crew_training(50), cost(gun;5)\"\nt2,max_crew_training(25)\nt3,\n")
+                .Select(c => (byte)c).ToArray(), "technologies");
+        var techEffects = CampaignSimulation.TechnologyEffectsFromGameData(new LoadedGameData(
+            new Dictionary<string, CsvTable> { ["technologies"] = techTable }, new ParamStore(new Dictionary<string, string>()),
+            Array.Empty<string>(), Array.Empty<DataDiagnostic>()));
+        Assert(techEffects.Count == 2 && techEffects["t1"].Count == 2 && techEffects["t1"]["max_crew_training"] == 50f && !techEffects.ContainsKey("t3"),
+            "each technology's one-value effects are read; targeted effects and empty rows are not");
+        CampaignSimulation Teched(bool table)
+        {
+            var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string> { ["training_budget_start"] = "1" }), null, 4)
+            {
+                TechnologyEffects = table ? techEffects : null,
+            };
+            var n = new NationState("n0", "N0", true, 1000, 1000);
+            n.Technologies.Add(new TechState("t1", "crew", 1900, 1, progress: 100f));
+            n.Technologies.Add(new TechState("t2", "crew", 1900, 2, progress: 50f));
+            n.Fleet.Add(new FleetShip("s", "c", Ship("s", 0, 10f, 1f, 5f).Spec) { CrewTraining = 25f });
+            sim.Nations.Add(n);
+            return sim;
+        }
+        var teched = Teched(true);
+        Assert(Near(teched.NationTechAdd(teched.Nations[0], "training_efficiency"), 1.1f) &&
+            Near(teched.NationTechAdd(teched.Nations[0], "max_crew_training"), 1.5f) &&
+            Teched(false).NationTechAdd(teched.Nations[0], "max_crew_training") == 1f,
+            "only researched technologies count, and without the table there are none");
+        var untaught = Teched(false);
+        teched.NextTurn();
+        untaught.NextTurn();
+        Assert(untaught.Nations[0].Fleet[0].CrewTraining == 25f && teched.Nations[0].Fleet[0].CrewTraining > 25f,
+            $"technology lets crews train past the base ceiling: {untaught.Nations[0].Fleet[0].CrewTraining} {teched.Nations[0].Fleet[0].CrewTraining}");
+        float techRoll = CampaignSimulation.CrewRandom("n0", teched.CurrentTurn, teched.RandomSeed).NextFloat();
+        Assert(Near(teched.Nations[0].Fleet[0].CrewTraining!.Value, CampaignSimulation.TrainedCrew(25f, 1f, false, techRoll, teched.Params, 1.1f, 1.5f)),
+            "the month's training takes both technology effects");
 
         // Each month every afloat ship trains: built ships in their spec, imported ships in their saved state.
         static CampaignSimulation Campaign(bool funded, int seed)

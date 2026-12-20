@@ -97,6 +97,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 55b1407 | Crew aboard: imported ships fight with their saved share of crew and keep what is left; ships in port below `min_crew_threshold` are laid up short of crew, ships at sea keep sailing but are not sent to battle, and each month ships in port, under repair or laid up are refilled from the crew pool with its training |
 | 1d208fe | Replenishment keeps the game's rounded crew share, so a fractional shortfall costs one more man the next month |
 | 81cde2f | Damage control: pumps and fire fighting take technology and the `pump` and `fire_stop` stat effects, and campaign crews scale the damage-control stat (`fire_ex`) by their skill, which rescales pumps, fire fighting and module repair |
+| (this commit) | Crew training technology: researched `training_efficiency` raises the most a month can teach and `max_crew_training` raises the training ceiling, as add multipliers over the nation's researched technologies |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -180,6 +181,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - New-campaign wealth growth uses the original's desired growth at the start (cycle at its midpoint, no oil, war or revolution). The original's saved starting rate is lower and set elsewhere; that seed is not traced.
 - Crew training applies to campaign battles only; custom battles keep neutral crews. Ships OpenUAD builds itself start untrained (Cadets). Campaigns saved before this change will not load in the new client: the crew levels change battle outcomes, so they are now part of the battle fingerprint.
 - Ships at sea that fall below the crew threshold keep their at-sea status until they dock (vanilla's own check would lay them up wherever they are); they are only kept out of battle. Mothballed ships are never recrewed, since OpenUAD cannot tell a ship mothballed by choice.
+- Nation-wide technology effects (crew training) sum only the researchable technologies a nation holds. The `start` and special technologies are not tracked, which is harmless for the shipped tables (none grant these effects) but would drop such effects from a mod.
 - The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
@@ -198,4 +200,4 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 1. Battle objectives: trace `CheckKill`, `CheckProtect` and `CheckSinkTonnage` (§23), then end typed battles when a side meets its objectives.
 2. Torpedo aiming: trace the launch threshold of the per-tube aim accumulator (§22), add it to OpenUAD's torpedo launches, then apply the crews' aiming skill to it.
-3. Crew training technology: apply the `training_efficiency` and `max_crew_training` technology effects to monthly training (§22).
+3. Crew-station penalties: trace `Ship.GetCrewStationPenalty` and apply it to reload, damage control and aiming (§22).

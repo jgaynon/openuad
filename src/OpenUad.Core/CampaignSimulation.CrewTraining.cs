@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
 
 namespace OpenUad.Core;
@@ -22,13 +25,14 @@ public sealed partial class CampaignSimulation
     /// gains more, and the change is scaled by a random amount. Training can only rise to the ceiling, and a crew
     /// already above it keeps what it has.
     /// </summary>
-    internal static float TrainedCrew(float current, float budget, bool atSea, float roll, ParamStore parameters)
+    internal static float TrainedCrew(float current, float budget, bool atSea, float roll, ParamStore parameters,
+        float efficiency = 1f, float ceilingMod = 1f)
     {
         float least = parameters.GetFloat("min_training_points", -5f);
-        float most = parameters.GetFloat("max_training_points", 5f) * (atSea ? 1.15f : 1f);
+        // Technology's training efficiency raises the most a month can teach, and its crew training raises the ceiling.
+        float most = parameters.GetFloat("max_training_points", 5f) * efficiency * (atSea ? 1.15f : 1f);
         float gain = (least + (most - least) * Math.Clamp(budget, 0f, 1f)) * roll;
-        // Technology raises the ceiling; OpenUAD applies no technology effects to it yet, so it stays at the base.
-        float ceiling = parameters.GetFloat("base_max_crew_training", 25f);
+        float ceiling = ceilingMod * parameters.GetFloat("base_max_crew_training", 25f);
         if (!float.IsFinite(current)) current = 0f;
         if (current + gain <= ceiling || gain < 0f) return Math.Clamp(current + gain, 0f, 100f);
         return ceiling <= current ? current : ceiling;
@@ -139,8 +143,43 @@ public sealed partial class CampaignSimulation
     internal static BattleRandom CrewRandom(string nationId, int turn, int seed) =>
         new(AiPersonality.Mix(nationId + "/crew/" + turn, seed));
 
+    /// <summary>
+    /// The one-value effects of each technology, by technology id, for effects researched technologies grant to a whole
+    /// nation (such as crew training). Null applies none.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, float>>? TechnologyEffects { get; set; }
+
+    /// <summary>Each technology's summed one-value effects from the <c>technologies</c> table.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, float>> TechnologyEffectsFromGameData(LoadedGameData data)
+    {
+        var result = new Dictionary<string, IReadOnlyDictionary<string, float>>(StringComparer.Ordinal);
+        if (data.GetTable("technologies") is not { } table) return result;
+        foreach (string id in table.Order)
+        {
+            var effects = new Dictionary<string, float>(StringComparer.Ordinal);
+            foreach (var (name, args) in PartParams.Parse(table.Rows[id].GetValueOrDefault("effect", "")).AllCalls)
+                if (args.Length == 1 && float.TryParse(args[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float value) &&
+                    float.IsFinite(value))
+                    effects[name] = effects.GetValueOrDefault(name) + value;
+            if (effects.Count > 0) result[id] = effects;
+        }
+        return result;
+    }
+
+    /// <summary>A nation's "add" multiplier for a technology effect: one plus a hundredth of what its research grants, never below zero.</summary>
+    internal float NationTechAdd(NationState nation, string effect)
+    {
+        if (TechnologyEffects is not { Count: > 0 } table) return 1f;
+        float sum = 0f;
+        foreach (var tech in nation.Technologies)
+            if (tech.IsResearched && table.TryGetValue(tech.Id, out var effects) && effects.TryGetValue(effect, out float value))
+                sum += value;
+        return Math.Max(0f, 1f + 0.01f * sum);
+    }
+
     private void TrainCrews(NationState nation)
     {
+        float efficiency = NationTechAdd(nation, "training_efficiency"), ceilingMod = NationTechAdd(nation, "max_crew_training");
         float budget = nation.ImportedEconomy?.TrainingBudgetFraction is float fraction && float.IsFinite(fraction)
             ? fraction : Params.GetFloat("training_budget_start", 0.25f);
         bool fleetAtSea = FleetTheatre?.StationFor(nation.Id) is { Position: not FleetPosition.HomePort };
@@ -156,7 +195,7 @@ public sealed partial class CampaignSimulation
             float current = CrewTrainingOf(ship);
             // An imported ship knows where it is; OpenUAD's own ships are where their fleet is.
             bool atSea = ship.ImportedState is { } saved ? saved.Status == SavedVesselStatus.AtSea : fleetAtSea;
-            float trained = TrainedCrew(current, budget, atSea, roll, Params);
+            float trained = TrainedCrew(current, budget, atSea, roll, Params, efficiency, ceilingMod);
             if (trained != current) nation.Fleet[i] = WithCrewTraining(ship, trained);
         }
     }
