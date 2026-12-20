@@ -59,7 +59,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 34dd5c1 | Screens and scouts start the battle on their stations, facing the flagship's heading, with their divisions in column behind them (screenshot `division-guards-placed.png`) |
 | 1482804 | A ship split off takes what the original passes on: its old division's smoke screen and screen or scout order, starting in column at normal spread |
 | bc961df | A light division that rolls "follow the flagship" falls in astern of the flagship division's last ship on a free bearing, and keeps re-taking the nearest one; a split ship keeps its division's follow order |
-| (this commit) | Ships burn fuel in battle by throttle and size every three seconds, and the campaign takes it off their fuel (saved fuel and range for imported ships) |
+| 6283856 | Ships burn fuel in battle by throttle and size every three seconds, and the campaign takes it off their fuel (saved fuel and range for imported ships) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
