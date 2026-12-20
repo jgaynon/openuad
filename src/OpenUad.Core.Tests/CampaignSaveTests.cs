@@ -190,7 +190,7 @@ internal static class CampaignSaveTests
             $"per-calibre turret armour and length, malformed entries dropped: {string.Join(", ", ship.DesignInputs.TurretArmors)} / {string.Join(", ", ship.DesignInputs.TurretCalibers)}");
 
         var parts = UadCsvParser.ParseVanilla("parts",
-            "@name,type,beamCoef,draughtCoef\nhull,hull,1,2\n"u8.ToArray(), "synthetic parts");
+            "@name,type,beamCoef,draughtCoef,crew\nhull,hull,1,2,300\n"u8.ToArray(), "synthetic parts");
         var types = UadCsvParser.ParseVanilla("shipTypes", "@name\nca\n"u8.ToArray(), "synthetic types");
         var technologies = UadCsvParser.ParseVanilla("technologies",
             "@name,effect,component\ntrial-tech,\"build(10), smoke_duration(30), smoke_cooldown(20), ap_penetration(20), he_penetration(10)\",trial-engine\nother,\"build(50), smoke_duration(500)\",unused-engine\n"u8.ToArray(), "synthetic technologies");
@@ -220,6 +220,13 @@ internal static class CampaignSaveTests
         Assert(MathF.Abs(withData.Spec.SmokeDurationMod - 1.3f) < 1e-5f,
             $"smoke lasts longer by the fitted technology's percentage ({withData.Spec.SmokeDurationMod})");
         Assert(fleetShip.Spec.SmokeDurationMod == 1f, "without game data smoke keeps its base duration");
+        // The evaluated design's complement gives an imported ship its crew in battle.
+        // The hull's 300 men at full load, times the saved quarters' factor (0.85).
+        Assert(withData.ImportedState?.DesignCost is > 0f && withData.Spec.TotalCrew == 255f && fleetShip.Spec.TotalCrew == 0f,
+            $"an imported ship evaluated with game data has its design's crew: {withData.ImportedState?.DesignCost} {withData.Spec.TotalCrew}");
+        var unknown = CampaignFleet.ToFleetShip(ship with { HullDesign = "hull", Tonnage = 1_000f, DesignInputs = null }, ShipCatalog.FromGameData(data), data: data)!;
+        Assert(unknown.Spec.TotalCrew == 0f && unknown.ImportedState?.DesignCost is null,
+            "without the saved design inputs there is no crew or price to work out");
         Assert(MathF.Abs(withData.Spec.SmokeCooldownMod - 0.8f) < 1e-5f,
             $"smoke cools down faster by the fitted technology's percentage ({withData.Spec.SmokeCooldownMod})");
         Assert(fleetShip.Spec.SmokeCooldownMod == 1f, "without game data the cooldown is unscaled");

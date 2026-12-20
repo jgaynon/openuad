@@ -117,6 +117,10 @@ public static class CampaignFleet
             ImportedDesignInputs = saved.DesignInputs,
             IsSunk = saved.VesselState?.Status == SavedVesselStatus.Sunk
         };
+        // The design's complement lets imported ships lose crew, surrender and learn from battle as built ships do.
+        var evaluation = data is null ? null : EvaluateDesign(saved, ship, catalog, data, technology);
+        if (evaluation is { TotalCrew: > 0 } crewed)
+            ship = ship with { Spec = ship.Spec with { TotalCrew = crewed.TotalCrew } };
         return data is not null && ship.ImportedState is { } state
             ? ship with { ImportedState = state with
                 {
@@ -128,7 +132,7 @@ public static class CampaignFleet
                         DesignTechnologySum(ship, data, "fuel_eff") is float efficiency
                         ? CampaignFuel.MaxRangeKm(maxRange, 1f + efficiency / 100f, saved.Tonnage, hull.TonnageMin, hull.TonnageMax)
                         : null,
-                    DesignCost = EvaluateDesign(saved, ship, catalog, data, technology)?.TotalCost is > 0f and var cost && float.IsFinite(cost)
+                    DesignCost = evaluation?.TotalCost is > 0f and var cost && float.IsFinite(cost)
                         ? cost : null,
                 } }
             : ship;
