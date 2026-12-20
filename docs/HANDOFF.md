@@ -119,11 +119,11 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Engine weight is 0.989 of the original. The rest is per ship (copies of one design differ by up to 7%, never lighter than OpenUAD), which fits an engine flaw that is not imported.
 - Ships OpenUAD builds itself from saves made before upkeep carry no price, so they stay free. These fleets have no roles, so role upkeep does not apply; theatre ports with no game port of the same name or one-port province (the two North Sea starter ports and Sydney) have no capacity, so crowding never limits them. Imported fuel still holds the zone radius at its minimum (an estimate; see the audit), places ports at their sea area's centre, and does not model ammunition replenishment. The movement, refuelling and battle fuel rules are recorded in the research repo's campaign parity audit.
 - Minefields on paths: no available save contains a minefield and OpenUAD has no mine laying, so there is nothing to apply or test.
-- Ammunition replenishment: OpenUAD imports no per-gun ammunition state and campaign ships spend none in battle, so there is nothing to refill.
+- Ammunition replenishment: not needed for save parity. Vanilla saves store no per-ship ammunition (0 of 4,114 ship rows in three saves), so a loaded vanilla campaign starts every battle with full magazines, as OpenUAD does. The runtime refill rule is recorded in the audit.
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
 1. Trace retreat and torpedo avoidance for divisions (the last unrecovered division orders).
-2. Battle ammunition for campaign ships: import the saved per-gun ammunition store and spend it in battle, so ammunition replenishment has something to refill.
+2. Trace the below-cruising branch of battle fuel (`ModifySpeedShip`'s speed curve) so slow ships burn as the original's do.
 3. Draw the damage map over the ship's own rendered profile (the original paints damage onto side and top images of the actual ship; OpenUAD uses a generic hull outline).
