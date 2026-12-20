@@ -283,6 +283,78 @@ public sealed partial class BattleView : HSplitContainer
         bar.Texture = HealthTexture(structure, floating);
     }
 
+    private const int StatusIconSize = 26;
+
+    // The icons are redrawn only when the set of troubles changes.
+    private static void UpdateStatusIcons(ShipVisual v)
+    {
+        if (v.Label.GetChildCount() < 2 || v.Label.GetChild(1) is not Sprite3D icons) return;
+        var ship = v.Ship;
+        int key = ship.IsSunk ? 0 : (ship.RudderDamaged ? 1 : 0) | (ship.OnFire ? 2 : 0) | (ship.Flooding ? 4 : 0);
+        if (icons.HasMeta("status") && icons.GetMeta("status").AsInt32() == key) return;
+        icons.SetMeta("status", key);
+        icons.Visible = key != 0;
+        if (key == 0) return;
+        icons.Texture = StatusTexture(key);
+        // Left-aligned with the bars, as in the original.
+        icons.Offset = new Vector2((icons.Texture.GetWidth() - HealthBarWidth) / 2f, icons.Offset.Y);
+    }
+
+    /// <summary>The troubles in <paramref name="key"/> side by side: rudder wheel (1), flame (2), waves (4).</summary>
+    private static ImageTexture StatusTexture(int key)
+    {
+        int count = (key & 1) + (key >> 1 & 1) + (key >> 2 & 1), n = StatusIconSize;
+        var image = Image.CreateEmpty(count * n, n, false, Image.Format.Rgba8);
+        int x0 = 0;
+        if ((key & 1) != 0) { DrawWheel(image, x0); x0 += n; }
+        if ((key & 2) != 0) { DrawFlame(image, x0); x0 += n; }
+        if ((key & 4) != 0) DrawWaves(image, x0);
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    private static void DrawWheel(Image image, int x0)
+    {
+        var red = new Color(0.9f, 0.12f, 0.1f);
+        float c = (StatusIconSize - 1) / 2f;
+        for (int y = 0; y < StatusIconSize; y++)
+        for (int x = 0; x < StatusIconSize; x++)
+        {
+            float dx = x - c, dy = y - c, r = MathF.Sqrt(dx * dx + dy * dy);
+            float angle = MathF.Atan2(dy, dx) * 4f / MathF.PI; // eight spokes at whole numbers
+            bool spoke = MathF.Abs(angle - MathF.Round(angle)) * r < 0.9f && r <= 12.5f;
+            if (r is >= 6.5f and <= 9f || r <= 3f || spoke) image.SetPixel(x0 + x, y, red);
+        }
+    }
+
+    private static void DrawFlame(Image image, int x0)
+    {
+        float c = (StatusIconSize - 1) / 2f;
+        for (int y = 2; y < StatusIconSize - 1; y++)
+        {
+            float t = (y - 2f) / (StatusIconSize - 4f); // 0 at the tip, 1 at the base
+            float half = 9f * MathF.Sqrt(t) * (t > 0.75f ? MathF.Sqrt((1f - t) / 0.25f) : 1f);
+            for (int x = 0; x < StatusIconSize; x++)
+            {
+                float d = MathF.Abs(x - c);
+                if (d > half) continue;
+                bool core = d < half * 0.45f && t > 0.45f;
+                image.SetPixel(x0 + x, y, core ? new Color(1f, 0.9f, 0.35f) : new Color(1f, 0.45f, 0.08f));
+            }
+        }
+    }
+
+    private static void DrawWaves(Image image, int x0)
+    {
+        var blue = new Color(0.35f, 0.75f, 1f);
+        foreach (int baseline in new[] { 7, 13, 19 })
+            for (int x = 1; x < StatusIconSize - 1; x++)
+            {
+                int y = baseline + (int)MathF.Round(2f * MathF.Sin(x * 0.55f));
+                image.SetPixel(x0 + x, y, blue);
+                image.SetPixel(x0 + x, y + 1, blue);
+            }
+    }
+
     /// <summary>A dark bar with the structure share filled in green above the float share in blue.</summary>
     private static ImageTexture HealthTexture(float structure, float floating)
     {
@@ -610,6 +682,18 @@ public sealed partial class BattleView : HSplitContainer
             RenderPriority = 1,
         };
         label.AddChild(health);
+        // Over the bars, icons for a jammed rudder, fire and flooding, as in the original.
+        var status = new Sprite3D
+        {
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            FixedSize = true,
+            NoDepthTest = true,
+            PixelSize = 0.0007f,
+            Offset = new Vector2(0f, 52f + HealthBarHeight / 2f + StatusIconSize / 2f + 4f),
+            RenderPriority = 1,
+            Visible = false,
+        };
+        label.AddChild(status);
         // The tactical overview rings each ship with the reach of its guns and torpedoes.
         var gunRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.7f, 0.9f, 1f, 0.7f) : new Color(1f, 0.55f, 0.45f, 0.7f));
         var torpedoRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.5f, 1f, 0.75f, 0.5f) : new Color(1f, 0.8f, 0.4f, 0.5f));
@@ -906,6 +990,7 @@ public sealed partial class BattleView : HSplitContainer
             v.Wake.Visible = v.BowWave.Visible = !hidden;
             v.Label.Position = position + Vector3.Up * (45f + position.DistanceTo(_camera.Position) * 0.015f);
             UpdateHealthBar(v);
+            UpdateStatusIcons(v);
             for (int i = 0; i < v.Guns.Count; i++)
                 v.Guns[i].Basis = new Basis(Vector3.Up, -Mathf.DegToRad(v.Ship.Guns[i].Bearing));
             ElevateBarrels(v, now);

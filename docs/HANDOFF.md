@@ -80,16 +80,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | d0fca73 | Graphics parity: the campaign map is redrawn as the original's pale paper chart (grey-green sea, nation colours toned toward the paper, thin dark borders, dark labels), and the battle sea is darker and hazier with less sun glare, closer to the original's |
 | 676313e | Graphics parity: each ship's name plate shows its structure (green) and float (blue) bars, and names are green for the player's ships and red for the enemy's, as in the original |
 | a14558a | AI personalities: computer nations take the personality the players table names (the original's historical AI), and campaign battles scale both retreat rules by its defence over offence (division 0.1–3, side-wide 0.01–1.5) |
+| (this commit) | Name plate status icons: a red rudder wheel, a flame and waves over the bars while the rudder is jammed, a section burns or a section floods, left-aligned as in the original (drawn in code, no assets) |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 187 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 188 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 196 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 197 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -110,6 +111,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `battle-module-damage.png`: a campaign battle 15 minutes in, with the damage map showing hit sections.
 - `battle-acceleration.png`: a campaign battle 20 s in, ships at 15 kn after gathering speed.
 - `battle-leave.png`: the Leave battle button in a campaign battle.
+- `openuad-status-icons.png` against `vanilla-battle.png`: fire and flooding icons over a damaged ship's bars.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
 - `battle-damage-profile.png`: the damage map on the ship's own side profile and plan.
 - `battle-speed-curve.png`: a campaign battle with ships moving along the speed curve.
@@ -164,6 +166,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Graphics parity, next differences: whitecaps and foam on the battle sea, status icons (fire, flooding, rudder) on the name plates, and the constructor against `vanilla-constructor3d.png`.
+1. Graphics parity, next difference: whitecaps and foam on the battle sea.
 2. Computer fleets in campaign battles: the battle-type tables decide which sides may retreat and how forces are placed; OpenUAD has no battle types yet, so every campaign battle is a line-against-line meeting.
 3. Constructor parity: compare the 3D constructor against `vanilla-constructor3d.png` and fix the biggest difference.

@@ -327,6 +327,10 @@ public sealed class BattleShip
     /// <summary>Removes <paramref name="amount"/> crewmen, clamped at 0.</summary>
     public void LoseCrew(float amount) => Crew = MathF.Max(0f, Crew - amount);
     public bool IsSunk => SinkReason is not null;
+    /// <summary>Whether any section is burning.</summary>
+    public bool OnFire => Sections.Any(s => s.OnFire);
+    /// <summary>Whether any section is taking in water.</summary>
+    public bool Flooding => Sections.Any(s => s.Flooding);
     public string? SinkReason { get; internal set; }
     /// <summary>
     /// Fuel burned so far, in full loads times kilometres of range: a ship with range R km has used 100 × this / (R + 1)

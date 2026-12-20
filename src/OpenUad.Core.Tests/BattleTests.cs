@@ -281,6 +281,7 @@ internal static class BattleTests
         yield return ("BattleSimulation battle invariants", TestSimBattle);
         yield return ("BattleSimulation out-of-range no fire", TestSimOutOfRange);
         yield return ("BattleSimulation structure sink", TestSimStructureSink);
+        yield return ("A ship is burning or flooding while any section is", TestShipStatus);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -3373,6 +3374,17 @@ internal static class BattleTests
                     "out-of-range guns must not expend ammo");
             }
         }
+    }
+
+    private static void TestShipStatus()
+    {
+        var ship = TwoShipSim(seed: 6ul, separation: 2000f).Ships[0];
+        Assert(!ship.OnFire && !ship.Flooding, "an undamaged ship neither burns nor floods");
+        ship.Sections[17].OnFire = true;
+        ship.Sections[2].Flooding = true;
+        Assert(ship.OnFire && ship.Flooding, "one burning section sets the ship on fire, one leaking section floods it");
+        ship.Sections[17].OnFire = false;
+        Assert(!ship.OnFire && ship.Flooding, "the fire flag clears when the last fire is out");
     }
 
     private static void TestSimStructureSink()
