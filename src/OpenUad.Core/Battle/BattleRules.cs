@@ -119,8 +119,37 @@ public sealed class BattleRules
     }
 
     internal float CrewAccuracy(BattleShip ship, bool main) =>
-        1f - (1f - ship.CrewPercents) * Math.Clamp(Param(
-            main ? "crew_main_guns_penalty_long_accuracy" : "crew_sec_guns_penalty_long_accuracy", 0f), 0f, 1f);
+        CrewStationFactor(ship, main ? "crew_main_guns_penalty_long_accuracy" : "crew_sec_guns_penalty_long_accuracy");
+
+    /// <summary>
+    /// The share of the complement a station needs aboard to work without penalty: the cramped-quarters threshold for
+    /// cramped quarters, the spacious one for spacious, and halfway between for standard.
+    /// </summary>
+    internal float CrewStationThreshold(int quarters)
+    {
+        float cramped = Param("crew_quarters_min_threshold", 1f), spacious = Param("crew_quarters_max_threshold", 1f);
+        return cramped + (spacious - cramped) * Math.Clamp(quarters, 0, 2) * 0.5f;
+    }
+
+    /// <summary>
+    /// How well manned a ship's stations are, from 0 to 1: the whole men aboard over the men the stations need, and 1 when
+    /// they have all they need. OpenUAD keeps one crew pool, so every station is as well manned as the ship.
+    /// </summary>
+    internal float CrewStationPenalty(BattleShip ship)
+    {
+        float need = CrewStationThreshold(ship.Spec.CrewQuarters) * ship.Spec.TotalCrew;
+        if (!(need > 0f) || !float.IsFinite(need)) return 1f;
+        float aboard = MathF.Round(ship.Crew);
+        return aboard < need ? Math.Clamp(aboard / need, 0f, 1f) : 1f;
+    }
+
+    /// <summary>A multiplier that an undermanned station loses, up to the named penalty when it is empty.</summary>
+    internal float CrewStationFactor(BattleShip ship, string penalty) =>
+        CrewStationPenalty(ship) is var manned and < 1f ? 1f - (1f - manned) * Math.Clamp(Param(penalty, 0f), 0f, 1f) : 1f;
+
+    /// <summary>How much longer an undermanned station takes to reload, up to the named penalty more when it is empty.</summary>
+    internal float CrewStationReload(BattleShip ship, string penalty) =>
+        CrewStationPenalty(ship) is var manned and < 1f ? 1f + (1f - manned) * MathF.Max(0f, Param(penalty, 0f)) : 1f;
 
     internal float CruiseAccuracy(BattleShip ship)
     {

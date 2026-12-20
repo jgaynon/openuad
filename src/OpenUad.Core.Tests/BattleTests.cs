@@ -190,6 +190,63 @@ internal static class BattleTests
         Assert(a.CrewLost + b.CrewLost > 0f && a.CrewLost == 900f - a.Crew && b.CrewLost == 900f - b.Crew, "crew losses are counted");
     }
 
+    private static void TestCrewStations()
+    {
+        static bool Near(float a, float b) => MathF.Abs(a - b) < 1e-4f;
+        // Invented thresholds and penalties.
+        var rules = RulesWith(("crew_quarters_min_threshold", "0.8"), ("crew_quarters_max_threshold", "0.6"),
+            ("crew_control_penalty_damage_control", "0.4"), ("crew_control_penalty_aiming", "0.3"),
+            ("crew_main_guns_penalty_reload", "0.6"), ("crew_sec_guns_penalty_reload", "0.2"), ("crew_torpedoes_penalty_reload", "0.8"),
+            ("crew_main_guns_penalty_long_accuracy", "0.5"), ("crew_sec_guns_penalty_long_accuracy", "0.1"));
+        Assert(Near(rules.CrewStationThreshold(0), 0.8f) && Near(rules.CrewStationThreshold(1), 0.7f) && Near(rules.CrewStationThreshold(2), 0.6f) &&
+            Near(rules.CrewStationThreshold(7), 0.6f), "cramped quarters need the most men aboard, spacious the fewest, standard halfway");
+        var effects = new[] { new ShipStatEffect("pump", 0f, 100f), new ShipStatEffect("fire_stop", 0f, 200f) };
+        var spec = SimShip("a", 0) with { TotalCrew = 1000f, DamageControlTotal = 50f, DamageControlEffects = effects };
+        var sim = new BattleSimulation(rules, 5) { AutoOrders = false };
+        var ship = sim.AddShip(spec, 0f, 0f, 0f, 0f);
+        Assert(rules.CrewStationPenalty(ship) == 1f && rules.CrewStationReload(ship, "crew_main_guns_penalty_reload") == 1f &&
+            rules.CrewAccuracy(ship, true) == 1f && sim.StationDamageControl(ship, "pump") == 1f, "a full crew works without penalty");
+        ship.Crew = 701f;
+        Assert(rules.CrewStationPenalty(ship) == 1f, "the stations need 70% of the complement with standard quarters");
+        ship.Crew = 350f;
+        Assert(Near(rules.CrewStationPenalty(ship), 0.5f) &&
+            Near(rules.CrewStationFactor(ship, "crew_control_penalty_aiming"), 0.85f) &&
+            Near(rules.CrewStationReload(ship, "crew_main_guns_penalty_reload"), 1.3f) &&
+            Near(rules.CrewStationReload(ship, "crew_sec_guns_penalty_reload"), 1.1f) &&
+            Near(rules.CrewStationReload(ship, "crew_torpedoes_penalty_reload"), 1.4f) &&
+            Near(rules.CrewAccuracy(ship, true), 0.75f) && Near(rules.CrewAccuracy(ship, false), 0.95f),
+            "half the men the stations need costs half of each station's penalty");
+        Assert(Near(sim.StationDamageControl(ship, "pump"), 1.4f / 1.5f) && Near(sim.StationDamageControl(ship, "fire_stop"), 1.8f / 2f) &&
+            sim.StationDamageControl(ship, "module_repair") == 1f,
+            $"an undermanned control station scales the damage-control total down: {sim.StationDamageControl(ship, "pump")}");
+        ship.Crew = 0f;
+        Assert(rules.CrewStationPenalty(ship) == 0f && Near(rules.CrewStationReload(ship, "crew_main_guns_penalty_reload"), 1.6f),
+            "an empty station takes the whole penalty");
+        var cramped = sim.AddShip(spec with { Name = "b", CrewQuarters = 0 }, 100f, 0f, 0f, 0f);
+        cramped.Crew = 700f;
+        Assert(Near(rules.CrewStationPenalty(cramped), 0.875f), "cramped quarters need more men aboard");
+        cramped.Crew = 799.6f;
+        Assert(rules.CrewStationPenalty(cramped) == 1f, "the men aboard are counted whole");
+        var uncrewed = sim.AddShip(spec with { Name = "c", TotalCrew = 0f }, 200f, 0f, 0f, 0f);
+        Assert(rules.CrewStationPenalty(uncrewed) == 1f, "a ship without a complement has no station penalty");
+
+        // In battle an undermanned ship reloads more slowly.
+        BattleGunState FirstShot(float crewShare)
+        {
+            var duel = new BattleSimulation(rules, 7);
+            var gunner = duel.AddShip(SimShip("gunner", 0) with { TotalCrew = 1000f, StartCrewShare = crewShare }, 0f, 0f, 90f, 0f);
+            duel.AddShip(SimShip("target", 1), 3000f, 0f, 270f, 0f);
+            for (int i = 0; i < 2000; i++)
+                if (duel.NextTick().FirstOrDefault(e => e.Kind == BattleEventKind.GunFired && e.Ship == gunner) is { } shot)
+                    return gunner.Guns[shot.Index];
+            throw new InvalidOperationException("the gunner never fired");
+        }
+        var full = FirstShot(1f);
+        var short_ = FirstShot(0.35f);
+        Assert(Near(full.ReloadLeft, full.ReloadInterval) && Near(short_.ReloadLeft, short_.ReloadInterval * (short_.Spec.IsMain ? 1.3f : 1.1f)),
+            $"an undermanned gun crew reloads more slowly: {full.ReloadLeft}/{full.ReloadInterval} {short_.ReloadLeft}/{short_.ReloadInterval}");
+    }
+
     private static void TestCrewDamageControl()
     {
         static bool Near(float a, float b) => MathF.Abs(a - b) < 1e-4f;
@@ -406,6 +463,7 @@ internal static class BattleTests
         yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
         yield return ("The hit chance breakdown lists the factors that make up the hit chance", TestHitChanceBreakdown);
         yield return ("Crew training scales hit chance and gun reload by the crew's level", TestCrewTrainingInBattle);
+        yield return ("Undermanned crew stations reload, aim, shoot and fight damage more slowly", TestCrewStations);
         yield return ("Crew damage control scales the damage-control stat, and its effects drive pumps and fire fighting", TestCrewDamageControl);
         yield return ("Each ship is credited with the damage its hits do to enemies, and crews lost are counted", TestDamageCredit);
         yield return ("Ship types with the smoke param can lay smoke", TestSmokeShipTypes);

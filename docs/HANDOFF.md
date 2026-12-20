@@ -100,16 +100,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | bb99f7e | Crew training technology: researched `training_efficiency` raises the most a month can teach and `max_crew_training` raises the training ceiling, as add multipliers over the nation's researched technologies |
 | 24ef6d9 | Crew aiming: campaign crews range faster by their whole training level times the blended aiming skill, plus one (Cadets at the base rate) |
 | 54fa37d | Battle objectives: typed campaign battles carry their sides' `sink`, `kill`, `protect` and `sink_tonnage` objectives and their `BattleDuration`; the main side's objectives end the battle as soon as they are met (sink for the main side, kill and sink tonnage for the attacker), and when time runs out a failed protect gives the attacker the win |
+| (this commit) | Crew stations: a ship short of the crew its quarters call for (cramped quarters need the most) reloads guns and torpedoes more slowly, aims more slowly, shoots worse at long range and fights damage less well, by the `crew_*_penalty_*` parameters |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 201 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 202 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 210 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 211 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -187,6 +188,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Crew aiming scales OpenUAD's whole per-ship ranging increment by `level × Aiming + 1`. The original applies it per salvo to each gun group's own aim progress, so veteran crews (up to 8.5×) now range much faster than before in campaign battles.
 - A battle whose objectives are met ends at once with that winner; the original offers the player the choice to end or fight on. The objectives checked are the main side's: the player's, or the attacker's when two AI nations fight.
 - Objective ship classes match in any case, as battle eligibility does, and percentages are compared with a small tolerance so an exact share (1 of 5 at 20%) meets its threshold.
+- Crew-station penalties use the ship's single crew pool: every station is as well manned as the ship, where the original tracks four stations that hits deplete unevenly. Torpedo launch scatter is not modelled, so its station penalty is not applied.
 - The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
@@ -204,5 +206,5 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Recommended next three tasks
 
 1. Gun aim model: replace OpenUAD's per-ship ranging increment with the original's per-gun-group, per-salvo accumulator (§22: aim speed, `aim` technology and stat, close and far modifiers), keeping the crew factor.
-2. Crew-station penalties: trace the per-station crew penalty and apply it to reload, damage control and aiming (§22); it needs per-station crew counts.
+2. Per-station crew: split the crew pool into the four stations, with hits spread by each section's station weights and the stations' damage multipliers (§11), so station penalties follow where a ship is hit.
 3. Convoy battles: add transport ships to convoy fleets so convoy objectives protect real cargo.

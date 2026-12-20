@@ -770,7 +770,7 @@ public sealed class BattleSimulation
     /// <summary>The percentage chance, every ten seconds, that the crew repairs a module.</summary>
     internal float ModuleRepairChance(BattleShip ship, bool engine)
     {
-        float chance = _rules.Param("repair_module_chance", 5f) * Positive(ship.Spec.ModuleRepairMod) * (engine ? Positive(ship.Spec.EngineRepairMod) : 1f);
+        float chance = _rules.Param("repair_module_chance", 5f) * Positive(ship.Spec.ModuleRepairMod) * StationDamageControl(ship, "module_repair") * (engine ? Positive(ship.Spec.EngineRepairMod) : 1f);
         return float.IsFinite(chance) && chance > 0f ? chance : 0f;
     }
 
@@ -1274,7 +1274,8 @@ public sealed class BattleSimulation
         }
         if (barrelsFired > 0) ship.Recoil = _rules.AdvanceRecoil(ship.Recoil, barrelsFired, 0f);
         if (target is not null) ship.AimProgress = MathF.Min(1f, ship.AimProgress +
-            ((TickSeconds / 300f) * ship.Spec.Aim + (barrelsFired > 0 ? 0.03f : 0f)) * Positive(ship.Spec.CrewAiming));
+            ((TickSeconds / 300f) * ship.Spec.Aim + (barrelsFired > 0 ? 0.03f : 0f)) * Positive(ship.Spec.CrewAiming) *
+            _rules.CrewStationFactor(ship, "crew_control_penalty_aiming"));
     }
 
     private int Fire(BattleShip ship, BattleGunState gun, BattleShip target, float distance)
@@ -1307,7 +1308,7 @@ public sealed class BattleSimulation
         }
         _lastShot = _tick;
         gun.Ammo -= shots;
-        gun.ReloadLeft = gun.ReloadInterval;
+        gun.ReloadLeft = gun.ReloadInterval * _rules.CrewStationReload(ship, spec.IsMain ? "crew_main_guns_penalty_reload" : "crew_sec_guns_penalty_reload");
         _events.Add(new BattleEvent(BattleEventKind.GunFired, Time, ship, gx, 8f, gz) { Index = gun.Index, CaliberInch = spec.Gun.CaliberInch, Shots = shots });
         return shots;
     }
@@ -1644,7 +1645,7 @@ public sealed class BattleSimulation
             for (int i = 0; i < shots; i++) Launch(ship, tube.Spec, x, z, bearing, shots == 1 ? 0f : 2f * i / (shots - 1) - 1f, speed);
             _lastShot = _tick;
             tube.Ammo -= shots;
-            tube.ReloadLeft = _rules.Param("torpedo_reload", 120f);
+            tube.ReloadLeft = _rules.Param("torpedo_reload", 120f) * _rules.CrewStationReload(ship, "crew_torpedoes_penalty_reload");
             _events.Add(new BattleEvent(BattleEventKind.TorpedoLaunched, Time, ship, x, 2f, z));
         }
     }
@@ -1790,6 +1791,25 @@ public sealed class BattleSimulation
         };
     }
 
+    /// <summary>
+    /// An undermanned control station scales the damage-control stat total down, by up to the control station's
+    /// damage-control penalty, so the named effect takes the factor of the reduced total in place of the one it has.
+    /// </summary>
+    internal float StationDamageControl(BattleShip ship, string effect)
+    {
+        float scale = _rules.CrewStationFactor(ship, "crew_control_penalty_damage_control");
+        var spec = ship.Spec;
+        if (scale >= 1f || spec.DamageControlEffects.Count == 0 || !float.IsFinite(spec.DamageControlTotal)) return 1f;
+        float total = spec.DamageControlTotal * (float.IsFinite(spec.DamageControlSkill) && spec.DamageControlSkill >= 0f ? spec.DamageControlSkill : 1f);
+        float ratio = 1f;
+        foreach (var e in spec.DamageControlEffects)
+        {
+            if (e.Effect != effect || ShipStatTable.Factor(e, total) is not (> 0f and var before)) continue;
+            ratio *= ShipStatTable.Factor(e, total * scale) / before;
+        }
+        return float.IsFinite(ratio) && ratio >= 0f ? ratio : 1f;
+    }
+
     internal void Upkeep(BattleShip ship)
     {
         float tonnage = ship.Spec.Tonnage, surv = ship.Spec.Survivability, structure = ship.StructureRatio;
@@ -1798,7 +1818,7 @@ public sealed class BattleSimulation
             if (section.OnFire) Burn(ship, section);
             if (section.Flooding) LetInWater(ship, section, structure);
             if (section.Water > 0f && section.Damage < section.MaxHp)
-                section.Water = MathF.Max(0f, section.Water - _rules.PumpedWater(tonnage, surv) * Positive(ship.Spec.PumpMod));
+                section.Water = MathF.Max(0f, section.Water - _rules.PumpedWater(tonnage, surv) * Positive(ship.Spec.PumpMod) * StationDamageControl(ship, "pump"));
         }
 
         // Fire and water spread from the state above, all at once, so the order of the sections does not matter.
@@ -1817,7 +1837,7 @@ public sealed class BattleSimulation
         // Deep water puts a fire out at once.
         if (Time - section.FireStart >= _rules.Param("fire_min_dur", 15f) &&
             (section.Water >= _rules.Param("water_stop_fire", 80f) || Due(section.FireStart, 10f) &&
-             _random.Chance(_rules.Param("fire_stop_chance", 10f) * Positive(ship.Spec.FireStopMod))))
+             _random.Chance(_rules.Param("fire_stop_chance", 10f) * Positive(ship.Spec.FireStopMod) * StationDamageControl(ship, "fire_stop"))))
             section.OnFire = false;
     }
 

@@ -74,6 +74,8 @@ public sealed record BattleShipSpec(
     public float Aim { get; init; } = 1f;
     /// <summary>Total crew complement. 0 disables the crew/surrender model (OpenUAD does not compute crew from parts yet).</summary>
     public float TotalCrew { get; init; }
+    /// <summary>The design's crew quarters: 0 cramped, 1 standard, 2 spacious. They set how much of the complement the stations need aboard.</summary>
+    public int CrewQuarters { get; init; } = 1;
     public bool IsFlagship { get; init; }
     public float FlagshipBonus { get; init; } = 1f;
     /// <summary>Technology's multiplier on how long this ship's smoke screen lasts.</summary>

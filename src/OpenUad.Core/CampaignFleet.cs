@@ -120,7 +120,7 @@ public static class CampaignFleet
         // The design's complement lets imported ships lose crew, surrender and learn from battle as built ships do.
         var evaluation = data is null ? null : EvaluateDesign(saved, ship, catalog, data, technology);
         if (evaluation is { TotalCrew: > 0 } crewed)
-            ship = ship with { Spec = ship.Spec with { TotalCrew = crewed.TotalCrew } };
+            ship = ship with { Spec = ship.Spec with { TotalCrew = crewed.TotalCrew, CrewQuarters = saved.DesignInputs?.CrewQuarters ?? 1 } };
         return data is not null && ship.ImportedState is { } state
             ? ship with { ImportedState = state with
                 {

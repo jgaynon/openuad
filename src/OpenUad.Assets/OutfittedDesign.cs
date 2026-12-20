@@ -130,6 +130,7 @@ public static class OutfittedDesign
             Guns(ship, catalog, design.Tech.WeaponDamageBonus).Select(g => g.Spec).ToArray())
         {
             Survivability = design.Survivability / 4f,
+            CrewQuarters = design.Quarters,
             GunDamageReceived = design.Tech.GunDamageReceived,
             SmokeDurationMod = design.Tech.Add("smoke_duration"),
             SmokeCooldownMod = design.Tech.Reduce("smoke_cooldown"),
