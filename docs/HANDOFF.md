@@ -81,6 +81,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 676313e | Graphics parity: each ship's name plate shows its structure (green) and float (blue) bars, and names are green for the player's ships and red for the enemy's, as in the original |
 | a14558a | AI personalities: computer nations take the personality the players table names (the original's historical AI), and campaign battles scale both retreat rules by its defence over offence (division 0.1–3, side-wide 0.01–1.5) |
 | 59a814f | Name plate status icons: a red rudder wheel, a flame and waves over the bars while the rudder is jammed, a section burns or a section floods, left-aligned as in the original (drawn in code, no assets) |
+| (this commit) | Whitecaps on the battle sea: wind-aligned foam streaks where the longer waves' crests meet, none on a calm sea, scattered in a moderate one and widespread in heavy weather; foam finer than a pixel fades to a faint sheen |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -112,6 +113,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `battle-acceleration.png`: a campaign battle 20 s in, ships at 15 kn after gathering speed.
 - `battle-leave.png`: the Leave battle button in a campaign battle.
 - `openuad-status-icons.png` against `vanilla-battle.png`: fire and flooding icons over a damaged ship's bars.
+- `battle-whitecaps-light.png`, `battle-whitecaps-average.png`, `battle-whitecaps-very_heavy.png` against `vanilla-battle.png`: whitecaps by sea state.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
 - `battle-damage-profile.png`: the damage map on the ship's own side profile and plan.
 - `battle-speed-curve.png`: a campaign battle with ships moving along the speed curve.
@@ -166,6 +168,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Graphics parity, next difference: whitecaps and foam on the battle sea.
-2. Computer fleets in campaign battles: the battle-type tables decide which sides may retreat and how forces are placed; OpenUAD has no battle types yet, so every campaign battle is a line-against-line meeting.
-3. Constructor parity: compare the 3D constructor against `vanilla-constructor3d.png` and fix the biggest difference.
+1. Computer fleets in campaign battles: the battle-type tables decide which sides may retreat and how forces are placed; OpenUAD has no battle types yet, so every campaign battle is a line-against-line meeting.
+2. Constructor parity: compare the 3D constructor against `vanilla-constructor3d.png` and fix the biggest difference.
+3. Random AI personalities: the original's non-historical option gives each computer nation a random personality among those marked random; offer it as a new-campaign choice.

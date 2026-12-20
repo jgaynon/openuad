@@ -40,6 +40,14 @@ public static class SeaScene
         }
 
 
+        // Smooth value noise, 0 to 1, for breaking whitecaps into patches.
+        float value_noise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+            float a = hash(i), b = hash(i + vec2(1, 0)), c = hash(i + vec2(0, 1)), d = hash(i + vec2(1, 1));
+            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
         // How far a pixel spans along a direction on the sea: stretched by the grazing angle along the line of sight.
         float footprint(vec2 dir, vec2 along, vec2 across, float pixel, float graze) {
             return pixel * length(vec2(dot(dir, along) / graze, dot(dir, across)));
@@ -66,6 +74,8 @@ public static class SeaScene
             vec2 across = vec2(-along.y, along.x);
             vec2 slope = vec2(0.0);
             float crest = 0.0;
+            // Where the longer waves' sharp crests pile up, the sea breaks into whitecaps.
+            float caps = 0.0;
             // Slope variance of waves too fine to draw roughens the surface instead, so distant water dulls rather than sparkles.
             float lost = 0.0;
             float length_m = 180.0;
@@ -80,6 +90,7 @@ public static class SeaScene
                 float fade = 1.0 - smoothstep(0.4, 1.4, k * footprint(dir, along, across, pixel, graze));
                 slope += dir * steep * cos(phase) * fade;
                 crest += max(0.0, sin(phase)) * steep * fade;
+                if (i < 5) caps += pow(max(0.0, sin(phase)), 6.0) * fade;
                 lost += steep * steep * 0.5 * (1.0 - fade);
                 length_m *= 0.68;
             }
@@ -96,11 +107,23 @@ public static class SeaScene
             }
             vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
             NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
-            ALBEDO = mix(deep_color, crest_color, clamp(crest * 1.6, 0.0, 1.0));
-            ROUGHNESS = clamp(sqrt(0.06 + lost * 2.0), 0.24, 0.34);
+            // Whitecaps: none on a calm sea, scattered patches in a moderate one, streaks everywhere in heavy weather.
+            // Patches finer than a pixel blend into a faint average sheen rather than sparkling.
+            float rough = clamp((wave_scale - 0.6) / 1.4, 0.0, 1.0);
+            // Foam streaks lie along the wind.
+            vec2 downwind = normalize(wind), crosswind = vec2(-downwind.y, downwind.x);
+            vec2 streak = vec2(dot(p, downwind) / 6.0 - TIME * 0.1, dot(p, crosswind) / 1.5);
+            float breakup = value_noise(streak) * 0.65 + value_noise(streak * 2.7 + vec2(13.0, 7.0)) * 0.35;
+            float near = 1.0 - smoothstep(0.5, 2.0, footprint(crosswind, along, across, pixel, graze) / 1.5);
+            float threshold = mix(0.62, 0.4, rough);
+            float foam = smoothstep(threshold, threshold + 0.22, clamp(caps * 0.5, 0.0, 1.0) * breakup) * near;
+            foam = (foam + (1.0 - near) * 0.04 * rough) * smoothstep(0.0, 0.15, rough) * 0.65;
+            vec3 water = mix(deep_color, crest_color, clamp(crest * 1.6, 0.0, 1.0));
+            ALBEDO = mix(water, vec3(0.72, 0.77, 0.8), clamp(foam, 0.0, 1.0) * 0.85);
+            ROUGHNESS = mix(clamp(sqrt(0.06 + lost * 2.0), 0.24, 0.34), 0.9, foam);
             METALLIC = 0.0;
             // Far water scatters the sun over a wide area; dim it so the glare does not wash out the view from above.
-            SPECULAR = 0.16 * mix(1.0, 0.35, clamp(lost * 25.0, 0.0, 1.0));
+            SPECULAR = 0.16 * mix(1.0, 0.35, clamp(lost * 25.0, 0.0, 1.0)) * (1.0 - foam);
         }
         """;
 
