@@ -61,8 +61,24 @@ internal static class ShipAssemblyTests
                 TorpedoTech.ForYear(game.Data, OutfittedDesign.YearOf(ship.Hull)), 0, stats: stats);
             True(campaignSpec.VisibilityMeters == spec.VisibilityMeters && campaignSpec.SpottingMeters == spec.SpottingMeters,
                 $"{hull.Name}: a battle spec built with the stat table carries the detection ranges");
+            True(spec.CruiseSpeedKnots >= 0.3f * spec.MaxSpeedKnots - 1e-3f && spec.CruiseSpeedKnots <= 0.9f * spec.MaxSpeedKnots + 1e-3f,
+                $"{hull.Name}: cruising speed {spec.CruiseSpeedKnots} kn lies outside 0.3..0.9 of {spec.MaxSpeedKnots} kn");
+            True(campaignSpec.CruiseSpeedKnots == spec.CruiseSpeedKnots, $"{hull.Name}: a battle spec built with the stat table carries the cruising speed");
             seen[hull.Name] = spec;
         }
+        // Controlled tables: technology's best cruising percentage times the stat effect, and no visibility stat at all.
+        var sample = game.Outfit(game.Hulls.First(h => h.Name == "bb_7_bismarck"));
+        var sampleDesign = game.Design(sample);
+        sampleDesign = sampleDesign with { Tech = sampleDesign.Tech with { Maxima = new Dictionary<string, float> { ["cruising_speed"] = 60f } } };
+        var bare = OutfittedDesign.ToBattleSpec(sample, sampleDesign, game.Catalog, TorpedoTech.ForYear(game.Data, OutfittedDesign.YearOf(sample.Hull)), 0);
+        var none = OutfittedDesign.WithDetection(bare, sample, sampleDesign, new ShipStatTable(Array.Empty<ShipStatDefinition>()));
+        True(Math.Abs(none.CruiseSpeedKnots - 0.6f * bare.MaxSpeedKnots) < 1e-3f && none.VisibilityMeters == bare.VisibilityMeters,
+            $"60% cruising technology with no stats cruises at 0.6 of top speed ({none.CruiseSpeedKnots} of {bare.MaxSpeedKnots} kn) and leaves detection alone");
+        var boosted = OutfittedDesign.WithDetection(bare, sample, sampleDesign, new ShipStatTable(new[]
+            { new ShipStatDefinition("no_part_has_this", "sum", new[] { new ShipStatEffect("cruise_speed_stat", 10f, 50f) }) }));
+        True(Math.Abs(boosted.CruiseSpeedKnots - 0.66f * bare.MaxSpeedKnots) < 1e-3f,
+            $"a +10% cruise speed stat effect lifts it to 0.66 of top speed ({boosted.CruiseSpeedKnots} kn)");
+
         // A battleship stands out further than a destroyer.
         True(seen["bb_7_bismarck"].VisibilityMeters > seen["dd_4_japan"].VisibilityMeters,
             $"battleship visibility {seen["bb_7_bismarck"].VisibilityMeters} m should exceed destroyer {seen["dd_4_japan"].VisibilityMeters} m");

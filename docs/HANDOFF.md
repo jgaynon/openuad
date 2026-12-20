@@ -67,6 +67,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | b7dca61 | The computer's divisions retreat on their own when the median of their afloat ships' health (structure damage times flooding) falls below `division_retreat_threshold`, checked at the start and every 30 s |
 | e758b6d | Ships and torpedoes move along the battle speed curve (`speed_threshold_n`, `speed_mult_n`), as the original's do: about twice their rated speed with the game's values. Guns and torpedoes aim at the moving speed, fuel throttle is rated over moving top speed, and capture replays convert recorded speeds back. With local captures the Repulse replay comparison, which failed before, now passes |
 | 7e5b9cb | The damage map draws each ship's sections on its own outline, measured from its meshes: the side profile with superstructure above the waterline and the hull below, and its plan from above |
+| (this commit) | Ships get a cruising speed from their best cruising technology and cruise-speed stat effect (0.3 to 0.9 of top speed); at or below it battle fuel burns at the original's square-root rate, and the hit-chance cruise factor uses it instead of a fixed share. Loaded campaigns rework it |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -137,6 +138,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Carry each ship's technology "add" multipliers and stat effects into battle. One change unlocks three traced rules (research repo, battle formulas §16): the cruising speed behind the below-cruising fuel rate, acceleration and deceleration, and turning (`turning`, `turning_change`, `rotation_speed` and related). The turning step still needs its wanted-turn scaling read; acceleration needs a decision about the original's wave term, which follows wall-clock time.
+1. Carry the remaining technology "add" multipliers and stat effects into battle (cruising speed now does it for one rule). Next come acceleration and deceleration, and turning (`turning`, `turning_change`, `rotation_speed` and related), both traced in the research repo's battle formulas §16. The turning step still needs its wanted-turn scaling read, and acceleration needs a decision about the original's wave term, which follows wall-clock time.
 2. Module damage: the original damages modules (rudder, engines and others) in hit sections, and a damaged rudder makes turns build five times slower. OpenUAD only models the conning tower and fire control.
 3. The leave-battle rule: the original lets the player leave once no living enemy is both visible and in gun range, after 30 minutes unless the player has already won (partly read; battle formulas §15). OpenUAD ends a battle after a stalemate instead.

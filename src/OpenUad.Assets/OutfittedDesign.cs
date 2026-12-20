@@ -132,13 +132,18 @@ public static class OutfittedDesign
 
     /// <summary>
     /// The battle ship with how far it is seen and sees, from the stats its hull and every fitted part carry.
-    /// Unchanged when the stat table has no visibility stat.
+    /// Also sets its cruising speed from its technology and stats. Detection is unchanged when the stat table has no visibility stat.
     /// </summary>
     public static BattleShipSpec WithDetection(BattleShipSpec spec, OutfittedShip ship, ShipBlueprint design, ShipStatTable stats)
     {
-        if (!stats.Has("vis")) return spec;
         var parts = new List<IReadOnlyDictionary<string, float>>(ship.Fittings.Count + 1) { ship.Hull.Stats };
         foreach (var fitting in ship.Fittings) parts.Add(fitting.Part.Stats);
+        spec = spec with
+        {
+            CruiseSpeedKnots = BattleShipSpec.CruiseKnots(spec.MaxSpeedKnots, design.Tech.Maxima.GetValueOrDefault("cruising_speed"),
+                stats.Effect("cruise_speed_stat", stat => stats.Total(stat, parts, design.Tech.StatPercents), HullShape.Neutral(ship.Hull))),
+        };
+        if (!stats.Has("vis")) return spec;
         return spec with
         {
             VisibilityMeters = stats.Visibility(parts, design.TargetDisplacementTons, ship.Hull.TonnageMin, ship.Hull.TonnageMax,

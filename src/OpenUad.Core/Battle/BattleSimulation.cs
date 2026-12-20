@@ -317,9 +317,13 @@ public sealed class BattleSimulation
     {
         float sizeRatio = (ship.Spec.Tonnage + 5000f) / 25000f;
         float full = MathF.Pow(sizeRatio, 0.25f) * _rules.Param("fuel_battle_max_throttle_mod", 0.5f);
-        // The rated speed asked for over the top speed the ship moves at, so full speed is under full throttle.
-        float top = _rules.MovingSpeed(ship.Spec.MaxSpeedKnots * Angles.KnotsToMps) / Angles.KnotsToMps;
-        float throttle = top > 0f ? ship.OrderedSpeedKnots / top : 0f;
+        // The rated speed asked for over the top speed the ship moves at, so full speed is under full throttle. At or below
+        // a known cruising speed the square root of the speed in m/s takes its place, so cruising burns far less.
+        float topMps = _rules.MovingSpeed(ship.Spec.MaxSpeedKnots * Angles.KnotsToMps);
+        float wanted = ship.OrderedSpeedKnots;
+        float throttle = !(topMps > 0f) ? 0f
+            : ship.Spec.CruiseSpeedKnots > 0f && wanted <= ship.Spec.CruiseSpeedKnots ? MathF.Sqrt(MathF.Max(0f, wanted * Angles.KnotsToMps)) / topMps
+            : wanted * Angles.KnotsToMps / topMps;
         return float.IsFinite(throttle) ? Lerp(0f, full, throttle) : 0f;
     }
 

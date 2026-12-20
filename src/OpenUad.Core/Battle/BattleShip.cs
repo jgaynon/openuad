@@ -80,8 +80,19 @@ public sealed record BattleShipSpec(
     public float SmokeDurationMod { get; init; } = 1f;
     /// <summary>Technology's multiplier on how long the side waits after this ship's smoke screen before laying another.</summary>
     public float SmokeCooldownMod { get; init; } = 1f;
-    /// <summary>Cruising speed in knots. Zero uses the simulation's standard fraction of top speed.</summary>
+    /// <summary>Cruising speed in knots. Zero (unknown) uses the simulation's standard fraction of top speed.</summary>
     public float CruiseSpeedKnots { get; init; }
+
+    /// <summary>
+    /// A ship's cruising speed: its top speed times its best <c>cruising_speed</c> technology percentage and its
+    /// <c>cruise_speed_stat</c> stat effect, held between 0.3 and 0.9 of top speed.
+    /// </summary>
+    public static float CruiseKnots(float maxKnots, float cruisingTechPercent, float statEffect)
+    {
+        if (!(maxKnots > 0f) || !float.IsFinite(maxKnots)) return 0f;
+        float cruise = maxKnots * 0.01f * cruisingTechPercent * statEffect;
+        return Math.Clamp(float.IsFinite(cruise) ? cruise : 0f, 0.3f * maxKnots, 0.9f * maxKnots);
+    }
     /// <summary>Longitudinal position in metres from amidships. Null means that the module has no hit location.</summary>
     public float? ConningTowerZ { get; init; }
     /// <inheritdoc cref="ConningTowerZ"/>

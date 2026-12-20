@@ -264,6 +264,27 @@ internal static class FleetBattleTests
         for (int i = 0; i < 12; i++) odd.NextTick();
         Assert(nan.FuelBurned == 0f, "an unset order burns none");
 
+        // At or below a known cruising speed the burn follows the square root of the speed in m/s over the moving top speed.
+        Close(BattleShipSpec.CruiseKnots(30f, 0f, 1f), 9f, 1e-4, "with no technology a ship cruises at 0.3 of top speed");
+        Close(BattleShipSpec.CruiseKnots(30f, 70f, 1f), 21f, 1e-4, "70% cruising technology");
+        Close(BattleShipSpec.CruiseKnots(30f, 100f, 1.2f), 27f, 1e-4, "never above 0.9 of top speed");
+        Close(BattleShipSpec.CruiseKnots(30f, 70f, float.NaN), 9f, 1e-4, "an unreadable stat effect falls back to the floor");
+        Assert(BattleShipSpec.CruiseKnots(-10f, 70f, 1f) == 0f && BattleShipSpec.CruiseKnots(float.NaN, 70f, 1f) == 0f,
+            "a ship with no usable top speed has no cruising speed");
+        var cruising = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
+        var spec = Ship("Slow", 0, 12f, 1f, 2f).Spec with { CruiseSpeedKnots = 14f };
+        var slow = cruising.AddShip(spec, 0f, 0f, 0f, 0f);
+        var fast = cruising.AddShip(spec, 1000f, 0f, 0f, 0f);
+        cruising.AddShip(Ship("Far", 1, 12f, 1f, 2f).Spec, 0f, 30000f, 0f, 0f);
+        slow.OrderedSpeedKnots = 9f;
+        fast.OrderedSpeedKnots = 16f;
+        float top = MathF.Pow((30000f + 5000f) / 25000f, 0.25f) * 0.5f;
+        const float K = Angles.KnotsToMps;
+        Close(cruising.BattleFuelRate(slow), top * MathF.Sqrt(9f * K) / (spec.MaxSpeedKnots * K), 1e-5, "below cruising: sqrt of the speed over top speed");
+        Close(cruising.BattleFuelRate(fast), top * 16f / spec.MaxSpeedKnots, 1e-5, "above cruising: speed over top speed");
+        slow.OrderedSpeedKnots = 14f;
+        Close(cruising.BattleFuelRate(slow), top * MathF.Sqrt(14f * K) / (spec.MaxSpeedKnots * K), 1e-5, "at cruising speed the lower branch applies");
+
         // The campaign takes the burn off the ships that fought, by their own or their saved range.
         var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
         var player = new NationState("a", "A", true, 0, 0);
