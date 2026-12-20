@@ -89,7 +89,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 89d09bb | Constructor Overview panel: the design's figures (displacement, cost, build time, speed, engine, armour, crew, weights, design issues) move from the left column into a panel over the right of the view, names in white and values in light blue as in the original |
 | 43b9ea9 | Constructor Sections panel: under the Overview, the design's thirty sections on its measured side and deck outlines, as the battle damage map draws them; both maps now outline each section |
 | 81686d8 | Constructor Designs panel: the player's designs (one entry per plan among ships afloat and on order, with a count) over the top left of the view; choosing one loads its hull, tonnage, speed, armour and characteristics. `--load-design N` loads one at launch |
-| (this commit) | Constructor Crew Info: the Overview panel shows the design's complement, its training level (a new design starts at the least trained level in `crewTrainingLevels`) and that level's accuracy, aiming, reload and damage-control changes |
+| 58ad429 | Constructor Crew Info: the Overview panel shows the design's complement, its training level (a new design starts at the least trained level in `crewTrainingLevels`) and that level's accuracy, aiming, reload and damage-control changes |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
