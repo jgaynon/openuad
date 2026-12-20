@@ -15,6 +15,9 @@ public static class Dockyard
     private static readonly Color Roof = new(0.25f, 0.27f, 0.29f);
     private static readonly Color Steel = new(0.22f, 0.23f, 0.24f);
     private static readonly Color Timber = new(0.45f, 0.36f, 0.25f);
+    private static readonly Color Coping = new(0.46f, 0.44f, 0.4f);
+    private static readonly Color Joint = new(0.16f, 0.16f, 0.15f);
+    private static readonly Color Tank = new(0.3f, 0.32f, 0.31f);
 
     /// <summary>Adds a basin around a ship of <paramref name="length"/> by <paramref name="beam"/> metres, centred on the origin.</summary>
     public static Node3D Build(float length, float beam)
@@ -27,6 +30,14 @@ public static class Dockyard
         {
             Box(root, new Vector3(quayDepth, quayTop + 6f, span), new Vector3(side * (halfWater + quayDepth / 2f), quayTop / 2f - 3f, 0f), Stone);
             Box(root, new Vector3(quayDepth - 1f, 0.2f, span - 1f), new Vector3(side * (halfWater + quayDepth / 2f), quayTop + 0.1f, 0f), Paving);
+            // A coping of lighter stone along the edge, and expansion joints across the paving.
+            Box(root, new Vector3(2f, 0.3f, span - 1f), new Vector3(side * (halfWater + 1f), quayTop + 0.15f, 0f), Coping);
+            for (float z = -span / 2f + 12f; z < span / 2f; z += 12f)
+                Box(root, new Vector3(quayDepth - 3f, 0.22f, 0.25f), new Vector3(side * (halfWater + 2f + (quayDepth - 3f) / 2f), quayTop + 0.12f, z), Joint);
+            // A pair of rail tracks runs the length of the quay.
+            foreach (float track in new[] { 9f, 14f })
+                foreach (float rail in new[] { -0.75f, 0.75f })
+                    Box(root, new Vector3(0.15f, 0.3f, span - 2f), new Vector3(side * (halfWater + track + rail), quayTop + 0.25f, 0f), Steel);
             // Bollards along the edge.
             for (float z = -span / 2f + 8f; z < span / 2f - 4f; z += 18f)
                 Box(root, new Vector3(0.8f, 0.9f, 0.8f), new Vector3(side * (halfWater + 1.5f), quayTop + 0.6f, z), Steel);
@@ -64,6 +75,14 @@ public static class Dockyard
         float near = -(halfWater + 8f);
         for (int i = 0; i < 4; i++)
             Box(root, new Vector3(4f, 1.2f + (i % 2), 6f), new Vector3(near - 4f - 6f * (i / 2), quayTop + 0.6f, length * 0.25f + 8f * (i % 2)), Timber);
+        // Two storage tanks on the near quay, towards the stern.
+        for (int i = 0; i < 2; i++)
+            root.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 5f, BottomRadius = 5f, Height = 9f },
+                Position = new Vector3(near - 18f, quayTop + 4.5f, -length * 0.2f - 12f * i),
+                MaterialOverride = Material(Tank),
+            });
         return root;
     }
 

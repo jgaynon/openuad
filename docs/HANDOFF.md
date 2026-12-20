@@ -83,6 +83,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 59a814f | Name plate status icons: a red rudder wheel, a flame and waves over the bars while the rudder is jammed, a section burns or a section floods, left-aligned as in the original (drawn in code, no assets) |
 | f63f18b | Whitecaps on the battle sea: wind-aligned foam streaks where the longer waves' crests meet, none on a calm sea, scattered in a moderate one and widespread in heavy weather; foam finer than a pixel fades to a faint sheen |
 | 6544540 | Campaign battle types: each wartime meeting draws a battle or ambush type from `battleTypeEx` by weight (up to 60 draws, as in the original), which decides each side's ship types and counts and the starting range; a meeting no type fits is not fought. Fleets now start exactly the given range apart (they started range × √2 apart on a diagonal) |
+| (this commit) | Constructor basin: the shipyard water is sheltered (low ripples, no whitecaps), and the quays gain a stone coping, paving joints, rail tracks and storage tanks |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -114,6 +115,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `battle-acceleration.png`: a campaign battle 20 s in, ships at 15 kn after gathering speed.
 - `battle-leave.png`: the Leave battle button in a campaign battle.
 - `openuad-status-icons.png` against `vanilla-battle.png`: fire and flooding icons over a damaged ship's bars.
+- `openuad-constructor-basin.png` against `vanilla-constructor3d-small.png`: the calm basin and the detailed quay.
 - `battle-campaign-type.png`: a campaign battle with its drawn type (battle medium) in the status lines.
 - `battle-whitecaps-light.png`, `battle-whitecaps-average.png`, `battle-whitecaps-very_heavy.png` against `vanilla-battle.png`: whitecaps by sea state.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
@@ -171,6 +173,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Constructor parity: compare the 3D constructor against `vanilla-constructor3d.png` and fix the biggest difference.
-2. Random AI personalities: the original's non-historical option gives each computer nation a random personality among those marked random; offer it as a new-campaign choice.
-3. More battle types: convoys (merchant ships to protect or sink) and the objectives (`sink_tonnage`, `protect`, `kill`) that decide who wins a typed battle.
+1. Random AI personalities: the original's non-historical option gives each computer nation a random personality among those marked random; offer it as a new-campaign choice.
+2. More battle types: convoys (merchant ships to protect or sink) and the objectives (`sink_tonnage`, `protect`, `kill`) that decide who wins a typed battle.
+3. Constructor panels: vanilla's constructor keeps a designs list, an overview, a sections view and crew info beside the ship; OpenUAD's has one column of sliders and text.

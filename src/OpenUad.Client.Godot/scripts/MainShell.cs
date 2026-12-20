@@ -705,7 +705,8 @@ public partial class MainShell : Control
         viewStack.AddChild(_designHeader);
         split.AddChild(viewStack);
 
-        SeaScene.AddTo(vp, 20000f, 900f);
+        // The shipyard basin is sheltered: low ripples and no whitecaps, as in the original's dock.
+        SeaScene.AddTo(vp, 20000f, 900f).SetLook(new SeaScene.Look(Waves: 0.3f));
         _previewCamera = new Camera3D { Position = new Vector3(22, 9, 14), Far = 8000f };
         vp.AddChild(_previewCamera);
 
