@@ -1386,23 +1386,53 @@ internal static class BattleTests
         float Pace(float moving) => 5f + (0.0575f - 5f) * Math.Clamp(moving / 19f, 0f, 1f);
         void At(float share) => ship.SpeedKnots = share * top / Angles.KnotsToMps;
 
-        Close(sim.Acceleration(ship), 5f * BattleSimulation.AccelerationWave * 2f * 1.5f * accBase,
+        Close(sim.Acceleration(ship), 5f * sim.AccelerationWave * 2f * 1.5f * accBase,
             msg: "from a standstill: full pace, the low-speed band (mod x acceleration stat) and the base");
-        Close(BattleSimulation.AccelerationWave, (0.013 + 4.0) / 2.0, msg: "the calm wave's average");
-        Close(BattleSimulation.DecelerationWave, (1.46 + 0.03) / 2.0, msg: "the calm deceleration wave's average");
+        Close(sim.AccelerationWave, (0.013 + 4.0) / 2.0, msg: "the calm wave's average");
+        Close(sim.DecelerationWave, (1.46 + 0.03) / 2.0, msg: "the calm deceleration wave's average");
+        // The sea's wave class sets the wave power (the lower edge of its band, 0 when calm), which sets the wave's rate.
+        foreach (var (waveClass, power) in new[] { (0, 0f), (1, 4f), (2, 6f), (3, 8f), (4, 10f), (5, 12f), (9, 12f), (-3, 0f) })
+        {
+            var conditions = new BattleConditions { WaveClass = waveClass };
+            Close(conditions.WavePower, power, msg: $"wave class {waveClass} has wave power {power}");
+            var sea = new BattleSimulation(rules, 1ul, conditions);
+            float waveRate = 2f + 11f * power / 12f;
+            Close(sea.AccelerationWave, (0.013f + 8f / waveRate) / 2f, msg: $"wave class {waveClass}: acceleration's wave averages at rate {waveRate}");
+            Close(sea.DecelerationWave, (1.46f + 0.015f * waveRate) / 2f, msg: $"wave class {waveClass}: deceleration's too");
+        }
+        Assert(BattleSimulation.WaveRate(float.NaN) == 2f && BattleSimulation.WaveRate(99f) == 13f && BattleSimulation.WaveRate(float.PositiveInfinity) == 13f,
+            "bad wave powers fall back to calm, and huge ones to the roughest");
+        var seaNames = new[] { ("none", 0), ("very_light", 1), ("light", 2), ("average", 3), ("heavy", 4), ("very_heavy", 5) };
+        var options = new BattleConditionOptions(seaNames.Select(c => new BattleConditionOption("waves", $"waves_{c.Item1}", c.Item1, c.Item1, 0f)));
+        foreach (var (sub, index) in seaNames)
+            Assert(BattleConditionOptions.Conditions(null, null, null, options.Find("waves", sub)).WaveClass == index, $"the {sub} sea is wave class {index}");
+        // The sea reaches the ship's actual rates: rough water slows gathering speed and quickens losing it.
+        var calmSea = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var roughSea = new BattleSimulation(rules, 1ul, new BattleConditions { WaveClass = 5 }) { AutoOrders = false };
+        var calmShip = calmSea.AddShip(spec, 0f, 0f, 0f, 5f);
+        var roughShip = roughSea.AddShip(spec, 0f, 0f, 0f, 5f);
+        Close(roughSea.Acceleration(roughShip) / calmSea.Acceleration(calmShip), roughSea.AccelerationWave / ((0.013 + 4.0) / 2.0),
+            msg: "acceleration scales with the sea's wave average");
+        Close(roughSea.Deceleration(roughShip) / calmSea.Deceleration(calmShip), roughSea.DecelerationWave / ((1.46 + 0.03) / 2.0),
+            msg: "and deceleration with its own");
+        Assert(roughSea.Acceleration(roughShip) < calmSea.Acceleration(calmShip) && roughSea.Deceleration(roughShip) > calmSea.Deceleration(calmShip),
+            "fixture: the rough sea changes both");
+        Assert(BattleConditionOptions.Conditions(null, null, null, null).WaveClass == 0
+            && BattleConditionOptions.Conditions(null, null, null, new BattleConditionOption("waves", "x", "tsunami", "x", 0f)).WaveClass == 0,
+            "no sea, or an unknown one, is calm");
         At(0.3f);
         Close(sim.SpeedShare(ship), 0.3, msg: "the speed share is rated over moving top speed");
-        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * BattleSimulation.AccelerationWave * 0.5f * 2f * accBase,
+        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * sim.AccelerationWave * 0.5f * 2f * accBase,
             msg: "the middle band is half the top-acceleration stat");
         At(0.8f);
-        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * BattleSimulation.AccelerationWave * 2f * accBase,
+        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * sim.AccelerationWave * 2f * accBase,
             msg: "the top band is the top-acceleration stat");
-        Close(sim.Deceleration(ship), (1f - 0.75f * 0.64f) * BattleSimulation.DecelerationWave * decBase,
+        Close(sim.Deceleration(ship), (1f - 0.75f * 0.64f) * sim.DecelerationWave * decBase,
             msg: "deceleration falls with the square of the speed share");
         At(0.1f);
-        Close(sim.Deceleration(ship), (1f - 0.75f * 0.01f) * BattleSimulation.DecelerationWave * decBase, msg: "and is near full when slow");
+        Close(sim.Deceleration(ship), (1f - 0.75f * 0.01f) * sim.DecelerationWave * decBase, msg: "and is near full when slow");
         Assert(sim.MovingMps(ship) is > 1f and < 18f, "fixture: slow enough that the pace has not bottomed out");
-        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * BattleSimulation.AccelerationWave * 2f * 1.5f * accBase,
+        Close(sim.Acceleration(ship), Pace(sim.MovingMps(ship)) * sim.AccelerationWave * 2f * 1.5f * accBase,
             msg: "the pace falls from 5 toward 0.0575 as the moving speed nears 19 m/s");
 
         // A tick moves the moving speed by the rate times the tick, up or down, and lands exactly on the order.

@@ -74,6 +74,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 5c1ffa3 | Ships gather and lose speed at the original's acceleration and deceleration: fast from a standstill and slow near 19 m/s, larger for small ships, scaled by acceleration technology and stats in low, middle and top speed bands, and changed by flooding. Loaded campaigns rework every derived ship value (turning was missed before) |
 | d73bdb6 | Hits knock out the rudder (turns build five times slower) and the three engine rooms (each slows the ship) at the original's gun and torpedo module chances, and crews repair them every ten seconds unless the section is wrecked or flooded. The speed limit now follows the original's damage rule: engines, structure damage and flooding (eased by bulkheads) each slow the ship, capped alone and together. The battle panel lists knocked-out modules |
 | f239367 | The engine rooms sit around each hull's engine room, midway between the end funnels inside the citadel, as in the original, and a magazine detonation can knock out the module low in its part of the hull |
+| (this commit) | The chosen sea state sets how fast ships' acceleration swings, through the original's wave power (calm 0, then 4 to 12 by wave class), so ships gather speed more slowly in rough seas. Campaign battles have no weather yet and stay calm |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -112,7 +113,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Decisions
 
 - The three engine rooms are centred on the midpoint of the end funnels, clamped into the citadel and kept clear of the rudder and the bow; the original's span of two or three sections from its own funnel measure is not copied. A hull with no funnels keeps the original's default fourth to sixth sections. Module rolls happen on the hit section only; a detonation rolls for the module in the lowest row of its magazine's section.
-- Acceleration and deceleration replace the original's wave, a sine of wall-clock time, with its average in calm weather (rate 2), so battles stay deterministic. With the game's tables, every acceleration in the positions capture falls inside the calm wave's range (0.013 to 4), and one reaches its top, which rules out rougher weather there. The rate is worked out every tick rather than every 3.5 s.
+- Acceleration and deceleration replace the original's wave, a sine of wall-clock time, with its average at the battle's wave power, so battles stay deterministic. A wave class takes the lower edge of its wave power band (calm takes 0, which the capture needs). With the game's tables, every acceleration in the positions capture falls inside the calm wave's range (0.013 to 4), and one reaches its top, which rules out rougher weather there. The rate is worked out every tick rather than every 3.5 s.
 - Test hulls carry a turning value of 2.5 (real hulls measure 1.2 to 7.7); a separate test keeps neutral turning and gives it longer to close on station. The manual-helm test allows the slow final approach the original's rudder gives.
 - Ships keep their rated speed for turning and hit chance; motion, aiming and acceleration use the moving speed, as the original does. A curve pair with a non-positive multiplier is ignored so the curve can always be undone.
 - Radar has no detection effect. The evidence shows it only drives the UI radar ring and campaign mission weighting.
@@ -150,6 +151,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Weather in acceleration (in progress): tie the averaged acceleration wave to the chosen sea state through the original's wave power.
-2. The computer's side-wide retreat: it compares fleet strength estimates and AI personality values that are not yet recovered (see Blockers).
+1. Weather for campaign battles: campaign battles pass no conditions, so they are always calm and clear; roll or carry the original's battle weather.
+2. The computer's side-wide retreat: the decision rule is now traced (battle formulas §18: own power below `general_retreat_threshold` times the enemy's, scaled by personality over offense); the power estimate's firepower and damage-estimation terms and the offense value still need reading before it can be implemented.
 3. Graphics parity: compare the battle, constructor and campaign map against vanilla screenshots again and fix the biggest remaining difference.

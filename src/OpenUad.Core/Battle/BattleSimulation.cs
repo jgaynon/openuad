@@ -40,6 +40,9 @@ public sealed class BattleSimulation
         _guardRandom = new BattleRandom(seed ^ 0xD1B54A32D192ED03ul);
         _environmentAccuracy = conditions?.Accuracy ?? 1f;
         _detection = conditions?.Detection ?? 1f;
+        float rate = WaveRate(conditions?.WavePower ?? 0f);
+        AccelerationWave = (0.013f + 8f / rate) / 2f;
+        DecelerationWave = (1.46f + 0.015f * rate) / 2f;
     }
 
     private readonly float _detection;
@@ -1041,10 +1044,13 @@ public sealed class BattleSimulation
     internal float TurnSpeedFactor(BattleShip ship) => Math.Clamp(MovingMps(ship) / (10.8033f * SizeRatio(ship)), -1f, 1f);
 
     // The original's acceleration and deceleration also swing with a sine of wall-clock time, whose rate rises with a
-    // weather value. OpenUAD takes the sine's average in calm weather (rate 2), so a battle replays the same:
-    // acceleration's wave runs 0.013 to 8 / 2, deceleration's 1.46 to 0.015 × 2.
-    internal const float AccelerationWave = (0.013f + 8f / 2f) / 2f;
-    internal const float DecelerationWave = (1.46f + 0.015f * 2f) / 2f;
+    // wave power. OpenUAD takes the sine's average at the battle's wave power, so a battle replays the same:
+    // acceleration's wave runs 0.013 to 8 / rate, deceleration's 1.46 to 0.015 × rate.
+    internal float AccelerationWave { get; }
+    internal float DecelerationWave { get; }
+
+    /// <summary>The wave's rate for a wave power of 0 to 12: 2 in a calm sea, rising to 13.</summary>
+    internal static float WaveRate(float wavePower) => 1f + 11f * Math.Clamp(float.IsNaN(wavePower) ? 0f : wavePower, 0f, 12f) / 12f + 1f;
 
     /// <summary>The rated speed over the top speed the ship moves at, from 0 to 1.</summary>
     internal float SpeedShare(BattleShip ship)

@@ -73,5 +73,13 @@ public sealed class BattleConditionOptions
         {
             DetectionPercent = (daytime?.DetectionPercent ?? 0f) + (weather?.DetectionPercent ?? 0f) +
                 (wind?.DetectionPercent ?? 0f) + (waves?.DetectionPercent ?? 0f),
+            WaveClass = WaveClassOf(waves),
         };
+
+    /// <summary>The sea states from calm to very rough, by the waves rows' sub-names.</summary>
+    public static readonly IReadOnlyList<string> WaveClasses = new[] { "none", "very_light", "light", "average", "heavy", "very_heavy" };
+
+    /// <summary>The wave class of a waves option; calm when none is chosen or the sub-name is unknown.</summary>
+    public static int WaveClassOf(BattleConditionOption? waves) =>
+        waves is null ? 0 : Math.Max(0, WaveClasses.ToList().FindIndex(c => string.Equals(c, waves.SubName, StringComparison.OrdinalIgnoreCase)));
 }
