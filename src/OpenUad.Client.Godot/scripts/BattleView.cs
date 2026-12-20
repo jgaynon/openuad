@@ -76,6 +76,7 @@ public sealed partial class BattleView : HSplitContainer
         public required Node3D[] Smoke { get; init; }
         public required GpuParticles3D ScreenSmoke { get; init; }
         public required MeshInstance3D Wake { get; init; }
+        public ShipProfile? Profile { get; init; }
         public required GpuParticles3D BowWave { get; init; }
         public required float BowZ { get; init; }
         public float Travelled { get; set; }
@@ -472,6 +473,8 @@ public sealed partial class BattleView : HSplitContainer
     {
         var node = _renderer.Build(outfit, out var fittings);
         _world.AddChild(node);
+        // Measured before the effects are added, so only the ship's own meshes shape the damage panel's outline.
+        var profile = ShipProfile.Measure(node);
         var nodes = fittings.ToDictionary(f => f.Fitting, f => f.Node, ReferenceEqualityComparer.Instance as IEqualityComparer<ShipFitting>);
         float beam = ship.Spec.Beam;
         // Applied before the effects are added, so only the ship's own meshes carry soot.
@@ -530,7 +533,7 @@ public sealed partial class BattleView : HSplitContainer
         var barrels = gunNodes.Select(g => g.FindChildren("*", nameof(MeshInstance3D), true, false).OfType<MeshInstance3D>()
             .Where(m => m.HasMeta(ShipRenderer.PieceMeta) && m.GetMeta(ShipRenderer.PieceMeta).AsString().Contains("barrel", StringComparison.OrdinalIgnoreCase))
             .Select(m => ((Node3D)m, m.Transform)).ToArray()).ToArray();
-        var visual = new ShipVisual { Barrels = barrels, Elevation = new float[gunNodes.Length], WantedElevation = new float[gunNodes.Length], FiredAt = Enumerable.Repeat(float.NegativeInfinity, gunNodes.Length).ToArray(), RecoilMeters = new float[gunNodes.Length], Recoiling = new bool[gunNodes.Length], GunRing = gunRing, TorpedoRing = torpedoRing, Ship = ship, Node = node, Guns = gunNodes, Fires = fires, Burning = new bool[fires.Length], Scorch = scorch, ScorchLevels = new float[10], GunWrecked = new bool[ship.Guns.Count], Smoke = smoke, ScreenSmoke = screenSmoke, Wake = wake, SternZ = outfit.HullModel.Min.Z + 2f, BowWave = bowWave, BowZ = outfit.HullModel.Max.Z - beam * 0.4f, Label = label };
+        var visual = new ShipVisual { Barrels = barrels, Elevation = new float[gunNodes.Length], WantedElevation = new float[gunNodes.Length], FiredAt = Enumerable.Repeat(float.NegativeInfinity, gunNodes.Length).ToArray(), RecoilMeters = new float[gunNodes.Length], Recoiling = new bool[gunNodes.Length], GunRing = gunRing, TorpedoRing = torpedoRing, Ship = ship, Node = node, Guns = gunNodes, Fires = fires, Burning = new bool[fires.Length], Scorch = scorch, ScorchLevels = new float[10], GunWrecked = new bool[ship.Guns.Count], Smoke = smoke, ScreenSmoke = screenSmoke, Wake = wake, Profile = profile, SternZ = outfit.HullModel.Min.Z + 2f, BowWave = bowWave, BowZ = outfit.HullModel.Max.Z - beam * 0.4f, Label = label };
         visual.FromPosition = visual.ToPosition = Place(ship.X, 0f, ship.Z);
         visual.FromHeading = visual.ToHeading = ship.Heading;
         _ships.Add(visual);
@@ -1223,7 +1226,8 @@ public sealed partial class BattleView : HSplitContainer
     private void UpdateStatus()
     {
         SyncOrders();
-        _sectionMap.Ship = Commanded() ?? _sim?.Ships.FirstOrDefault(s => s.Spec.Side == 0);
+        var mapped = Commanded() ?? _sim?.Ships.FirstOrDefault(s => s.Spec.Side == 0);
+        _sectionMap.Show(mapped, _ships.FirstOrDefault(v => v.Ship == mapped)?.Profile);
         _gunCards.Ship = Commanded();
         if (_sim is null || _ships.Count < 2)
         {
