@@ -75,7 +75,7 @@ public sealed class BattleSimulation
 
     /// <summary>
     /// Splits <paramref name="ship"/> off into a division of its own, which keeps its old division's smoke screen and
-    /// screen or scout order. Returns null when the ship is sunk or already alone.
+    /// follow, screen or scout order. Returns null when the ship is sunk or already alone.
     /// </summary>
     public BattleDivision? SplitOff(BattleShip ship)
     {
@@ -94,7 +94,8 @@ public sealed class BattleSimulation
         bool laying = old.SmokeLayers.Contains(ship);
         Transfer(ship, division);
         if (laying && division.SmokeActive) division.SmokeLayers.Add(ship);
-        if (old.Guards is { } guarded) Guard(division, guarded, old.Scouting);
+        if (old.FollowTarget is { } followed) FollowShip(division, followed);
+        else if (old.Guards is { } guarded) Guard(division, guarded, old.Scouting);
         return division;
     }
 
@@ -305,6 +306,8 @@ public sealed class BattleSimulation
                 if (!ship.IsSunk) recordedMotion(ship, Time);
         }
         UpdateSmoke();
+        // Orders on sunk ships end even once the battle is decided, so the final state holds none.
+        ReleaseLostGuards();
         if (Winner is not null)
         {
             if (recordedMotion is null)
@@ -313,7 +316,6 @@ public sealed class BattleSimulation
         }
         // A replay drives positions from its recording, so its guards are not moved onto their stations.
         if (_tick == 1) AssignGuards(place: recordedMotion is null);
-        ReleaseLostGuards();
         if (_tick == 1 || _tick % TicksPerDetection == 0) Detect();
         foreach (var division in _divisions)
             if (division.Guards is not null && division.Leader is { } guardLeader) UpdateGuardTarget(division, guardLeader);
@@ -328,6 +330,7 @@ public sealed class BattleSimulation
                 {
                     if (ship.Division.Ahead(ship) is { } ahead) Follow(ship, ahead);
                     else if (GuardStation(ship.Division) is { } station) KeepGuardStation(ship, station);
+                    else if (FollowStation(ship.Division, NearestTo(ship)) is { } place) KeepGuardStation(ship, place);
                     else
                     {
                         Steer(ship, ship.Target ?? NearestEnemy(ship));
@@ -493,8 +496,8 @@ public sealed class BattleSimulation
         }).ThenBy(bearing => bearing).ToArray();
 
     // At the start each division that is not of battleships or battlecruisers may follow the flagship's division, or
-    // else screen it, or else scout ahead of it, each at its own chance. A division following it keeps its own course,
-    // as before.
+    // else screen it, or else scout ahead of it, each at its own chance. A division following it falls in behind its
+    // last ship.
     private void AssignGuards(bool place)
     {
         foreach (var division in _divisions)
@@ -502,7 +505,12 @@ public sealed class BattleSimulation
             if (division.Type is "bb" or "bc" || division.Guards is not null) continue;
             var flagship = _divisions.FirstOrDefault(d => d.Side == division.Side && d.Ships.Any(s => s.Spec.IsFlagship && !s.IsSunk));
             if (flagship is null || flagship == division) continue;
-            if (_guardRandom.Chance(_rules.Param("initial_follow", 25f))) continue;
+            if (_guardRandom.Chance(_rules.Param("initial_follow", 25f)))
+            {
+                if (flagship.Ships.LastOrDefault(s => !s.IsSunk) is { } last && FollowShip(division, last))
+                    PlaceOnFollowStation(division, place);
+                continue;
+            }
             bool screen = _guardRandom.Chance(_rules.Param("initial_screen", 65f));
             if (!screen && !_guardRandom.Chance(_rules.Param("initial_scout", 35f))) continue;
             Guard(division, flagship, scouting: !screen);
@@ -514,10 +522,29 @@ public sealed class BattleSimulation
     // division on their stations behind it.
     private void PlaceOnGuardStation(BattleDivision division)
     {
-        if (GuardStation(division) is not { } station || division.Leader is not { } leader) return;
-        leader.X = station.X;
-        leader.Z = station.Z;
-        leader.Heading = leader.OrderedHeading = station.Guide.Heading;
+        if (GuardStation(division) is not { } station) return;
+        PlaceDivision(division, station.X, station.Z, station.Guide.Heading);
+    }
+
+    // At the start a following division's leader is put on a bearing astern of the ship it follows picked at random,
+    // facing about the course of that ship's division leader, and the rest of the division on their stations behind it.
+    // A replay makes the same draws but leaves the ships where its recording puts them.
+    private void PlaceOnFollowStation(BattleDivision division, bool place)
+    {
+        if (division.FollowTarget?.Division.Leader is not { } guide ||
+            FollowStation(division, places => _guardRandom.Index(places.Count)) is not { } station) return;
+        var (fx, fz) = Angles.Forward(guide.Heading);
+        float radius = MathF.Sqrt(_guardRandom.NextFloat()), turn = _guardRandom.Range(0f, 2f * MathF.PI);
+        float heading = Angles.Wrap360(Angles.Bearing(fx + 0.1f * radius * MathF.Sin(turn), fz + 0.1f * radius * MathF.Cos(turn)));
+        if (place) PlaceDivision(division, station.X, station.Z, heading);
+    }
+
+    private void PlaceDivision(BattleDivision division, float x, float z, float heading)
+    {
+        if (division.Leader is not { } leader) return;
+        leader.X = x;
+        leader.Z = z;
+        leader.Heading = leader.OrderedHeading = heading;
         foreach (var ship in division.Ships)
         {
             if (ship.IsSunk || ship == leader || division.Ahead(ship) is not { } ahead) continue;
@@ -529,6 +556,9 @@ public sealed class BattleSimulation
     /// <summary>Orders <paramref name="division"/> to screen or scout for <paramref name="guarded"/>, or to sail on its own when null.</summary>
     public void Guard(BattleDivision division, BattleDivision? guarded, bool scouting = false)
     {
+        if (guarded is not null && _divisions.Contains(division) && _divisions.Contains(guarded) && guarded != division &&
+            guarded.Side == division.Side)
+            StopFollowing(division);
         if (division.Guards is { } old)
         {
             old.TakenGuardSlots.Remove(division.GuardSlot);
@@ -550,11 +580,94 @@ public sealed class BattleSimulation
         division.GuardOffset = (radius * MathF.Sin(angle), radius * MathF.Cos(angle));
     }
 
-    // A guard with no ship afloat, or whose guarded division has none, gives up its slot, whoever is steering.
+    // A guard with no ship afloat, or whose guarded division has none, gives up its slot, whoever is steering; a
+    // division with none afloat, or whose followed ship is sunk, stops following.
     private void ReleaseLostGuards()
     {
         foreach (var division in _divisions)
+        {
             if (division.Guards is { } guarded && (division.Leader is null || guarded.Leader is null)) Guard(division, null);
+            if (division.FollowTarget is { } target && (division.Leader is null || target.IsSunk || FollowsItself(division)))
+                StopFollowing(division);
+        }
+    }
+
+    // Bearings from dead astern a following leader may take, and the pair it falls back on when others following the
+    // same ship hold them all.
+    internal static readonly float[] FollowAngles = { -70f, -40f, 0f, 40f, 70f };
+    private static readonly float[] CrowdedFollowAngles = { -45f, 45f };
+
+    /// <summary>
+    /// Orders <paramref name="division"/> to fall in behind <paramref name="target"/>, a ship of its own side in another
+    /// division, ending any screen or scout order. Refused, returning false, when the ship is sunk or not in this
+    /// battle, or when its division already follows this one, directly or through others.
+    /// </summary>
+    public bool FollowShip(BattleDivision division, BattleShip target)
+    {
+        if (!_divisions.Contains(division) || !_ships.Contains(target) || target.IsSunk || target.Spec.Side != division.Side ||
+            target.Division == division) return false;
+        var seen = new HashSet<BattleDivision>();
+        for (var d = target.Division; d.FollowTarget is { } next && seen.Add(d); d = next.Division)
+            if (next.Division == division) return false;
+        Guard(division, null);
+        division.FollowTarget = target;
+        division.FollowAngle = null;
+        return true;
+    }
+
+    // Whether following from this division leads back to it, as when the ship followed has since joined it or a
+    // division that follows it.
+    private static bool FollowsItself(BattleDivision division)
+    {
+        var seen = new HashSet<BattleDivision>();
+        for (var d = division; d.FollowTarget is { } next && seen.Add(d); d = next.Division)
+            if (next.Division == division) return true;
+        return false;
+    }
+
+    /// <summary>Ends <paramref name="division"/>'s follow order, leaving it to sail on its own.</summary>
+    public void StopFollowing(BattleDivision division)
+    {
+        division.FollowTarget = null;
+        division.FollowAngle = null;
+    }
+
+    private static Func<IReadOnlyList<(float Angle, float X, float Z)>, int> NearestTo(BattleShip ship) => places =>
+    {
+        int best = 0;
+        float bestSq = float.PositiveInfinity;
+        for (int i = 0; i < places.Count; i++)
+        {
+            float dx = places[i].X - ship.X, dz = places[i].Z - ship.Z, sq = dx * dx + dz * dz;
+            if (sq < bestSq) (best, bestSq) = (i, sq);
+        }
+        return best;
+    };
+
+    /// <summary>
+    /// Where a following division's leader keeps station: astern of the followed ship at a bearing no other division
+    /// following that ship holds (or one of two spare bearings when all are held), at the follow range scaled by a
+    /// factor from 0.45 to 1.5 fixed for each leader. <paramref name="pick"/> chooses among the free bearings, and the
+    /// division remembers the one taken. Null when the division follows no ship or has none afloat.
+    /// </summary>
+    internal (BattleShip Guide, float X, float Z)? FollowStation(BattleDivision division, Func<IReadOnlyList<(float Angle, float X, float Z)>, int> pick)
+    {
+        if (division.FollowTarget is not { IsSunk: false } target || division.Leader is not { } leader) return null;
+        var held = _divisions.Where(d => d != division && d.FollowTarget == target && d.Leader is not null && d.FollowAngle is not null)
+            .Select(d => d.FollowAngle!.Value).ToHashSet();
+        var angles = FollowAngles.Where(a => !held.Contains(a)).ToArray();
+        if (angles.Length == 0) angles = CrowdedFollowAngles;
+        // Each leader keeps its own distance astern, from 0.45 to 1.5 of the follow range.
+        float spread = Math.Abs(leader.Id * 79 % 101) / 100f;
+        float distance = _rules.Param("follow_range", 300f) * Lerp(0.45f, 1.5f, spread);
+        var places = angles.Select(a =>
+        {
+            var (bx, bz) = Angles.Forward(target.Heading + a);
+            return (Angle: a, X: target.X - bx * distance, Z: target.Z - bz * distance);
+        }).ToList();
+        var place = places[Math.Clamp(pick(places), 0, places.Count - 1)];
+        division.FollowAngle = place.Angle;
+        return (target, place.X, place.Z);
     }
 
     /// <summary>
@@ -1307,7 +1420,7 @@ public sealed class BattleSimulation
         Add((ulong)((PlayerSide ?? -1) + 1));
         Add((ulong)((Winner ?? -2) + 2));
         Add(_divisionRandom.State);
-        if (_divisions.Any(d => d.Guards is not null)) Add(_guardRandom.State);
+        if (_divisions.Any(d => d.Guards is not null || d.FollowTarget is not null)) Add(_guardRandom.State);
         foreach (var d in _divisions)
         {
             Add((ulong)d.Id);
@@ -1328,6 +1441,11 @@ public sealed class BattleSimulation
                 AddFloat(d.GuardOffset.Z);
                 Add((ulong)((d.GuardTarget?.Id ?? -1) + 1));
                 AddFloat(d.GuardTargetCheckAt);
+            }
+            if (d.FollowTarget is { } followed)
+            {
+                Add(0xF011UL + (ulong)followed.Id);
+                AddFloat(d.FollowAngle ?? float.NaN);
             }
             AddFloat(d.SmokeEndsAt);
             AddFloat(d.SmokeCooldownEndsAt);

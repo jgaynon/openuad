@@ -46,6 +46,10 @@ public sealed class BattleDivision
     /// <summary>The enemy this guard closes on, rechecked every 15 seconds; null when none is near.</summary>
     public BattleShip? GuardTarget { get; internal set; }
     internal float GuardTargetCheckAt;
+    /// <summary>The ship this division's leader falls in behind, at one of a few bearings astern; null when it follows none.</summary>
+    public BattleShip? FollowTarget { get; internal set; }
+    /// <summary>The bearing from dead astern of <see cref="FollowTarget"/> the leader last took; null before it takes one.</summary>
+    public float? FollowAngle { get; internal set; }
     public IReadOnlyList<BattleShip> Ships => _ships;
     public BattleShip? Leader => _ships.FirstOrDefault(s => !s.IsSunk);
     internal bool IsFull => _ships.Count >= Size;

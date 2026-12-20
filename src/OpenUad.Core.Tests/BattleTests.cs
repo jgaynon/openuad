@@ -226,6 +226,7 @@ internal static class BattleTests
         yield return ("Light divisions screen or scout for the flagship's division from their own bearings", TestDivisionGuards);
         yield return ("A ship split off forms its own division; a ship can join any division of its side", TestDivisionSplitJoin);
         yield return ("A screen's station moves toward a near enemy by a share of its weapon reach", TestGuardsCloseOnEnemy);
+        yield return ("A light division that follows the flagship's division falls in astern of its last ship", TestDivisionFollow);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1235,6 +1236,106 @@ internal static class BattleTests
         foreach (var ship in screened.Ships[0].Division.Ships) ship.SinkReason = "structure";
         screened.NextTick();
         Assert(guards.All(d => d.Guards is null) && flag.TakenGuardSlots.Count == 0, "guards are released when the guarded division is lost");
+    }
+
+    private static void TestDivisionFollow()
+    {
+        var sim = new BattleSimulation(RulesWith(("initial_follow", "100"), ("follow_range", "300")), 5ul) { AutoOrders = false };
+        var flag = sim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true }, 0f, 0f, 90f, 0f);
+        var last = sim.AddShip(SmokeShip("Bb", 0, false) with { Type = ShipType("bb") }, -800f, 0f, 90f, 0f);
+        var dd = sim.AddShip(SmokeShip("D", 0, false) with { Type = ShipType("dd") }, 0f, 3000f, 0f, 0f);
+        var cl = sim.AddShip(SmokeShip("C", 0, false) with { Type = ShipType("cl") }, 0f, -3000f, 0f, 0f);
+        sim.AddShip(SmokeShip("X", 1, false), 0f, 60000f, 0f, 0f);
+        Assert(flag.Division == last.Division && flag.Division.Ahead(last) == flag, "fixture: the flagship leads a column of two");
+        sim.NextTick();
+        foreach (var ship in new[] { dd, cl })
+        {
+            var division = ship.Division;
+            Assert(division.FollowTarget == last && division.Guards is null, "it follows the last ship of the flagship's division");
+            Assert(division.FollowAngle is { } angle && BattleSimulation.FollowAngles.Contains(angle), "it holds one of the five bearings");
+            float distance = 300f * (0.45f + 1.05f * (ship.Id * 79 % 101) / 100f);
+            var (bx, bz) = Angles.Forward(last.Heading + division.FollowAngle!.Value);
+            Close(ship.X, last.X - bx * distance, 1e-2, "it starts that far astern on its bearing (x)");
+            Close(ship.Z, last.Z - bz * distance, 1e-2, "it starts that far astern on its bearing (z)");
+            Assert(Math.Abs(Angles.Delta(ship.Heading - flag.Heading)) <= 6f, "it starts on about the flagship's course");
+        }
+        Assert(dd.Division.FollowAngle != cl.Division.FollowAngle, "two divisions following one ship take different bearings");
+        var pairDd = sim.AddShip(SmokeShip("D2", 0, false) with { Type = ShipType("dd") }, 0f, 3000f, 0f, 0f);
+        Assert((pairDd.Division == dd.Division || sim.Join(pairDd, dd.Division)) && sim.SplitOff(pairDd) is { FollowTarget: var passed } && passed == last,
+            "a ship split off a following division follows too");
+        Assert(!sim.FollowShip(flag.Division, dd), "a division never follows one that follows it");
+        ulong before = sim.Checksum();
+        var station = sim.FollowStation(dd.Division, _ => 4)!.Value;
+        Assert(station.Guide == last && sim.Checksum() != before, "the bearing taken is part of the checksum");
+
+        // Once the other bearings are held, a leader falls back on the spare pair.
+        var crowd = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "0")), 3ul) { AutoOrders = false };
+        var guide = crowd.AddShip(SmokeShip("G", 0, false) with { Type = ShipType("bb") }, 0f, 0f, 0f, 0f);
+        var followers = new[] { "dd", "cl", "ca", "tb", "kk", "ss" }.Select((t, i) =>
+            crowd.AddShip(SmokeShip($"F{i}", 0, false) with { Type = ShipType(t) }, 2000f * (i + 1), 0f, 0f, 0f).Division).ToArray();
+        foreach (var division in followers)
+        {
+            Assert(crowd.FollowShip(division, guide), "fixture: every division follows the one ship");
+            crowd.FollowStation(division, _ => 0);
+        }
+        Assert(followers.Take(5).Select(d => d.FollowAngle!.Value).SequenceEqual(BattleSimulation.FollowAngles), "each takes the first free bearing");
+        Assert(followers[5].FollowAngle == -45f, "the sixth falls back on the spare pair");
+
+        // A screen order ends the follow order, and a sunk ship is followed no more.
+        crowd.Guard(followers[0], guide.Division);
+        Assert(followers[0].FollowTarget is null && followers[0].FollowAngle is null && followers[0].Guards == guide.Division, "screening ends following");
+        Assert(crowd.FollowShip(followers[0], guide) && followers[0].Guards is null, "following ends screening");
+        guide.SinkReason = "structure";
+        crowd.NextTick();
+        Assert(followers.All(d => d.FollowTarget is null), "nobody follows a sunk ship");
+        Assert(!crowd.FollowShip(followers[0], guide), "nor can be ordered to");
+
+        // A join that brings the followed ship into the follower, or into a division following it, ends the order.
+        var loop = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "0")), 3ul) { AutoOrders = false };
+        var a = loop.AddShip(SmokeShip("A", 0, false) with { Type = ShipType("dd") }, 0f, 0f, 0f, 0f);
+        var b = loop.AddShip(SmokeShip("B", 0, false) with { Type = ShipType("cl") }, 3000f, 0f, 0f, 0f);
+        var c = loop.AddShip(SmokeShip("C", 0, false) with { Type = ShipType("ca") }, 6000f, 0f, 0f, 0f);
+        loop.AddShip(SmokeShip("X", 1, false), 0f, 60000f, 0f, 0f);
+        Assert(loop.FollowShip(a.Division, b) && loop.Join(b, a.Division) && a.Division.FollowTarget is null, "a division never follows its own ship");
+        var aDivision = a.Division;
+        var bDivision = loop.SplitOff(b)!;
+        Assert(bDivision is not null && loop.FollowShip(c.Division, a) && loop.FollowShip(bDivision, c),
+            "fixture: c follows a, and b's division follows c");
+        Assert(loop.Join(a, bDivision) && new[] { c.Division, bDivision }.Count(d => d.FollowTarget is not null) == 1,
+            "a loop made by a join is broken at once");
+
+        // Under automatic orders a following leader keeps taking the bearing nearest to it.
+        var auto = new BattleSimulation(RulesWith(("initial_follow", "100")), 5ul);
+        var autoGuns = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        auto.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true, Guns = autoGuns }, 0f, 0f, 90f, 0f);
+        var autoDd = auto.AddShip(SmokeShip("D", 0, false) with { Type = ShipType("dd"), Guns = autoGuns }, 0f, 3000f, 0f, 0f);
+        auto.AddShip(SmokeShip("X", 1, false) with { Guns = autoGuns }, 0f, 60000f, 0f, 0f);
+        foreach (var ship in auto.Ships) ship.HoldFire = true;
+        auto.NextTick();
+        float placed = autoDd.Division.FollowAngle!.Value;
+        auto.FollowStation(autoDd.Division, places => places.Select((p, i) => (p, i)).First(x => x.p.Angle != placed).i);
+        Assert(autoDd.Division.FollowAngle != placed, "fixture: another bearing is taken");
+        auto.NextTick();
+        Assert(autoDd.Division.FollowAngle == placed, "the leader goes back to the bearing nearest to it");
+
+        // A replay makes the same random draws at the start, so later divisions get the same orders.
+        BattleSimulation Orders(bool replay)
+        {
+            var o = new BattleSimulation(RulesWith(("initial_follow", "50")), 3ul) { AutoOrders = false };
+            o.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true }, 0f, 0f, 0f, 0f);
+            foreach (var (t, i) in new[] { "dd", "cl", "ca", "tb", "kk", "ss" }.Select((t, i) => (t, i)))
+                o.AddShip(SmokeShip($"L{i}", 0, false) with { Type = ShipType(t) }, 2000f * (i + 1), 0f, 0f, 0f);
+            o.AddShip(SmokeShip("X", 1, false), 0f, 60000f, 0f, 0f);
+            if (replay) o.NextTick(recordedMotion: (_, _) => { });
+            else o.NextTick();
+            return o;
+        }
+        string Summary(BattleSimulation o) => string.Join(";", o.Divisions.Select(d =>
+            $"{d.FollowTarget?.Id}/{d.FollowAngle}/{d.Guards?.Id}/{d.Scouting}/{d.GuardSlot}/{d.GuardOffset}"));
+        var live = Orders(false);
+        Assert(live.Divisions.Any(d => d.FollowTarget is not null) && live.Divisions.Any(d => d.Guards is not null),
+            "fixture: some divisions follow and some guard");
+        Assert(Summary(live) == Summary(Orders(true)), "replayed starts give the same orders");
     }
 
     private static void TestGuardsCloseOnEnemy()

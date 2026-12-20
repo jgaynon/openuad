@@ -58,6 +58,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 3c45edd | Screens and scouts close on the nearest enemy in sight: their station moves toward it by a share of their weapon reach set by the ship type (a tenth for the player's, seven tenths for the computer's) (screenshot `division-guards-close.png`) |
 | 34dd5c1 | Screens and scouts start the battle on their stations, facing the flagship's heading, with their divisions in column behind them (screenshot `division-guards-placed.png`) |
 | 1482804 | A ship split off takes what the original passes on: its old division's smoke screen and screen or scout order, starting in column at normal spread |
+| (this commit) | A light division that rolls "follow the flagship" falls in astern of the flagship division's last ship on a free bearing, and keeps re-taking the nearest one; a split ship keeps its division's follow order |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -65,7 +66,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 171 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 172 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -80,6 +81,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `division-follow.png`: a campaign battle after the follow order (light divisions start astern of the flagship's division when they roll it).
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
 
 ## Decisions
@@ -98,7 +100,8 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Design technology: a saved ship's technology list is used when present, minus components it does not carry. Otherwise a year-based list is used: every non-component technology of that year plus the newest component of each kind.
 
 - Division leaders sail at 90% of the slowest ship's speed so stragglers can close up (the original caps at the slowest speed). Followers of a stopped ship stop within a turning circle of their station.
-- Screen and scout bearings of equal rank keep a fixed order (the original shuffles them once per run), and a light division that rolls "follow the flagship" keeps its own course; guards close on enemies only through their stations, as the original's do.
+- Screen and scout bearings of equal rank keep a fixed order (the original shuffles them once per run); guards close on enemies only through their stations, as the original's do.
+- A follower's distance astern varies per leader by the ship id, standing in for the original's object hash. A follower whose target sinks stops following (the original's handling is not traced).
 - Minor alliances exist only in table-built campaigns, which start with none (the original's 48 preparation months are not run). Province battles, special events and ship sales to minors are not modelled.
 
 - Movement fuel holds each force's zone radius at its minimum; the original's power-projection widening is estimated to add only a few km with the shipped scaling. Ports are placed at their sea area's centre for refuelling at sea.
@@ -115,6 +118,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Trace the follow-the-flagship order (`SetFollow`, `TakeFollowPosition`) so light divisions that roll it fall in with the flagship's division.
+1. Trace retreat and torpedo avoidance for divisions (the last unrecovered division orders).
 2. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
 3. Graphical gun and damage cards in the battle panel (ROADMAP parity row 3), compared against a vanilla battle screenshot.
