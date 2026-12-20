@@ -290,6 +290,26 @@ internal static class BattleTests
         Assert(Near(raw / plain, 0.8f) && Near(veteran / plain, 1.5f), $"accuracy scales the hit chance: {plain} {raw} {veteran}");
         Assert(Near(rawReload / plainReload, 1.2f) && Near(veteranReload / plainReload, 0.5f),
             $"the reload factor scales the gun's reload time: {plainReload} {rawReload} {veteranReload}");
+        Assert(CrewTrainingLevel.Index(0f) == 0 && CrewTrainingLevel.Index(16.6f) == 0 && CrewTrainingLevel.Index(16.7f) == 1 &&
+            CrewTrainingLevel.Index(100f) == 5 && CrewTrainingLevel.Index(float.NaN) == 0 && CrewTrainingLevel.Index(-3f) == 0,
+            "the whole level counts each sixth of the range");
+        // Ranging speeds up by the whole level times the blended aiming skill, plus one; Cadets range at the base rate.
+        float Ranged(BattleRules rules, float training)
+        {
+            var sim = new BattleSimulation(rules, 5) { AutoOrders = false };
+            var shooter = sim.AddShip(SimShip("a", 0) with { CrewTrainingAmount = training }, 0f, 0f, 0f, 0f);
+            sim.AddShip(SimShip("b", 1), 3000f, 0f, 0f, 0f);
+            for (int i = 0; i < 4; i++) sim.NextTick();
+            return shooter.AimProgress;
+        }
+        float baseRange = Ranged(Rules(), 0f);
+        Assert(baseRange > 0f && baseRange < 0.05f, $"the plain ship ranges a little: {baseRange}");
+        Assert(Near(Ranged(trained, 0f), baseRange) && Near(Ranged(trained, 25f), baseRange * (1f * 0.8f + 1f)) &&
+            Near(Ranged(trained, 100f), baseRange * (5f * 2f + 1f)),
+            $"crews range by level times aiming, plus one: {Ranged(trained, 25f)} {Ranged(trained, 100f)}");
+        var veteranSpec = new BattleSimulation(trained, 5).AddShip(SimShip("v", 0) with { CrewTrainingAmount = 100f }, 0f, 0f, 0f, 0f).Spec;
+        Assert(veteranSpec.CrewAiming == 11f && new BattleSimulation(Rules(), 5).AddShip(veteranSpec, 0f, 0f, 0f, 0f).Spec.CrewAiming == 1f,
+            "a ship from a campaign battle ranges at the base rate in a custom battle");
         // Training that is not finite fights, and is weighed, as none.
         var check = new BattleSimulation(trained, 5) { AutoOrders = false };
         var zero = check.AddShip(SimShip("z", 0), 0f, 0f, 0f, 0f);

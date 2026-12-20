@@ -517,13 +517,17 @@ public sealed class BattleSimulation
 
     public BattleShip AddShip(BattleShipSpec spec, float x, float z, float heading, float speedKnots)
     {
-        if (_rules.CrewLevels.Count == 0) spec = WithDamageControl(spec, 1f);
+        // Without crew levels every crew is neutral, also a ship that sailed in a campaign battle before.
+        if (_rules.CrewLevels.Count == 0) spec = WithDamageControl(spec, 1f) with { CrewAiming = 1f };
         else
         {
             float training = float.IsFinite(spec.CrewTrainingAmount) ? Math.Clamp(spec.CrewTrainingAmount, 0f, 100f) : 0f;
             var crew = CrewTrainingLevel.At(_rules.CrewLevels, training);
-            spec = WithDamageControl(spec with { CrewTrainingAmount = training, CrewTraining = crew.Accuracy, CrewReload = crew.Reload },
-                crew.DamageControl);
+            spec = WithDamageControl(spec with
+            {
+                CrewTrainingAmount = training, CrewTraining = crew.Accuracy, CrewReload = crew.Reload,
+                CrewAiming = CrewTrainingLevel.Index(training) * crew.Aiming + 1f,
+            }, crew.DamageControl);
         }
         var ship = new BattleShip(_rules, spec, x, z, heading, Math.Clamp(speedKnots, 0f, spec.MaxSpeedKnots)) { Id = _ships.Count };
         _ships.Add(ship);
@@ -1269,7 +1273,8 @@ public sealed class BattleSimulation
             barrelsFired += Fire(ship, gun, target!, distance);
         }
         if (barrelsFired > 0) ship.Recoil = _rules.AdvanceRecoil(ship.Recoil, barrelsFired, 0f);
-        if (target is not null) ship.AimProgress = MathF.Min(1f, ship.AimProgress + (TickSeconds / 300f) * ship.Spec.Aim + (barrelsFired > 0 ? 0.03f : 0f));
+        if (target is not null) ship.AimProgress = MathF.Min(1f, ship.AimProgress +
+            ((TickSeconds / 300f) * ship.Spec.Aim + (barrelsFired > 0 ? 0.03f : 0f)) * Positive(ship.Spec.CrewAiming));
     }
 
     private int Fire(BattleShip ship, BattleGunState gun, BattleShip target, float distance)

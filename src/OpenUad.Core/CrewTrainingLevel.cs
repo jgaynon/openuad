@@ -32,6 +32,10 @@ public sealed record CrewTrainingLevel(string Name, float Accuracy, float Aiming
     /// <summary>The level names from least to most trained; training points pick among them in this order.</summary>
     public static readonly string[] Names = { "Cadets", "Green", "Trained", "Regular", "Seasoned", "Veterans" };
 
+    /// <summary>The whole training level for an amount: 0 for Cadets up to 5 for Veterans.</summary>
+    public static int Index(float points) =>
+        float.IsFinite(points) ? Math.Clamp((int)(Math.Clamp(points, 0f, 100f) / PointsPerLevel), 0, Names.Length - 1) : 0;
+
     /// <summary>
     /// A crew's modifiers at a training amount (0 to 100): each 1/6 of the range is one level, and the values blend
     /// towards the next level across it. A level missing from the table counts as neutral.
@@ -39,7 +43,7 @@ public sealed record CrewTrainingLevel(string Name, float Accuracy, float Aiming
     public static CrewTrainingLevel At(IReadOnlyList<CrewTrainingLevel> levels, float points)
     {
         points = float.IsFinite(points) ? Math.Clamp(points, 0f, 100f) : 0f;
-        int index = Math.Clamp((int)(points / PointsPerLevel), 0, Names.Length - 1);
+        int index = Index(points);
         int next = Math.Min(index + 1, Names.Length - 1);
         float t = Math.Clamp((points - index * PointsPerLevel) / PointsPerLevel, 0f, 1f);
         CrewTrainingLevel Find(int i)

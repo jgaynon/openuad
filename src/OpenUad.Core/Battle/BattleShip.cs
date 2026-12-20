@@ -132,6 +132,11 @@ public sealed record BattleShipSpec(
     public float StartCrewShare { get; init; } = 1f;
     /// <summary>The crew training multiplier on gun reload time (above 1 is slower).</summary>
     public float CrewReload { get; init; } = 1f;
+    /// <summary>
+    /// The crew's multiplier on ranging progress: the whole training level times the blended aiming skill, plus one,
+    /// so the least trained crews range at the base rate.
+    /// </summary>
+    public float CrewAiming { get; init; } = 1f;
 
     /// <summary>The mean thickness of the ship's armour zones, in millimetres.</summary>
     public float AverageArmorMm
