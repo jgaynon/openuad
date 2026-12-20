@@ -46,7 +46,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | da64528 | Imported task forces that reach a destination port dock there; forces with failed routes no longer burn fuel |
 | 33ec9aa | Ships in an over-full port cost up to a quarter more to keep up |
 | 75c9083 | Engine weight follows the hull's form and its beam and draught sliders; empty slider ranges take the parts table's default row |
-| (this commit) | Fleets OpenUAD builds itself carry fuel and a range: they burn fuel for each month of a voyage by the great-circle length of the passage and fill up in any port they can dock at |
+| 7167855 | Fleets OpenUAD builds itself carry fuel and a range: they burn fuel for each month of a voyage by the great-circle length of the passage and fill up in any port they can dock at |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
