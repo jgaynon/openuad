@@ -119,6 +119,30 @@ public static class OutfittedDesign
         return stats is null ? spec : WithDetection(spec, ship, design, stats);
     }
 
+    /// <summary>
+    /// The parts each crew station mans: towers and funnels for control, main and secondary guns with the barbettes
+    /// that carry them, and torpedoes. Other parts belong to no station.
+    /// </summary>
+    public static IReadOnlyList<CrewStationPart> CrewStationParts(OutfittedShip ship) => ship.Fittings
+        .Select(f => (Fitting: f, Station: f.Role switch
+        {
+            FittingRole.MainTower or FittingRole.SecondaryTower or FittingRole.Funnel => CrewStation.Control,
+            FittingRole.MainGun => CrewStation.MainGuns,
+            FittingRole.SecondaryGun or FittingRole.Casemate => CrewStation.SecondaryGuns,
+            FittingRole.Torpedo => CrewStation.Torpedoes,
+            FittingRole.Barbette => ship.Fittings.FirstOrDefault(g => g.MountKey.StartsWith(f.MountKey + ">", StringComparison.Ordinal) &&
+                g.Role is FittingRole.MainGun or FittingRole.SecondaryGun or FittingRole.Casemate)?.Role switch
+            {
+                FittingRole.MainGun => CrewStation.MainGuns,
+                null => (CrewStation?)null,
+                _ => CrewStation.SecondaryGuns,
+            },
+            _ => (CrewStation?)null,
+        }))
+        .Where(p => p.Station is not null)
+        .Select(p => new CrewStationPart(p.Station!.Value, p.Fitting.Position.Z, p.Fitting.Part.Crew))
+        .ToArray();
+
     private static BattleShipSpec ToBattleSpecWithoutDetection(OutfittedShip ship, ShipBlueprint design, ShipCatalog catalog,
         TorpedoTech torpedo, int side, string? name)
     {
@@ -131,6 +155,8 @@ public static class OutfittedDesign
         {
             Survivability = design.Survivability / 4f,
             CrewQuarters = design.Quarters,
+            HullCrew = ship.Hull.Crew,
+            CrewStationParts = CrewStationParts(ship),
             GunDamageReceived = design.Tech.GunDamageReceived,
             SmokeDurationMod = design.Tech.Add("smoke_duration"),
             SmokeCooldownMod = design.Tech.Reduce("smoke_cooldown"),

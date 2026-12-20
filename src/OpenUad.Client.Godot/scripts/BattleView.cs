@@ -611,7 +611,8 @@ public sealed partial class BattleView : HSplitContainer
         var outfit = _outfitter.Outfit(hull, tonnage) ?? throw new System.IO.InvalidDataException($"Prefab '{hull.Model}' has no hull sections.");
         int year = OutfittedDesign.YearOf(hull);
         var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _catalog), DesignTech.ForYear(_data, year), _catalog, _params);
-        var spec = OutfittedDesign.ToBattleSpec(outfit, design, _catalog, TorpedoTech.ForYear(_data, year), side, stats: _stats);
+        var spec = OutfittedDesign.ToBattleSpec(outfit, design, _catalog, TorpedoTech.ForYear(_data, year), side, stats: _stats)
+            with { TotalCrew = ShipDesignEvaluator.Evaluate(design, _catalog, _params).TotalCrew };
         var ship = sim.AddShip(spec, x, z, 0f, design.DesignSpeedKnots * 0.6f);
         AddVisual(ship, outfit);
     }

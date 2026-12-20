@@ -8,6 +8,12 @@ namespace OpenUad.Core.Battle;
 /// <param name="Z">Metres forward of amidships.</param>
 /// <param name="RestBearing">Degrees clockwise from the bow.</param>
 /// <param name="ArcHalfAngle">How far the gun trains to either side of its rest bearing.</param>
+/// <summary>The four crew stations of a ship.</summary>
+public enum CrewStation { Control, MainGuns, SecondaryGuns, Torpedoes }
+
+/// <summary>A part that a crew station mans: its station, where it sits along the ship and the crew it needs.</summary>
+public sealed record CrewStationPart(CrewStation Station, float Z, float Crew);
+
 public sealed record BattleGunSpec(string Name, GunSpec Gun, int Mark, int Barrels, bool IsMain, float X, float Z, float RestBearing, float ArcHalfAngle)
 {
     /// <summary>The gun part's <c>WeaponDamageBonus</c>: its shell and gun damage technology bonuses.</summary>
@@ -76,6 +82,12 @@ public sealed record BattleShipSpec(
     public float TotalCrew { get; init; }
     /// <summary>The design's crew quarters: 0 cramped, 1 standard, 2 spacious. They set how much of the complement the stations need aboard.</summary>
     public int CrewQuarters { get; init; } = 1;
+    /// <summary>
+    /// The towers, funnels, guns (with their barbettes) and torpedoes the crew stations man. Empty: the crew is one pool.
+    /// </summary>
+    public IReadOnlyList<CrewStationPart> CrewStationParts { get; init; } = Array.Empty<CrewStationPart>();
+    /// <summary>The hull's own crew, which the control station takes.</summary>
+    public float HullCrew { get; init; }
     public bool IsFlagship { get; init; }
     public float FlagshipBonus { get; init; } = 1f;
     /// <summary>Technology's multiplier on how long this ship's smoke screen lasts.</summary>
@@ -296,6 +308,12 @@ public sealed class BattleShip
         _fireLimit = Sections.Count * rules.Param("fire_sink", 80f) / 100f;
         Crew = spec.TotalCrew * (float.IsFinite(spec.StartCrewShare) ? Math.Clamp(spec.StartCrewShare, 0f, 1f) : 1f);
         StartCrew = Crew;
+        if (StationShares(spec) is { } shares)
+        {
+            _stationShares = shares;
+            _stationCrew = shares.Select(share => share * Crew).ToArray();
+            _stationWeights = StationWeights(spec);
+        }
     }
 
     public BattleShipSpec Spec { get; }
@@ -352,7 +370,70 @@ public sealed class BattleShip
     /// <summary>True once the crew fell to the surrender threshold.</summary>
     public bool Surrendered { get; internal set; }
     /// <summary>Removes <paramref name="amount"/> crewmen, clamped at 0.</summary>
-    public void LoseCrew(float amount) => Crew = MathF.Max(0f, Crew - amount);
+    public void LoseCrew(float amount)
+    {
+        float before = Crew;
+        Crew = MathF.Max(0f, Crew - amount);
+        if (_stationCrew is not null && before > 0f)
+            for (int i = 0; i < _stationCrew.Length; i++) _stationCrew[i] *= Crew / before;
+    }
+
+    // Each station's share of the complement, its men aboard and, per lengthwise section, how a hit there divides
+    // among the stations; null when the ship's crew is one pool.
+    private readonly float[]? _stationShares, _stationCrew;
+    private readonly float[][]? _stationWeights;
+
+    /// <summary>The men a station needs: its share of the complement, or the whole complement with one crew pool.</summary>
+    public float StationCrewNeeded(CrewStation station) =>
+        _stationShares is { } shares ? shares[(int)station] * Spec.TotalCrew : Spec.TotalCrew;
+
+    /// <summary>The men aboard a station, or the whole crew with one crew pool.</summary>
+    public float StationCrewAboard(CrewStation station) => _stationCrew is { } crew ? crew[(int)station] : Crew;
+
+    /// <summary>
+    /// Crew lost to a hit in a section: each station loses its weight in that section times the loss times its own
+    /// damage multiplier. With one crew pool the whole loss comes off it.
+    /// </summary>
+    internal void LoseCrewAt(int section, float amount, Func<CrewStation, float> multiplier)
+    {
+        if (_stationCrew is null || _stationWeights is null)
+        {
+            LoseCrew(amount);
+            return;
+        }
+        if (!(amount > 0f) || !float.IsFinite(amount)) return;
+        var weights = _stationWeights[Math.Clamp(section, 0, 29) % 10];
+        for (int i = 0; i < _stationCrew.Length; i++)
+            if (weights[i] > 0f)
+                _stationCrew[i] = MathF.Max(0f, _stationCrew[i] - weights[i] * amount * MathF.Max(0f, multiplier((CrewStation)i)));
+        Crew = MathF.Max(0f, _stationCrew.Sum());
+    }
+
+    private static float[]? StationShares(BattleShipSpec spec)
+    {
+        if (!(spec.TotalCrew > 0f) || spec.CrewStationParts.Count == 0) return null;
+        var crew = new float[4];
+        if (float.IsFinite(spec.HullCrew) && spec.HullCrew > 0f) crew[0] += spec.HullCrew;
+        foreach (var part in spec.CrewStationParts)
+            if (float.IsFinite(part.Crew) && part.Crew > 0f && (int)part.Station is >= 0 and < 4) crew[(int)part.Station] += part.Crew;
+        float total = crew.Sum();
+        return total > 0f && float.IsFinite(total) ? crew.Select(c => c / total).ToArray() : null;
+    }
+
+    // Every lengthwise section counts the control station once, then each station part in it once; the counts are
+    // normalised so a section's weights add up to one.
+    private float[][] StationWeights(BattleShipSpec spec)
+    {
+        var weights = Enumerable.Range(0, 10).Select(_ => new float[] { 1f, 0f, 0f, 0f }).ToArray();
+        foreach (var part in spec.CrewStationParts)
+            if (float.IsFinite(part.Z) && (int)part.Station is >= 0 and < 4) weights[SectionAt(part.Z, 1)][(int)part.Station] += 1f;
+        foreach (var column in weights)
+        {
+            float sum = column.Sum();
+            for (int i = 0; i < column.Length; i++) column[i] /= sum;
+        }
+        return weights;
+    }
     /// <summary>The crew aboard when the battle started.</summary>
     public float StartCrew { get; }
     /// <summary>The crew lost so far in this battle.</summary>

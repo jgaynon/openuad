@@ -396,14 +396,16 @@ public partial class MainShell : Control
                 var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _shipCatalog),
                     DesignTech.ForYear(_gameData!, year), _shipCatalog, _sim.Params);
                 string name = NextShipName(nation, $"{nation.DisplayName} {hull.DisplayName}");
+                var evaluation = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params);
+                // Starting ships carry their design's complement, as ordered ships do, so they lose crew by station.
                 var spec = OutfittedDesign.ToBattleSpec(outfit, design, _shipCatalog,
-                    TorpedoTech.ForYear(_gameData!, year), side, name, _shipStats);
+                    TorpedoTech.ForYear(_gameData!, year), side, name, _shipStats) with { TotalCrew = evaluation.TotalCrew };
                 nation.Fleet.Add(new FleetShip(name, hull.Params.ShipType, spec)
                 {
                     Blueprint = design with { Name = name },
                     IsStartingShip = true,
                     RangeKm = CampaignFleet.DesignRangeKm(design, _shipCatalog),
-                    DesignCost = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params).TotalCost is > 0f and var price ? price : null,
+                    DesignCost = evaluation.TotalCost is > 0f and var price ? price : null,
                 });
                 _fleetOutfits.Add(spec, outfit);
             }

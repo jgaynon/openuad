@@ -204,23 +204,23 @@ internal static class BattleTests
         var spec = SimShip("a", 0) with { TotalCrew = 1000f, DamageControlTotal = 50f, DamageControlEffects = effects };
         var sim = new BattleSimulation(rules, 5) { AutoOrders = false };
         var ship = sim.AddShip(spec, 0f, 0f, 0f, 0f);
-        Assert(rules.CrewStationPenalty(ship) == 1f && rules.CrewStationReload(ship, "crew_main_guns_penalty_reload") == 1f &&
+        Assert(rules.CrewStationPenalty(ship) == 1f && rules.CrewStationReload(ship, "crew_main_guns_penalty_reload", CrewStation.MainGuns) == 1f &&
             rules.CrewAccuracy(ship, true) == 1f && sim.StationDamageControl(ship, "pump") == 1f, "a full crew works without penalty");
         ship.Crew = 701f;
         Assert(rules.CrewStationPenalty(ship) == 1f, "the stations need 70% of the complement with standard quarters");
         ship.Crew = 350f;
         Assert(Near(rules.CrewStationPenalty(ship), 0.5f) &&
             Near(rules.CrewStationFactor(ship, "crew_control_penalty_aiming"), 0.85f) &&
-            Near(rules.CrewStationReload(ship, "crew_main_guns_penalty_reload"), 1.3f) &&
-            Near(rules.CrewStationReload(ship, "crew_sec_guns_penalty_reload"), 1.1f) &&
-            Near(rules.CrewStationReload(ship, "crew_torpedoes_penalty_reload"), 1.4f) &&
+            Near(rules.CrewStationReload(ship, "crew_main_guns_penalty_reload", CrewStation.MainGuns), 1.3f) &&
+            Near(rules.CrewStationReload(ship, "crew_sec_guns_penalty_reload", CrewStation.SecondaryGuns), 1.1f) &&
+            Near(rules.CrewStationReload(ship, "crew_torpedoes_penalty_reload", CrewStation.Torpedoes), 1.4f) &&
             Near(rules.CrewAccuracy(ship, true), 0.75f) && Near(rules.CrewAccuracy(ship, false), 0.95f),
             "half the men the stations need costs half of each station's penalty");
         Assert(Near(sim.StationDamageControl(ship, "pump"), 1.4f / 1.5f) && Near(sim.StationDamageControl(ship, "fire_stop"), 1.8f / 2f) &&
             sim.StationDamageControl(ship, "module_repair") == 1f,
             $"an undermanned control station scales the damage-control total down: {sim.StationDamageControl(ship, "pump")}");
         ship.Crew = 0f;
-        Assert(rules.CrewStationPenalty(ship) == 0f && Near(rules.CrewStationReload(ship, "crew_main_guns_penalty_reload"), 1.6f),
+        Assert(rules.CrewStationPenalty(ship) == 0f && Near(rules.CrewStationReload(ship, "crew_main_guns_penalty_reload", CrewStation.MainGuns), 1.6f),
             "an empty station takes the whole penalty");
         var cramped = sim.AddShip(spec with { Name = "b", CrewQuarters = 0 }, 100f, 0f, 0f, 0f);
         cramped.Crew = 700f;
@@ -245,6 +245,55 @@ internal static class BattleTests
         var short_ = FirstShot(0.35f);
         Assert(Near(full.ReloadLeft, full.ReloadInterval) && Near(short_.ReloadLeft, short_.ReloadInterval * (short_.Spec.IsMain ? 1.3f : 1.1f)),
             $"an undermanned gun crew reloads more slowly: {full.ReloadLeft}/{full.ReloadInterval} {short_.ReloadLeft}/{short_.ReloadInterval}");
+    }
+
+    private static void TestCrewStationSplit()
+    {
+        static bool Near(float a, float b) => MathF.Abs(a - b) < 1e-3f;
+        // Invented thresholds and multipliers.
+        var rules = RulesWith(("crew_quarters_min_threshold", "0.8"), ("crew_quarters_max_threshold", "0.6"),
+            ("control_crew_damage_multiplier", "1"), ("main_guns_crew_damage_multiplier", "2"),
+            ("sec_guns_crew_damage_multiplier", "3"), ("torpedoes_crew_damage_multiplier", "4"));
+        var basic = SimShip("a", 0);
+        float fore = 0.35f * basic.Length, aft = -0.35f * basic.Length;
+        var spec = basic with
+        {
+            TotalCrew = 1000f, HullCrew = 400f,
+            CrewStationParts = new[]
+            {
+                new CrewStationPart(CrewStation.Control, 0f, 100f), new CrewStationPart(CrewStation.MainGuns, fore, 300f),
+                new CrewStationPart(CrewStation.SecondaryGuns, aft, 100f), new CrewStationPart(CrewStation.Torpedoes, aft, 100f),
+            },
+        };
+        var sim = new BattleSimulation(rules, 5) { AutoOrders = false };
+        var ship = sim.AddShip(spec, 0f, 0f, 0f, 0f);
+        Assert(Near(ship.StationCrewNeeded(CrewStation.Control), 500f) && Near(ship.StationCrewNeeded(CrewStation.MainGuns), 300f) &&
+            Near(ship.StationCrewAboard(CrewStation.Torpedoes), 100f) && Near(ship.Crew, 1000f),
+            "each station mans its parts' share of the complement; the hull's crew is the control station's");
+        ship.LoseCrewAt(ship.SectionAt(fore, 2), 100f, rules.CrewStationDamageMultiplier);
+        Assert(Near(ship.StationCrewAboard(CrewStation.Control), 450f) && Near(ship.StationCrewAboard(CrewStation.MainGuns), 200f) &&
+            Near(ship.StationCrewAboard(CrewStation.SecondaryGuns), 100f) && Near(ship.Crew, 850f),
+            $"a hit's crew loss divides by the section's station weights, times each station's multiplier: {ship.Crew}");
+        Assert(Near(rules.CrewStationPenalty(ship, CrewStation.MainGuns), 200f / 210f) && rules.CrewStationPenalty(ship, CrewStation.Control) == 1f &&
+            rules.CrewStationPenalty(ship, CrewStation.Torpedoes) == 1f, "only the station that lost men is penalised");
+        ship.LoseCrewAt(ship.SectionAt(aft, 1), 30f, rules.CrewStationDamageMultiplier);
+        Assert(Near(ship.StationCrewAboard(CrewStation.Control), 440f) && Near(ship.StationCrewAboard(CrewStation.SecondaryGuns), 70f) &&
+            Near(ship.StationCrewAboard(CrewStation.Torpedoes), 60f), "a section with more stations spreads the loss wider");
+        ship.LoseCrewAt(ship.SectionAt(-0.05f * basic.Length, 3), 10f, rules.CrewStationDamageMultiplier);
+        Assert(Near(ship.StationCrewAboard(CrewStation.Control), 430f), "a section with no station parts hits the control station alone");
+        float before = ship.Crew;
+        ship.LoseCrew(before / 2f);
+        Assert(Near(ship.StationCrewAboard(CrewStation.MainGuns), 100f) && Near(ship.Crew, before / 2f), "a loss with no section halves every station alike");
+        // The checksum tells apart ships with the same crew lost from different stations.
+        var (gunsHit, controlHit) = (new BattleSimulation(rules, 5) { AutoOrders = false }, new BattleSimulation(rules, 5) { AutoOrders = false });
+        var a = gunsHit.AddShip(spec, 0f, 0f, 0f, 0f);
+        var b = controlHit.AddShip(spec, 0f, 0f, 0f, 0f);
+        a.LoseCrewAt(a.SectionAt(fore, 2), 100f, rules.CrewStationDamageMultiplier);
+        b.LoseCrewAt(b.SectionAt(-0.05f * basic.Length, 3), 150f, rules.CrewStationDamageMultiplier);
+        Assert(Near(a.Crew, b.Crew) && gunsHit.Checksum() != controlHit.Checksum(), "the checksum covers each station's crew");
+        var pooled = sim.AddShip(SimShip("b", 0) with { TotalCrew = 1000f }, 100f, 0f, 0f, 0f);
+        pooled.LoseCrewAt(0, 100f, rules.CrewStationDamageMultiplier);
+        Assert(Near(pooled.Crew, 900f) && Near(pooled.StationCrewAboard(CrewStation.Torpedoes), 900f), "a ship without station parts keeps one crew pool");
     }
 
     private static void TestCrewDamageControl()
@@ -463,6 +512,7 @@ internal static class BattleTests
         yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
         yield return ("The hit chance breakdown lists the factors that make up the hit chance", TestHitChanceBreakdown);
         yield return ("Crew training scales hit chance and gun reload by the crew's level", TestCrewTrainingInBattle);
+        yield return ("Hits take crew from the stations in the struck section", TestCrewStationSplit);
         yield return ("Undermanned crew stations reload, aim, shoot and fight damage more slowly", TestCrewStations);
         yield return ("Crew damage control scales the damage-control stat, and its effects drive pumps and fire fighting", TestCrewDamageControl);
         yield return ("Each ship is credited with the damage its hits do to enemies, and crews lost are counted", TestDamageCredit);

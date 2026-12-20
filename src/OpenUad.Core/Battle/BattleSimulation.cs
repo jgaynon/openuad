@@ -1308,7 +1308,8 @@ public sealed class BattleSimulation
         }
         _lastShot = _tick;
         gun.Ammo -= shots;
-        gun.ReloadLeft = gun.ReloadInterval * _rules.CrewStationReload(ship, spec.IsMain ? "crew_main_guns_penalty_reload" : "crew_sec_guns_penalty_reload");
+        gun.ReloadLeft = gun.ReloadInterval * _rules.CrewStationReload(ship, spec.IsMain ? "crew_main_guns_penalty_reload" : "crew_sec_guns_penalty_reload",
+            spec.IsMain ? CrewStation.MainGuns : CrewStation.SecondaryGuns);
         _events.Add(new BattleEvent(BattleEventKind.GunFired, Time, ship, gx, 8f, gz) { Index = gun.Index, CaliberInch = spec.Gun.CaliberInch, Shots = shots });
         return shots;
     }
@@ -1482,7 +1483,8 @@ public sealed class BattleSimulation
         }
         DamageSections(ship, section.Index, damage);
         if (ship.Spec.TotalCrew > 0f)
-            ship.LoseCrew(_rules.CrewLoss(damage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()));
+            ship.LoseCrewAt(section.Index, _rules.CrewLoss(damage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()),
+                _rules.CrewStationDamageMultiplier);
         Ignite(ship, section, _rules.FireChance(result, shell.Type, damage, tonnage, ship.Spec.AntiFire, section.IsDeck));
         Flood(ship, section, _rules.FloodingChance(result, tonnage, section.Underwater, section.DamageRatio, ship.Spec.FloodingChance));
         DamageModule(ship, section, GunModuleChance(result));
@@ -1645,7 +1647,7 @@ public sealed class BattleSimulation
             for (int i = 0; i < shots; i++) Launch(ship, tube.Spec, x, z, bearing, shots == 1 ? 0f : 2f * i / (shots - 1) - 1f, speed);
             _lastShot = _tick;
             tube.Ammo -= shots;
-            tube.ReloadLeft = _rules.Param("torpedo_reload", 120f) * _rules.CrewStationReload(ship, "crew_torpedoes_penalty_reload");
+            tube.ReloadLeft = _rules.Param("torpedo_reload", 120f) * _rules.CrewStationReload(ship, "crew_torpedoes_penalty_reload", CrewStation.Torpedoes);
             _events.Add(new BattleEvent(BattleEventKind.TorpedoLaunched, Time, ship, x, 2f, z));
         }
     }
@@ -2003,6 +2005,7 @@ public sealed class BattleSimulation
             }
             AddFloat(s.Recoil);
             AddFloat(s.Crew);
+            foreach (var station in Enum.GetValues<CrewStation>()) AddFloat(s.StationCrewAboard(station));
             // Hashed only while set, so battles without torpedoes keep their checksums.
             if (s.EvadeTo is { } evade)
             {

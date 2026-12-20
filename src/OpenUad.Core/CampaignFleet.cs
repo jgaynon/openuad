@@ -108,6 +108,8 @@ public static class CampaignFleet
             PenetrationTech = technology is null ? 1f : (technology.Add("ap_penetration") + technology.Add("he_penetration")) / 2f,
             ConningTowerZ = TowerPosition("tower_main"),
             FireControlZ = TowerPosition("tower_sec"),
+            HullCrew = catalog.Parts.TryGetValue(saved.HullDesign, out var savedHull) ? savedHull.Crew : 0f,
+            CrewStationParts = SavedStationParts(saved, catalog, maxCaliber),
         };
         var ship = new FleetShip(saved.Name, saved.ShipClass, battle)
         {
@@ -137,6 +139,22 @@ public static class CampaignFleet
                 } }
             : ship;
     }
+
+    // The saved parts each crew station mans. Barbettes are left out: the save does not say which gun each carries.
+    private static IReadOnlyList<CrewStationPart> SavedStationParts(SavedShip saved, ShipCatalog catalog, float maxCaliber) => saved.Parts
+        .Where(part => part.Name != saved.HullDesign && catalog.Parts.ContainsKey(part.Name))
+        .Select(part => (Part: part, Spec: catalog.Parts[part.Name]))
+        .Select(p => (p.Part, p.Spec, Station: p.Spec.Type switch
+        {
+            "tower_main" or "tower_sec" or "funnel" => CrewStation.Control,
+            "gun" => (p.Spec.Caliber > 25f ? p.Spec.Caliber / 25.4f : p.Spec.CaliberInches) >= maxCaliber - 0.05f
+                ? CrewStation.MainGuns : CrewStation.SecondaryGuns,
+            "torpedo" => CrewStation.Torpedoes,
+            _ => (CrewStation?)null,
+        }))
+        .Where(p => p.Station is not null)
+        .Select(p => new CrewStationPart(p.Station!.Value, p.Part.Z, p.Spec.Crew))
+        .ToArray();
 
     private static int? EstimateCommissioningCrew(SavedShip saved, SavedVesselState state, ShipCatalog catalog, ParamStore parameters)
     {
