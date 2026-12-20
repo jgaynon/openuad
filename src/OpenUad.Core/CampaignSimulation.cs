@@ -330,6 +330,8 @@ public sealed partial class CampaignSimulation
         engagement.Weather = weather;
         // Campaign battles let the computer call a general retreat, as the original's do; custom battles never do.
         engagement.Simulation.GeneralRetreatAllowed = true;
+        foreach (var (nation, side) in new[] { (first, 0), (second, 1) })
+            if (nation.Personality is { } personality) engagement.Simulation.SetPersonality(side, personality.Offense, personality.Defense);
         _pendingBattle = (engagement, first, second);
         return engagement;
     }

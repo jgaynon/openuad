@@ -23,6 +23,7 @@ internal static class FleetBattleTests
         yield return ("Ships burn fuel in battle by throttle and size, and the campaign keeps what is left", BattleFuel);
         yield return ("A side may leave once no enemy in sight is within its guns' reach, after half an hour", LeaveBattle);
         yield return ("Campaign battles roll their weather from the battle seed when the campaign has the table", CampaignBattleWeather);
+        yield return ("Computer nations take their personalities from the players table and bring them to battle", NationPersonalities);
     }
 
     internal static BattleRules Rules() => new(
@@ -164,6 +165,41 @@ internal static class FleetBattleTests
         var result = BattleResolver.Resolve(rules, strong, weak, 3000f, 5, maxSeconds: 1800f);
         Assert(result.Winner == 0, $"the strong fleet should win, got {result.Winner}");
         Assert(result.Sunk.All(s => s.Side == 1), "only the weak side loses ships");
+    }
+
+    private static void NationPersonalities()
+    {
+        // Invented rows: a default row fills blanks, and one nation names a personality the table lacks.
+        var personalities = UadCsvParser.ParseVanilla("aiPersonalities",
+            "@name,random,aiOffense,aiDefense\ndefault,,1,2\ncautious,,0.5,\nbold,TRUE,3,0.5\n"u8.ToArray(), "personalities");
+        var players = UadCsvParser.ParseVanilla("players",
+            "@name,aiPersonality\nplayer,bold\nrival,cautious\nother,missing\n"u8.ToArray(), "players");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["aiPersonalities"] = personalities, ["players"] = players },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var table = AiPersonality.FromGameData(data);
+        Assert(table["cautious"] == new AiPersonality("cautious", 0.5f, 2f), $"a blank value takes the default row's: {table["cautious"]}");
+        Assert(table["bold"].RetreatScale(0.01f, 1.5f) == 0.5f / 3f && new AiPersonality("z", 0f, 0f).RetreatScale(0.1f, 3f) == 1f,
+            "the retreat scale is defence over offence, and 1 when undefined");
+        Assert(new AiPersonality("z", -0f, 1f).RetreatScale(0.01f, 1.5f) == 1.5f && AiPersonality.Scale(-0f, 1f, 0.1f, 3f) == 3f
+            && AiPersonality.Scale(-0f, 0f, 0.1f, 3f) == 1f,
+            "a negative-zero offence counts as zero, so a positive defence takes the maximum scale");
+
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var player = new NationState("player", "Player", true, 1000, 1000);
+        var rival = new NationState("rival", "Rival", false, 1000, 1000);
+        var other = new NationState("other", "Other", false, 1000, 1000);
+        campaign.Nations.AddRange(new[] { player, rival, other });
+        AiPersonality.Assign(campaign.Nations, data);
+        Assert(player.Personality is null && rival.Personality == table["cautious"] && other.Personality is null,
+            "computer nations take the personality the players table names; the player and unknown names take none");
+
+        campaign.Relations.Add(new DiplomaticRelation(rival.Id, player.Id) { AtWar = true });
+        player.Fleet.Add(Ship("Strong", 0, 14f, 2f, 8f));
+        rival.Fleet.Add(Ship("Weak", 1, 2f, 0.05f, 0.2f));
+        var battle = campaign.BeginFleetBattle(player, rival, Rules(), 3000f, 7)!;
+        Assert(battle.Simulation.Personality(1) == (0.5f, 2f) && battle.Simulation.Personality(0) == (1f, 1f),
+            "the computer's side fights with its nation's personality, and the player's side keeps the neutral one");
+        campaign.CancelUnstartedFleetBattle(battle);
     }
 
     private static void CampaignBattleWeather()

@@ -79,16 +79,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | efadbfc | The computer's side-wide retreat in campaign battles: every 30 s each computer side weighs its fleet's estimated power (price, armour, crew, speed, firepower, ammunition and damage, as the original's power estimate) against the enemy's and calls a general retreat, or calls it off, by `general_retreat_threshold`. A retreating side's divisions turn away from the enemy. Skirmishes never retreat this way |
 | d0fca73 | Graphics parity: the campaign map is redrawn as the original's pale paper chart (grey-green sea, nation colours toned toward the paper, thin dark borders, dark labels), and the battle sea is darker and hazier with less sun glare, closer to the original's |
 | 676313e | Graphics parity: each ship's name plate shows its structure (green) and float (blue) bars, and names are green for the player's ships and red for the enemy's, as in the original |
+| (this commit) | AI personalities: computer nations take the personality the players table names (the original's historical AI), and campaign battles scale both retreat rules by its defence over offence (division 0.1–3, side-wide 0.01–1.5) |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 185 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 187 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 194 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 196 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -121,7 +122,8 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Decisions
 
-- General retreat: the power estimate's armour average runs over OpenUAD's 17 armour zones (which zones a saved ship's table holds was not checked); a ship with no known price takes the battle's mean price per ton times its tonnage; crew training counts as 0 because OpenUAD keeps no training amount; OpenUAD's torpedo damage modifier stands in for the torpedo damage technology; AI personalities are not imported, so the defence-over-offence scale is 1; battle types are not modelled, so no no-retreat lists apply. Retreating ships run until the battle ends, as in the original, which has no escape rule: a battle ends by a win, the leave rule or (in OpenUAD) the stalemate timeout.
+- AI personalities follow the players table (the original's historical AI option). The original's other option, a random personality among those marked random, is not modelled.
+- General retreat: the power estimate's armour average runs over OpenUAD's 17 armour zones (which zones a saved ship's table holds was not checked); a ship with no known price takes the battle's mean price per ton times its tonnage; crew training comes from an imported ship's saved value, else 0; OpenUAD's torpedo damage modifier stands in for the torpedo damage technology; battle types are not modelled, so no no-retreat lists apply. Retreating ships run until the battle ends, as in the original, which has no escape rule: a battle ends by a win, the leave rule or (in OpenUAD) the stalemate timeout.
 - Campaign battle weather: the sea's wave class equals the rolled wind class, because how the original's ocean follows the wind is not traced. The roll draws from its own stream of the battle seed, so it leaves the battle's other rolls unchanged. The synthetic demo campaign stays calm and clear.
 - The three engine rooms are centred on the midpoint of the end funnels, clamped into the citadel and kept clear of the rudder and the bow; the original's span of two or three sections from its own funnel measure is not copied. A hull with no funnels keeps the original's default fourth to sixth sections. Module rolls happen on the hit section only; a detonation rolls for the module in the lowest row of its magazine's section.
 - Acceleration and deceleration replace the original's wave, a sine of wall-clock time, with its average at the battle's wave power, so battles stay deterministic. A wave class takes the lower edge of its wave power band (calm takes 0, which the capture needs). With the game's tables, every acceleration in the positions capture falls inside the calm wave's range (0.013 to 4), and one reaches its top, which rules out rougher weather there. The rate is worked out every tick rather than every 3.5 s.
@@ -164,4 +166,4 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 1. Graphics parity, next differences: whitecaps and foam on the battle sea, status icons (fire, flooding, rudder) on the name plates, and the constructor against `vanilla-constructor3d.png`.
 2. Computer fleets in campaign battles: the battle-type tables decide which sides may retreat and how forces are placed; OpenUAD has no battle types yet, so every campaign battle is a line-against-line meeting.
-3. AI personalities: give computer nations the original's personalities from `aiPersonalities`, so the general retreat's defence-over-offence scale (and other AI choices) stop defaulting to 1.
+3. Constructor parity: compare the 3D constructor against `vanilla-constructor3d.png` and fix the biggest difference.

@@ -247,8 +247,8 @@ public sealed class BattleSimulation
     internal static float RetreatHealth(BattleShip ship) => 1f - Math.Clamp(ship.StructureRatio * ship.FloodingRatio, 0f, 1f);
 
     // Every thirty seconds each division the computer commands that is not already retreating retreats when the median
-    // health of its ships afloat falls below the division retreat threshold. The original scales the threshold by its
-    // AI personality's defence over offence, clamped to 0.1..3; OpenUAD has no personalities, so the scale is 1.
+    // health of its ships afloat falls below the division retreat threshold, scaled by its side's personality's
+    // defence over offence, clamped to 0.1..3.
     private void ComputerRetreats()
     {
         float threshold = _rules.Param("division_retreat_threshold", 0.3f);
@@ -259,7 +259,7 @@ public sealed class BattleSimulation
             if (health.Count == 0) continue;
             int mid = health.Count / 2;
             float median = health.Count % 2 == 1 ? health[mid] : (health[mid - 1] + health[mid]) / 2f;
-            if (median < threshold) Retreat(division);
+            if (median < threshold * RetreatScale(leader.Spec.Side, 0.1f, 3f)) Retreat(division);
         }
     }
 
@@ -267,14 +267,32 @@ public sealed class BattleSimulation
     public bool GeneralRetreatAllowed { get; set; }
 
     private readonly bool[] _generalRetreat = new bool[2];
+    private readonly (float Offense, float Defense)[] _personality = { (1f, 1f), (1f, 1f) };
+
+    /// <summary>
+    /// Sets the computer's temperament for <paramref name="side"/>: its retreat thresholds scale by defence over
+    /// offence. Both are 1 until set.
+    /// </summary>
+    public void SetPersonality(int side, float offense, float defense)
+    {
+        if (side is 0 or 1) _personality[side] = (offense, defense);
+    }
+
+    /// <summary>The offence and defence set for <paramref name="side"/>; both 1 when none is set.</summary>
+    public (float Offense, float Defense) Personality(int side) => side is 0 or 1 ? _personality[side] : (1f, 1f);
+
+    private float RetreatScale(int side, float min, float max)
+    {
+        if (side is not (0 or 1)) return Math.Clamp(1f, min, max);
+        return AiPersonality.Scale(_personality[side].Offense, _personality[side].Defense, min, max);
+    }
 
     /// <summary>Whether <paramref name="side"/> has called a general retreat, which turns all its divisions away.</summary>
     public bool GeneralRetreat(int side) => side is 0 or 1 && _generalRetreat[side];
 
     // Every thirty seconds each side the computer commands calls a general retreat, or calls it off, when its fleet's
-    // estimated power falls below the general retreat threshold times the enemy's. The original scales the enemy's
-    // power by its AI personality's defence over offence, clamped to 0.01..1.5; OpenUAD has no personalities, so the
-    // scale is 1.
+    // estimated power falls below the general retreat threshold times the enemy's, scaled by the side's personality's
+    // defence over offence, clamped to 0.01..1.5.
     private void GeneralRetreats()
     {
         if (!GeneralRetreatAllowed) return;
@@ -282,7 +300,7 @@ public sealed class BattleSimulation
         for (int side = 0; side < 2; side++)
         {
             if (PlayerSide == side || !_ships.Any(s => s.Spec.Side == side && !s.IsSunk && !s.Surrendered)) continue;
-            _generalRetreat[side] = threshold * EstimatePower(1 - side) > EstimatePower(side);
+            _generalRetreat[side] = threshold * EstimatePower(1 - side) * RetreatScale(side, 0.01f, 1.5f) > EstimatePower(side);
         }
     }
 

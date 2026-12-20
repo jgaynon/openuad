@@ -324,8 +324,12 @@ public partial class MainShell : Control
     /// Gives the player and one rival a small fleet of real outfitted hulls so campaigns can fight battles.
     /// </summary>
     /// <summary>Real campaigns roll each battle's conditions from the accuracy table; the demo stays calm and clear.</summary>
-    private void ConfigureBattleWeather(CampaignSimulation sim) =>
+    private void ConfigureBattleWeather(CampaignSimulation sim)
+    {
         sim.BattleConditionTable = _demoCampaign || _gameData is null ? null : BattleConditionOptions.FromGameData(_gameData);
+        // Personalities come from the game data, so a loaded campaign takes them again.
+        if (!_demoCampaign && _gameData is not null) AiPersonality.Assign(sim.Nations, _gameData);
+    }
 
     private void PrepareFleets()
     {

@@ -89,6 +89,8 @@ public sealed class NationState
     public bool IsMajorPower { get; set; } = true;
     /// <summary>The nations named in the nation's own "liked" list; a minor it likes is likelier to join it.</summary>
     public IReadOnlyList<string> LikedNations { get; set; } = Array.Empty<string>();
+    /// <summary>The computer's temperament for this nation; none for the player's nation or when the data names none.</summary>
+    public AiPersonality? Personality { get; set; }
     public int ResearchTypeCount { get; set; }
     public bool UsesSavedResearchQueue { get; set; }
     public SavedEconomyInputs? ImportedEconomy { get; set; }

@@ -235,6 +235,7 @@ internal static class BattleTests
         yield return ("The computer's divisions retreat once their ships are broken and flooded", TestComputerRetreat);
         yield return ("A ship's estimated power weighs its price, armour, crew, speed, firepower, ammunition and damage", TestShipPower);
         yield return ("The computer's whole side retreats when its fleet's power falls below the threshold share of the enemy's", TestGeneralRetreat);
+        yield return ("A side's personality scales its retreat thresholds by defence over offence", TestRetreatPersonality);
         yield return ("Ships and torpedoes move along the battle speed curve", TestBattleSpeedCurve);
         yield return ("Ships turn by the original's rudder, turn rate and turn change", TestTurning);
         yield return ("Ships gather and lose speed at the original's acceleration and deceleration", TestAcceleration);
@@ -1897,6 +1898,63 @@ internal static class BattleTests
         sim.NextTick();
         Assert(!sim.GeneralRetreat(1), "a zero threshold never retreats");
         Assert(!sim.GeneralRetreat(2) && !sim.GeneralRetreat(-1), "unknown sides never retreat");
+    }
+
+    private static void TestRetreatPersonality()
+    {
+        // General retreat: the weak side holds at a threshold just under the power ratio, and retreats once a cautious
+        // personality scales the enemy's power up; the scale is clamped to 0.01..1.5.
+        float Ratio()
+        {
+            var probe = new BattleSimulation(PowerRules(), 5ul) { GeneralRetreatAllowed = true };
+            for (int i = 0; i < 3; i++) probe.AddShip(PowerShip($"S{i}", 0), i * 600f, 0f, 0f, 0f);
+            probe.AddShip(PowerShip("W", 1, price: 100f), 0f, 12000f, 180f, 0f);
+            return probe.EstimatePower(1) / probe.EstimatePower(0);
+        }
+        float ratio = Ratio();
+        string threshold = (ratio * 0.8f).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        bool Retreats(float offense, float defense)
+        {
+            var sim = new BattleSimulation(PowerRules(threshold), 5ul) { GeneralRetreatAllowed = true };
+            for (int i = 0; i < 3; i++) sim.AddShip(PowerShip($"S{i}", 0), i * 600f, 0f, 0f, 0f);
+            sim.AddShip(PowerShip("W", 1, price: 100f), 0f, 12000f, 180f, 0f);
+            foreach (var ship in sim.Ships) ship.HoldFire = true;
+            sim.SetPersonality(1, offense, defense);
+            sim.NextTick();
+            return sim.GeneralRetreat(1);
+        }
+        Assert(!Retreats(1f, 1f), "a neutral personality holds just above the threshold");
+        Assert(Retreats(1f, 1.3f), "a cautious personality (more defence than offence) retreats sooner");
+        Assert(!Retreats(1f, 1.2f), "but only once the scale passes the margin");
+        Assert(!Retreats(2f, 1f), "an aggressive personality holds");
+        Assert(Retreats(0f, 1f), "no offence clamps the scale to its 1.5 cap, which still retreats here");
+        threshold = (ratio * 0.6f).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        Assert(!Retreats(0f, 1f), "the general retreat scale goes no higher than 1.5");
+
+        // Division retreat: a division at about 40% health holds at the 0.3 threshold and retreats when defence over
+        // offence doubles it; the scale is clamped to 0.1..3.
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        bool DivisionRetreats(float offense, float defense, string threshold = "0.3")
+        {
+            var rules = RulesWith(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "0"), ("division_retreat_threshold", threshold));
+            var sim = new BattleSimulation(rules, 3ul) { PlayerSide = 0 };
+            sim.AddShip(SmokeShip("M", 0, false) with { Type = ShipType("dd"), Guns = armed }, 0f, 0f, 0f, 0f);
+            var them = sim.AddShip(SmokeShip("T", 1, false) with { Type = ShipType("dd"), Guns = armed }, 0f, 40000f, 0f, 0f);
+            foreach (var ship in sim.Ships) ship.HoldFire = true;
+            for (float water = 0f; them.FloodingRatio < 0.775f && water < 100f; water += 0.5f)
+                foreach (var section in them.Sections) section.Water = water;
+            while (them.StructureRatio < 0.775f) foreach (var section in them.Sections) section.AddDamage(section.MaxHp * 0.01f);
+            float health = BattleSimulation.RetreatHealth(them);
+            Assert(health > 0.32f && health < 0.48f && !them.IsSunk, $"fixture: the division is at {health:P0} health");
+            sim.SetPersonality(1, offense, defense);
+            sim.NextTick();
+            return them.Division.Retreating;
+        }
+        Assert(!DivisionRetreats(1f, 1f), "a neutral division holds above its threshold");
+        Assert(DivisionRetreats(1f, 2f), "a cautious division retreats sooner");
+        Assert(!DivisionRetreats(1f, 0.5f), "an aggressive division holds");
+        Assert(DivisionRetreats(1f, 100f, threshold: "0.15"), "the division scale is capped at 3, which still reaches past 40% here");
+        Assert(!DivisionRetreats(1f, 100f, threshold: "0.1"), "and no higher");
     }
 
     private static void TestComputerRetreat()
