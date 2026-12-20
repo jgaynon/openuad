@@ -95,6 +95,12 @@ public sealed class BattleSimulation
     /// <summary>Whether any division of <paramref name="side"/> can lay smoke now.</summary>
     public bool CanLaySmoke(int side) => _divisions.Any(d => d.Side == side && CanLaySmoke(d));
 
+    /// <summary>Sets the formation of every division of <paramref name="side"/>.</summary>
+    public void SetFormation(int side, DivisionFormation formation)
+    {
+        foreach (var division in _divisions.Where(d => d.Side == side)) division.Formation = formation;
+    }
+
     /// <summary>Orders every division of <paramref name="side"/> that can to lay smoke. Returns false when none could.</summary>
     public bool LaySmoke(int side)
     {
@@ -387,7 +393,8 @@ public sealed class BattleSimulation
     {
         float gap = BattleDivision.FollowingDistance(ship, ahead, _rules, ship.Division.Spread);
         var (fx, fz) = Angles.Forward(ahead.Heading);
-        float dx = ahead.X - fx * gap - ship.X, dz = ahead.Z - fz * gap - ship.Z;
+        var (sx, sz) = ship.Division.Station(ship, ahead, gap);
+        float dx = sx - ship.X, dz = sz - ship.Z;
         float along = dx * fx + dz * fz;
         float lateral = MathF.Abs(dx * fz - dz * fx);
         // The aim point runs ahead with the ship ahead, so the follower closes without turning back. Behind a ship that
@@ -1063,6 +1070,8 @@ public sealed class BattleSimulation
         {
             Add((ulong)d.Id);
             Add((ulong)d.Spread);
+            // Hashed only off the default, so replays recorded before formations keep their checksums.
+            if (d.Formation != DivisionFormation.Column) Add(0xF0UL + (ulong)d.Formation);
             AddFloat(d.SmokeEndsAt);
             AddFloat(d.SmokeCooldownEndsAt);
             AddFloat(d.SmokeCooldownMod);

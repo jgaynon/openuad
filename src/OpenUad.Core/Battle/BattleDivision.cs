@@ -7,9 +7,12 @@ namespace OpenUad.Core.Battle;
 /// <summary>How far apart the ships of a division keep.</summary>
 public enum DivisionSpread { Normal, Close, Far }
 
+/// <summary>How a division's ships stand to each other: one behind another, or abreast.</summary>
+public enum DivisionFormation { Column, Line }
+
 /// <summary>
-/// A group of ships of one type that sails in column behind its leader, the first ship still afloat. Each division
-/// lays its own smoke screen.
+/// A group of ships of one type that sails in column behind its leader, the first ship still afloat, or in line abreast
+/// of it. Each division lays its own smoke screen.
 /// </summary>
 public sealed class BattleDivision
 {
@@ -30,21 +33,39 @@ public sealed class BattleDivision
     /// <summary>How many ships the division takes before a new one is formed.</summary>
     public int Size { get; }
     public DivisionSpread Spread { get; set; }
+    public DivisionFormation Formation { get; set; }
     public IReadOnlyList<BattleShip> Ships => _ships;
     public BattleShip? Leader => _ships.FirstOrDefault(s => !s.IsSunk);
     internal bool IsFull => _ships.Count >= Size;
     internal void Add(BattleShip ship) => _ships.Add(ship);
 
-    /// <summary>The ship <paramref name="ship"/> follows: the one afloat before it, or null for the leader.</summary>
+    /// <summary>
+    /// The ship <paramref name="ship"/> keeps station on, or null for the leader. In column it is the ship afloat before
+    /// it; in line, the ship afloat two places before it (the leader for the second and third ships), so the line
+    /// spreads out on both sides of the leader.
+    /// </summary>
     public BattleShip? Ahead(BattleShip ship)
     {
-        BattleShip? ahead = null;
-        foreach (var s in _ships)
-        {
-            if (s == ship) return ahead;
-            if (!s.IsSunk) ahead = s;
-        }
-        return null;
+        if (ship.IsSunk) return null;
+        var afloat = _ships.Where(s => !s.IsSunk).ToList();
+        int index = afloat.IndexOf(ship);
+        if (index <= 0) return null;
+        return afloat[Formation == DivisionFormation.Line ? Math.Max(0, index - 2) : index - 1];
+    }
+
+    /// <summary>
+    /// Where <paramref name="ship"/> keeps station, given the ship it keeps station on and the gap: astern of it in
+    /// column; in line, abeam of it, to port for the ships at odd places among those afloat and to starboard for the
+    /// rest.
+    /// </summary>
+    public (float X, float Z) Station(BattleShip ship, BattleShip ahead, float gap)
+    {
+        var (fx, fz) = Angles.Forward(ahead.Heading);
+        if (Formation == DivisionFormation.Column) return (ahead.X - fx * gap, ahead.Z - fz * gap);
+        int index = _ships.Where(s => !s.IsSunk).ToList().IndexOf(ship);
+        float side = index % 2 == 1 ? -1f : 1f;
+        // Starboard of a heading is the forward direction turned a quarter clockwise.
+        return (ahead.X + fz * side * gap, ahead.Z - fx * side * gap);
     }
 
     // Smoke: one screen at a time, then a cooldown.

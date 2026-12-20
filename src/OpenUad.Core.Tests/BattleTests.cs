@@ -222,6 +222,7 @@ internal static class BattleTests
         yield return ("Ships form divisions of three or four of one type", TestDivisionsForm);
         yield return ("Following distance scales with size, lengths and spread", TestFollowingDistance);
         yield return ("Followers keep station astern and the leader keeps to the slowest ship", TestColumnFollowing);
+        yield return ("In line abreast ships keep station on both beams, two places up the division", TestLineFormation);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1075,6 +1076,76 @@ internal static class BattleTests
         third.OrderedHeading = 270f;
         sim.NextTick();
         Close(third.OrderedHeading, 270.0, msg: "manual helm overrides following");
+    }
+
+    private static void TestLineFormation()
+    {
+        var sim = new BattleSimulation(Rules(), 3ul);
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        var ships = new[]
+        {
+            sim.AddShip(SmokeShip("L", 0, false) with { Guns = armed, MaxSpeedKnots = 22f }, 0f, 0f, 0f, 15f),
+            sim.AddShip(SmokeShip("P", 0, false) with { Guns = armed, MaxSpeedKnots = 22f }, -500f, -400f, 0f, 15f),
+            sim.AddShip(SmokeShip("S", 0, false) with { Guns = armed, MaxSpeedKnots = 22f }, 500f, -400f, 0f, 15f),
+        };
+        var foe = sim.AddShip(SmokeShip("F", 1, false) with { Guns = armed }, 0f, 80000f, 180f, 0f);
+        foreach (var s in sim.Ships) s.HoldFire = true;
+        var division = ships[0].Division;
+        Assert(ships.All(s => s.Division == division) && division.Formation == DivisionFormation.Column, "fixture: one division, in column by default");
+        sim.SetFormation(0, DivisionFormation.Line);
+        Assert(division.Formation == DivisionFormation.Line && foe.Division.Formation == DivisionFormation.Column, "the order reaches only that side's divisions");
+        Assert(division.Ahead(ships[1]) == ships[0] && division.Ahead(ships[2]) == ships[0] && division.Ahead(ships[0]) is null,
+            "the second and third ships both keep station on the leader");
+
+        // Heading north (forward +z, starboard +x): the second ship stands to port, the third to starboard.
+        var (px, pz) = division.Station(ships[1], ships[0], 100f);
+        var (sx, sz) = division.Station(ships[2], ships[0], 100f);
+        Close(px, ships[0].X - 100.0, 1e-3, "port station x");
+        Close(pz, ships[0].Z, 1e-3, "port station z");
+        Close(sx, ships[0].X + 100.0, 1e-3, "starboard station x");
+        Close(sz, ships[0].Z, 1e-3, "starboard station z");
+
+        while (sim.Time < 900f) sim.NextTick();
+        Assert(sim.Winner is null, "fixture: the battle is still on");
+        var leader = ships[0];
+        var (fx, fz) = Angles.Forward(leader.Heading);
+        foreach (var (ship, sideSign) in new[] { (ships[1], -1f), (ships[2], 1f) })
+        {
+            float gap = BattleDivision.FollowingDistance(ship, leader, sim.Rules);
+            float wantX = leader.X + fz * sideSign * gap, wantZ = leader.Z - fx * sideSign * gap;
+            float off = MathF.Sqrt(MathF.Pow(wantX - ship.X, 2) + MathF.Pow(wantZ - ship.Z, 2));
+            Assert(off < 0.25f * gap, $"{ship.Spec.Name} keeps station abeam ({off:0} m off a {gap:0} m gap)");
+            Assert(MathF.Abs(Angles.Delta(ship.Heading - leader.Heading)) < 10f, $"{ship.Spec.Name} sails the leader's course");
+        }
+
+        // A fourth ship would keep station on the second, to port of it; losing the leader re-forms the line.
+        BattleShip[] four = Array.Empty<BattleShip>();
+        for (ulong seed = 1; seed < 100 && !(four.Length == 4 && four.All(s => s.Division == four[0].Division)); seed++)
+        {
+            var fourth = new BattleSimulation(Rules(), seed);
+            four = Enumerable.Range(0, 4).Select(i => fourth.AddShip(SmokeShip($"Q{i}", 0, false), i * 300f, 0f, 0f, 0f)).ToArray();
+        }
+        Assert(four.All(s => s.Division == four[0].Division), "fixture: a division of four");
+        {
+            four[0].Division.Formation = DivisionFormation.Line;
+            Assert(four[0].Division.Ahead(four[3]) == four[1], "the fourth ship keeps station two places up, on the second");
+            four[0].SinkReason = "structure";
+            Assert(four[0].Division.Ahead(four[2]) == four[1] && four[0].Division.Ahead(four[3]) == four[1] && four[0].Division.Ahead(four[1]) is null,
+                "the next ship afloat leads and the rest close up on it");
+            var (p2x, _) = four[0].Division.Station(four[2], four[1], 100f);
+            var (p3x, _) = four[0].Division.Station(four[3], four[1], 100f);
+            Close(p2x, four[1].X - 100.0, 1e-3, "the second ship afloat after the new leader stands to port");
+            Close(p3x, four[1].X + 100.0, 1e-3, "the third ship afloat stands to starboard");
+            Assert(four[0].Division.Ahead(four[0]) is null, "a sunk ship follows nobody");
+        }
+        ulong lineHash = sim.Checksum();
+        sim.SetFormation(0, DivisionFormation.Column);
+        Assert(division.Ahead(ships[2]) == ships[1], "back in column each follows the ship before it");
+        ulong columnHash = sim.Checksum();
+        Assert(columnHash != lineHash, "the checksum covers the formation");
+        sim.SetFormation(0, DivisionFormation.Line);
+        Assert(sim.Checksum() == lineHash, "and reverting restores it");
+        sim.SetFormation(0, DivisionFormation.Column);
     }
 
     private static void TestDivisionSmoke()

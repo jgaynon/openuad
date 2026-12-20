@@ -146,6 +146,8 @@ public partial class MainShell
         OnTacticalBattlePressed();
         // --lay-smoke orders the player's smoke screen as the battle opens.
         if (OS.GetCmdlineUserArgs().Contains("--lay-smoke")) _battle.OrderSmoke();
+        // --line-formation puts the player's divisions in line abreast as the battle opens.
+        if (OS.GetCmdlineUserArgs().Contains("--line-formation")) _battle.OrderLineFormation();
         _battle.AdvanceFleetBattle(seconds);
         if (!OS.GetCmdlineUserArgs().Contains("--campaign-battle-finish")) return;
         _battle.FinishFleetBattle();
