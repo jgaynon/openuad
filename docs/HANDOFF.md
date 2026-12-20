@@ -57,6 +57,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 8879334 | The player can split a ship off into its own division (X) or join it to the nearest other division (J); the new division keeps the old one's formation and spread (screenshot `division-split.png`) |
 | 3c45edd | Screens and scouts close on the nearest enemy in sight: their station moves toward it by a share of their weapon reach set by the ship type (a tenth for the player's, seven tenths for the computer's) (screenshot `division-guards-close.png`) |
 | 34dd5c1 | Screens and scouts start the battle on their stations, facing the flagship's heading, with their divisions in column behind them (screenshot `division-guards-placed.png`) |
+| (this commit) | A ship split off takes what the original passes on: its old division's smoke screen and screen or scout order, starting in column at normal spread |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -114,6 +115,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Trace what `UpdateDivisionBehaviour` copies when a ship splits off, and the follow-the-flagship rule for light divisions.
+1. Trace the follow-the-flagship order (`SetFollow`, `TakeFollowPosition`) so light divisions that roll it fall in with the flagship's division.
 2. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
 3. Graphical gun and damage cards in the battle panel (ROADMAP parity row 3), compared against a vanilla battle screenshot.

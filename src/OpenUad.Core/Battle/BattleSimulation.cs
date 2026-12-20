@@ -74,21 +74,27 @@ public sealed class BattleSimulation
     }
 
     /// <summary>
-    /// Splits <paramref name="ship"/> off into a division of its own, which takes its old division's formation and
-    /// spread. Returns null when the ship is sunk or already alone.
+    /// Splits <paramref name="ship"/> off into a division of its own, which keeps its old division's smoke screen and
+    /// screen or scout order. Returns null when the ship is sunk or already alone.
     /// </summary>
     public BattleDivision? SplitOff(BattleShip ship)
     {
         if (ship.IsSunk || !_ships.Contains(ship) || ship.Division.Ships.Count(s => !s.IsSunk) < 2) return null;
         var old = ship.Division;
         // Size 0: ships added later never join it as they would a division still forming, even once it is empty.
+        // As the original, the new division starts in column at normal spread, shares its old division's smoke screen
+        // and cooldown, and takes up the same screen or scout order.
         var division = new BattleDivision(_divisions.Count, old.Side, ship.Spec.Type.Name ?? "", 0)
         {
-            Formation = old.Formation,
-            Spread = old.Spread,
+            SmokeEndsAt = old.SmokeEndsAt,
+            SmokeCooldownEndsAt = old.SmokeCooldownEndsAt,
+            SmokeCooldownMod = old.SmokeCooldownMod,
         };
         _divisions.Add(division);
+        bool laying = old.SmokeLayers.Contains(ship);
         Transfer(ship, division);
+        if (laying && division.SmokeActive) division.SmokeLayers.Add(ship);
+        if (old.Guards is { } guarded) Guard(division, guarded, old.Scouting);
         return division;
     }
 

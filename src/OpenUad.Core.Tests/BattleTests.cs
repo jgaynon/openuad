@@ -1306,9 +1306,10 @@ internal static class BattleTests
         var split = sim.SplitOff(ships[1]);
         Assert(split is not null && ships[1].Division == split && split.Ships.SequenceEqual(new[] { ships[1] }) &&
             first.Ships.SequenceEqual(new[] { ships[0], ships[2] }), "the ship leaves for a division of its own");
-        Assert(split!.Formation == DivisionFormation.Line && split.Spread == DivisionSpread.Far && split.Side == 0,
-            "the new division keeps the old one's formation and spread");
-        Assert(!sim.IsLayingSmoke(ships[1]) && sim.IsLayingSmoke(ships[2]), "it leaves its old division's smoke screen");
+        Assert(split!.Formation == DivisionFormation.Column && split.Spread == DivisionSpread.Normal && split.Side == 0,
+            "the new division starts in column at normal spread");
+        Assert(sim.IsLayingSmoke(ships[1]) && sim.IsLayingSmoke(ships[2]) && sim.SmokeEndsAt(split) == sim.SmokeEndsAt(first),
+            "it keeps making the smoke screen it shares with its old division");
         Assert(first.Ahead(ships[2]) == ships[0] && split.Ahead(ships[1]) is null, "it leads itself, and the column closes up");
         Assert(sim.Checksum() != before, "the checksum sees the split");
         Assert(sim.SplitOff(ships[1]) is null, "a ship alone cannot split again");
@@ -1358,6 +1359,48 @@ internal static class BattleTests
         Assert(guard.Guards == flag.Division, "fixture: the escort screens");
         Assert(flagSim.Join(escort, flag.Division) && guard.Guards is null && flag.Division.TakenGuardSlots.Count == 0,
             "an emptied guard frees its slot");
+
+        // A ship split off a screen screens too, from the next free slot.
+        var pairSim = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "100")), 5ul) { AutoOrders = false };
+        var pairFlag = pairSim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true }, 0f, 0f, 0f, 0f);
+        var pair = Enumerable.Range(0, 2).Select(i => pairSim.AddShip(SmokeShip($"P{i}", 0, false) with { Type = ShipType("dd") }, 500f + i * 300f, 0f, 0f, 0f)).ToArray();
+        pairSim.AddShip(SmokeShip("X", 1, false), 0f, 60000f, 0f, 0f);
+        pairSim.NextTick();
+        Assert(pair[0].Division == pair[1].Division && pair[0].Division.Guards == pairFlag.Division, "fixture: a screen of two");
+        var alone = pairSim.SplitOff(pair[1])!;
+        Assert(alone.Guards == pairFlag.Division && !alone.Scouting && alone.GuardSlot == 1, "the split ship screens from the next slot");
+
+        // A ship split off a scout scouts too; emptying the original frees only its slot.
+        var scoutSim = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "100")), 5ul) { AutoOrders = false };
+        var scoutFlag = scoutSim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true }, 0f, 0f, 0f, 0f);
+        var scouts = Enumerable.Range(0, 2).Select(i => scoutSim.AddShip(SmokeShip($"Q{i}", 0, false) with { Type = ShipType("dd") }, 500f + i * 300f, 0f, 0f, 0f)).ToArray();
+        scoutSim.AddShip(SmokeShip("X", 1, false), 0f, 60000f, 0f, 0f);
+        scoutSim.NextTick();
+        var scoutDivision = scouts[0].Division;
+        Assert(scoutDivision == scouts[1].Division && scoutDivision.Scouting && scoutDivision.GuardSlot == 0, "fixture: a scout of two");
+        var scoutAlone = scoutSim.SplitOff(scouts[1])!;
+        Assert(scoutAlone.Guards == scoutFlag.Division && scoutAlone.Scouting && scoutAlone.GuardSlot == 1, "the split ship scouts from the next slot");
+        Assert(scoutSim.Join(scouts[0], scoutFlag.Division) && scoutDivision.Guards is null &&
+            scoutFlag.Division.TakenGuardSlots.SequenceEqual(new[] { 1 }), "emptying the original frees slot 0 and keeps slot 1");
+
+        // The split division shares the smoke cooldown and its leader's cooldown technology.
+        var coolSim = new BattleSimulation(RulesWith(("smoke_duration", "1"), ("smoke_cooldown", "100")), 7ul) { AutoOrders = false };
+        var cool = Enumerable.Range(0, 3).Select(i => coolSim.AddShip(SmokeShip($"C{i}", 0, true) with
+            { Type = ShipType("dd") with { CanLaySmoke = true }, SmokeCooldownMod = i == 0 ? 2f : 1f }, i * 300f, 0f, 0f, 0f)).ToArray();
+        coolSim.AddShip(SmokeShip("X", 1, false), 0f, 60000f, 0f, 0f);
+        var coolFirst = cool[0].Division;
+        Assert(cool.All(c => c.Division == coolFirst) && coolSim.LaySmoke(coolFirst), "fixture: three smoke makers lay smoke");
+        var early = coolSim.SplitOff(cool[1])!;
+        Assert(early.SmokeCooldownMod == 2f, "a ship split off mid-screen keeps the leader's cooldown technology");
+        float screenEnds = coolFirst.SmokeEndsAt;
+        for (int i = 0; i < 1000 && (coolFirst.SmokeActive || early.SmokeActive); i++) coolSim.NextTick();
+        Assert(coolFirst.SmokeCoolingDown && early.SmokeCoolingDown && early.SmokeCooldownEndsAt == coolFirst.SmokeCooldownEndsAt,
+            "both screens cool down together");
+        Assert(coolFirst.SmokeCooldownEndsAt >= screenEnds + 200f && coolFirst.SmokeCooldownEndsAt < screenEnds + 201f,
+            "the cooldown lasts twice as long");
+        var late2 = coolSim.SplitOff(cool[2])!;
+        Assert(late2.SmokeCoolingDown && late2.SmokeCooldownEndsAt == coolFirst.SmokeCooldownEndsAt && !coolSim.CanLaySmoke(late2),
+            "a ship split off during the cooldown cannot lay smoke until it ends");
     }
 
     private static void TestDivisionSmoke()
