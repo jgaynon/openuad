@@ -114,6 +114,8 @@ public sealed record BattleShipSpec(
     public float Price { get; init; }
     /// <summary>Crew training, 0 to 100.</summary>
     public float CrewTrainingAmount { get; init; }
+    /// <summary>The share of the complement aboard when the battle starts, 0 to 1.</summary>
+    public float StartCrewShare { get; init; } = 1f;
     /// <summary>The crew training multiplier on gun reload time (above 1 is slower).</summary>
     public float CrewReload { get; init; } = 1f;
 
@@ -271,7 +273,8 @@ public sealed class BattleShip
         _structureLimit = TotalHp * rules.Param("structure_sink", 40f) / 100f;
         _floodingLimit = 10f * rules.Param("flooding_sink", 80f);
         _fireLimit = Sections.Count * rules.Param("fire_sink", 80f) / 100f;
-        Crew = spec.TotalCrew;
+        Crew = spec.TotalCrew * (float.IsFinite(spec.StartCrewShare) ? Math.Clamp(spec.StartCrewShare, 0f, 1f) : 1f);
+        StartCrew = Crew;
     }
 
     public BattleShipSpec Spec { get; }
@@ -329,8 +332,10 @@ public sealed class BattleShip
     public bool Surrendered { get; internal set; }
     /// <summary>Removes <paramref name="amount"/> crewmen, clamped at 0.</summary>
     public void LoseCrew(float amount) => Crew = MathF.Max(0f, Crew - amount);
+    /// <summary>The crew aboard when the battle started.</summary>
+    public float StartCrew { get; }
     /// <summary>The crew lost so far in this battle.</summary>
-    public float CrewLost => MathF.Max(0f, Spec.TotalCrew - Crew);
+    public float CrewLost => MathF.Max(0f, StartCrew - Crew);
     /// <summary>The damage this ship's shells and torpedoes have done to enemy ships.</summary>
     public float DamageDealt { get; internal set; }
     public bool IsSunk => SinkReason is not null;

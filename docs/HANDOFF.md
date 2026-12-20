@@ -94,16 +94,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 9e94490 | Monthly crew training: each month every crew in service gains or loses training between `min_training_points` and `max_training_points`, by the nation's training budget (×1.15 at sea, scaled by a random roll), and can only rise to `base_max_crew_training`. Ships still building, laid up or sunk do not train |
 | 7062293 | Battle experience: after a campaign battle each surviving crew gains training for the damage it did to enemies and loses it for damage taken and crew lost, within the battle limits (half in the limited role). Ships are credited with every hit's damage, turrets and magazine detonations included. OpenUAD-built ships now keep their training beside their spec (`FleetShip.CrewTraining`), which fixes a crash in the next tactical battle after monthly training replaced a spec |
 | 9e1dc50 | Imported crews in battle: an imported ship whose design the evaluator can price now carries its design's complement, so it takes casualties, can surrender and learns less for crew lost, as built ships do |
+| (this commit) | Crew aboard: imported ships fight with their saved share of crew and keep what is left; ships in port below `min_crew_threshold` are laid up short of crew, ships at sea keep sailing but are not sent to battle, and each month ships in port, under repair or laid up are refilled from the crew pool with its training |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 198 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 199 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 207 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 208 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -176,6 +177,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Movement fuel holds each force's zone radius at its minimum; the original's power-projection widening is estimated to add only a few km with the shipped scaling. Ports are placed at their sea area's centre for refuelling at sea.
 - New-campaign wealth growth uses the original's desired growth at the start (cycle at its midpoint, no oil, war or revolution). The original's saved starting rate is lower and set elsewhere; that seed is not traced.
 - Crew training applies to campaign battles only; custom battles keep neutral crews. Ships OpenUAD builds itself start untrained (Cadets). Campaigns saved before this change will not load in the new client: the crew levels change battle outcomes, so they are now part of the battle fingerprint.
+- Ships at sea that fall below the crew threshold keep their at-sea status until they dock (vanilla's own check would lay them up wherever they are); they are only kept out of battle. Mothballed ships are never recrewed, since OpenUAD cannot tell a ship mothballed by choice.
 - The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
@@ -187,11 +189,11 @@ Design parity against 400 imported China designs (ours / original, by material w
 - The sea in rolled weather: the original's wave scale is weather-preset asset data per weather type and time of day (battle formulas §19), not code, so OpenUAD keeps its own rule (the sea follows the wind class).
 - Starting fleets: vanilla has no historical table. It simulates `fleet_generation_years` of AI shipbuilding before turn 0 (battle formulas §21), which needs an AI ship designer and per-personality build ratios that OpenUAD lacks. Every side still starts with six of the earliest hulls.
 - Battle objectives: partly traced (§23). The `kill`, `protect` and `sink_tonnage` checks and how the condition winner feeds the result still need tracing. Convoys also need transport ships, which OpenUAD has none of.
-- Battles start every crew at full strength; the save's share of crew aboard (`CrewPercent`) is not applied yet. Imported ships whose design inputs were not saved still have no complement.
+- Imported ships whose design inputs were not saved have no complement, so their crew share is not applied. Ships OpenUAD builds itself always sail fully manned (they have no saved crew share).
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
 1. Battle objectives: trace `CheckKill`, `CheckProtect` and `CheckSinkTonnage` (§23), then end typed battles when a side meets its objectives.
 2. Crew damage control: add the `fire_ex` stat (pumps, fire fighting, module repair) and scale it by the crew's damage-control level (§22).
-3. Crew aboard: start each ship's battle crew at its saved share of the complement (`CrewPercent`), and count only losses in the battle itself for experience, as vanilla's `StartCrewLosses` does.
+3. Crew aiming: apply the crews' aiming skill to torpedo accuracy, as vanilla does (§22).

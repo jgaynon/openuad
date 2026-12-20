@@ -29,6 +29,7 @@ internal static class FleetBattleTests
         yield return ("A nation's designs list each plan among its ships afloat and on order once", NationDesigns);
         yield return ("Crew training levels come from the table, least trained first", TrainingLevels);
         yield return ("Crews train each month by the training budget, up to a ceiling", MonthlyCrewTraining);
+        yield return ("Ships short of crew are laid up and refilled from the crew pool", CrewReplenishment);
         yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
         yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
         yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
@@ -305,6 +306,86 @@ internal static class FleetBattleTests
         Assert(other.NextTurn().Battles.Count == 0, "an empty type table brings no battles");
         other.BattleTypes = null;
         Assert(other.NextTurn().Battles.Count == 1, "without battle types every meeting is fought");
+    }
+
+    private static void CrewReplenishment()
+    {
+        var p = new ParamStore(new Dictionary<string, string> { ["min_crew_threshold"] = "0.3" });
+        SavedVesselState State(SavedVesselStatus status, float share, float repair = 100f) =>
+            new(status, null, null, null, null, null, repair) { CrewPercent = share };
+        foreach (float share in new[] { 0.2f, 0.25f })
+            Assert(CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.InPort, share), p).Status == SavedVesselStatus.LowCrew &&
+                CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.Repairing, share), p).Status == SavedVesselStatus.LowCrew,
+                $"{share} of the crew is too few to sail");
+        Assert(CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.InPort, 0.3f), p).Status == SavedVesselStatus.InPort,
+            "exactly the threshold is enough");
+        Assert(CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.Sunk, 0.1f), p).Status == SavedVesselStatus.Sunk &&
+            CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.Mothballed, 0f), p).Status == SavedVesselStatus.Mothballed,
+            "sunk and mothballed ships are not laid up for want of crew");
+        Assert(CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.LowCrew, 1f), p).Status == SavedVesselStatus.InPort &&
+            CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.LowCrew, 1f, 40f), p).Status == SavedVesselStatus.Repairing,
+            "a ship that has its crew back returns to port, or to its repairs");
+        Assert(CampaignSimulation.CheckLowCrew(State(SavedVesselStatus.Mothballed, 1f), p) is { Status: SavedVesselStatus.Commissioning, RepairProgress: 0f },
+            "a mothballed ship with a crew starts commissioning");
+
+        CampaignSimulation Campaign(int pool)
+        {
+            var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, p);
+            sim.Nations.Add(new NationState("n", "N", true, 1000, 1000)
+            {
+                ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false) { CrewPool = pool, AverageCrewPoolTraining = 50f },
+            });
+            var spec = Ship("s", 0, 10f, 1f, 5f).Spec with { TotalCrew = 1000f };
+            sim.Nations[0].Fleet.Add(new FleetShip("port", "c", spec) { ImportedState = State(SavedVesselStatus.InPort, 0.6f) with { CrewTraining = 10f } });
+            sim.Nations[0].Fleet.Add(new FleetShip("short", "c", spec) { ImportedState = State(SavedVesselStatus.InPort, 0.1f) with { CrewTraining = 10f } });
+            sim.Nations[0].Fleet.Add(new FleetShip("sea", "c", spec) { ImportedState = State(SavedVesselStatus.AtSea, 0.6f) with { CrewTraining = 10f } });
+            sim.Nations[0].Fleet.Add(new FleetShip("adrift", "c", spec) { ImportedState = State(SavedVesselStatus.AtSea, 0.1f) with { CrewTraining = 10f } });
+            sim.Nations[0].Fleet.Add(new FleetShip("slip", "c", spec) { ImportedState = State(SavedVesselStatus.Building, 0f, 0f) with { CrewTraining = 0f } });
+            return sim;
+        }
+        var full = Campaign(5000);
+        full.NextTurn();
+        var fleet = full.Nations[0].Fleet;
+        for (int month = 0; month < 2; month++)
+        {
+            Assert(fleet[3].ImportedState is { Status: SavedVesselStatus.AtSea, CrewPercent: 0.1f } && !full.IsDeployable(fleet[3]) &&
+                fleet[2].ImportedState is { Status: SavedVesselStatus.AtSea, CrewPercent: 0.6f } && full.IsDeployable(fleet[2]),
+                $"ships at sea keep their status and crew until they dock, and one short of crew is not sent to battle ({month})");
+            Assert(fleet[4].ImportedState is { Status: SavedVesselStatus.Building, CrewPercent: 0f }, $"a ship on the slip is not crewed ({month})");
+            if (month == 0) full.NextTurn();
+        }
+        Assert(fleet[0].ImportedState is { Status: SavedVesselStatus.InPort, CrewPercent: 1f } && fleet[1].ImportedState is { Status: SavedVesselStatus.InPort, CrewPercent: 1f } &&
+            full.Nations[0].ImportedEconomy?.CrewPool == 5000 - 400 - 1000,
+            $"the ship in port takes its missing 400 men, the laid-up one a full 1,000, the one at sea none: {full.Nations[0].ImportedEconomy?.CrewPool} " +
+            string.Join(" ", fleet.Select(s => $"{s.ImportedState?.Status}/{s.ImportedState?.CrewPercent}")));
+        // Training blends towards the pool's by the share of new men, then the month's training follows; budgets here
+        // are too small to train, so both only slip from the blended value.
+        Assert(CampaignSimulation.CrewTrainingOf(fleet[0]) is > 20f and <= 26f && CampaignSimulation.CrewTrainingOf(fleet[1]) is > 44f and <= 50f,
+            $"new men bring the pool's training: {CampaignSimulation.CrewTrainingOf(fleet[0])} {CampaignSimulation.CrewTrainingOf(fleet[1])}");
+        // A fractional shortfall is filled in one month and costs nothing the next.
+        var odd = Campaign(5000);
+        odd.Nations[0].Fleet[0] = odd.Nations[0].Fleet[0] with { ImportedState = odd.Nations[0].Fleet[0].ImportedState! with { CrewPercent = 0.59975f } };
+        odd.NextTurn();
+        int afterFirst = odd.Nations[0].ImportedEconomy!.CrewPool!.Value;
+        odd.NextTurn();
+        Assert(odd.Nations[0].Fleet[0].ImportedState?.CrewPercent == 1f && afterFirst == 5000 - 400 - 1000 &&
+            odd.Nations[0].ImportedEconomy?.CrewPool == afterFirst, $"a full ship takes no more men: {afterFirst} {odd.Nations[0].ImportedEconomy?.CrewPool}");
+        var empty = Campaign(400);
+        empty.NextTurn();
+        Assert(empty.Nations[0].Fleet[0].ImportedState?.CrewPercent == 0.6f && empty.Nations[0].Fleet[1].ImportedState?.Status == SavedVesselStatus.LowCrew &&
+            empty.Nations[0].ImportedEconomy?.CrewPool == 400, "a pool no larger than the need gives nothing");
+        Assert(!empty.Nations[0].Fleet[1].IsAvailable && !empty.IsDeployable(empty.Nations[0].Fleet[1]), "a ship short of crew cannot be sent to battle");
+        var folder = Directory.CreateTempSubdirectory("openuad-crew-");
+        try
+        {
+            string path = Path.Combine(folder.FullName, "crew.openuad");
+            OpenUadCampaignSave.Write(path, empty);
+            var loaded = OpenUadCampaignSave.Read(path, empty.Params, empty.BattleRules);
+            Assert(loaded.Nations[0].Fleet[1].ImportedState is { Status: SavedVesselStatus.LowCrew, CrewPercent: 0.1f } &&
+                loaded.Nations[0].Fleet[3].ImportedState is { Status: SavedVesselStatus.AtSea, CrewPercent: 0.1f } &&
+                !loaded.IsDeployable(loaded.Nations[0].Fleet[3]), "a crew shortage survives a save");
+        }
+        finally { folder.Delete(true); }
     }
 
     private static void MonthlyCrewTraining()
@@ -618,6 +699,49 @@ internal static class FleetBattleTests
         Assert(BattleResolver.Start(rules, new[] { imported with { DesignCost = 555f } }, r0.Fleet, 3000f, 7).Simulation.Ships[0].Spec.Price == 555f,
             "a design OpenUAD priced comes first");
         calm.CancelUnstartedFleetBattle(plain);
+
+        // An imported ship sails into battle with the share of its crew the save has aboard, counts only the men it
+        // loses in the battle, and keeps what it has left.
+        var manned = imported with
+        {
+            Spec = imported.Spec with { TotalCrew = 1000f },
+            ImportedState = imported.ImportedState! with { CrewPercent = 0.5f },
+        };
+        var half = BattleResolver.Start(rules, new[] { manned }, r0.Fleet, 3000f, 7).Simulation.Ships[0];
+        Assert(half.Crew == 500f && half.StartCrew == 500f && half.CrewLost == 0f && half.CrewPercents == 0.5f,
+            $"half the crew aboard: {half.Crew} {half.StartCrew} {half.CrewLost}");
+        var built = BattleResolver.Start(rules, new[] { p0.Fleet[0] with { Spec = p0.Fleet[0].Spec with { TotalCrew = 800f } } }, r0.Fleet, 3000f, 7).Simulation.Ships[0];
+        Assert(built.Crew == 800f, "a ship OpenUAD built sails fully manned");
+        p0.Fleet[0] = manned;
+        r0.Fleet[0] = Ship("Hitter", 1, 6f, 0.3f, 0.2f);
+        var fought = calm.ResolveFleetBattle(p0, r0, rules, 3000f, 7)!;
+        var outcome = fought.Ships.Single(s => s.Side == 0);
+        Assert(outcome.CrewShareAfter is float left && left < 0.5f && p0.Fleet.Count == 1 &&
+            p0.Fleet[0].ImportedState?.CrewPercent == left && MathF.Abs(outcome.CrewLost - (0.5f - left) * 1000f) < 0.01f,
+            $"the crew left goes back to the save: {outcome.CrewShareAfter} {p0.Fleet[0].ImportedState?.CrewPercent} {outcome.CrewLost}");
+        Assert(p0.Fleet[0].ImportedState?.Status == SavedVesselStatus.AtSea, "a ship at sea keeps sailing whatever crew it has left");
+        p0.Fleet[0] = manned with { ImportedState = manned.ImportedState! with { CrewPercent = 0.3001f } };
+        r0.Fleet.Clear();
+        r0.Fleet.Add(Ship("Hitter", 1, 6f, 0.3f, 0.2f));
+        var adrift = calm.ResolveFleetBattle(p0, r0, rules, 3000f, 7)!.Ships.Single(s => s.Side == 0);
+        Assert(adrift.CrewShareAfter is < 0.3f && p0.Fleet[0].ImportedState?.Status == SavedVesselStatus.AtSea && !calm.IsDeployable(p0.Fleet[0]),
+            $"a ship at sea left short of crew sails on but is not sent to battle: {adrift.CrewShareAfter}");
+        // A save without a crew share starts the ship fully manned and still records its losses.
+        p0.Fleet[0] = manned with { ImportedState = manned.ImportedState! with { CrewPercent = null } };
+        r0.Fleet.Clear();
+        r0.Fleet.Add(Ship("Hitter", 1, 6f, 0.3f, 0.2f));
+        var unknown = calm.ResolveFleetBattle(p0, r0, rules, 3000f, 7)!.Ships.Single(s => s.Side == 0);
+        Assert(unknown.CrewShareAfter is float rest && rest < 1f && p0.Fleet[0].ImportedState?.CrewPercent == rest,
+            $"losses are kept when the save had no crew share: {unknown.CrewShareAfter} {p0.Fleet[0].ImportedState?.CrewPercent}");
+        // A ship fighting from port with barely enough men is laid up once it loses some.
+        p0.Fleet[0] = manned with { ImportedState = manned.ImportedState! with { Status = SavedVesselStatus.InPort, CrewPercent = 0.3001f } };
+        r0.Fleet.Clear();
+        r0.Fleet.Add(Ship("Hitter", 1, 6f, 0.3f, 0.2f));
+        Assert(calm.IsDeployable(p0.Fleet[0]), "the threshold's worth of crew can still fight");
+        var thinned = calm.ResolveFleetBattle(p0, r0, rules, 3000f, 7)!.Ships.Single(s => s.Side == 0);
+        Assert(thinned.CrewShareAfter is < 0.3f && p0.Fleet.Count == 1 &&
+            p0.Fleet[0].ImportedState is { Status: SavedVesselStatus.LowCrew } && !calm.IsDeployable(p0.Fleet[0]),
+            $"a ship left short of crew is laid up: {thinned.CrewShareAfter} {p0.Fleet[0].ImportedState?.Status}");
 
         // Only storms can be rolled, so the wind must be strong or very strong and the sea must follow it.
         var table = new BattleConditionOptions(new[]

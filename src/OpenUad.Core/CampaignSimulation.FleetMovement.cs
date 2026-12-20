@@ -306,9 +306,9 @@ public sealed partial class CampaignSimulation
         return target ?? (hasEnemy ? station.PatrolAreaId! : station.HomePortId!);
     }
 
-    private static bool HasReadyShips(NationState nation) => nation.Fleet.Any(s => s.IsAvailable);
+    private bool HasReadyShips(NationState nation) => nation.Fleet.Any(IsDeployable);
 
-    private static bool CanBlockade(FleetTheatre theatre, NationState attacker, NationState defender)
+    private bool CanBlockade(FleetTheatre theatre, NationState attacker, NationState defender)
     {
         if (theatre.StationFor(attacker.Id) is not { Position: FleetPosition.PatrolArea, LocationId: { } area } ||
             theatre.StationFor(defender.Id) is not { } destination || !HasReadyShips(attacker) ||

@@ -58,6 +58,83 @@ public sealed partial class CampaignSimulation
         return gain == 0f ? ship : WithCrewTraining(ship, Math.Clamp(CrewTrainingOf(ship) + gain, 0f, 100f));
     }
 
+    /// <summary>
+    /// The game's crew check: a ship with less than <c>min_crew_threshold</c> of its crew aboard is laid up short of
+    /// crew, unless it is sunk, scrapped or mothballed. A ship that was short of crew and has enough again returns to
+    /// port, or to repairs if those are unfinished; a mothballed ship that has its crew starts commissioning.
+    /// </summary>
+    internal static SavedVesselState CheckLowCrew(SavedVesselState state, ParamStore parameters)
+    {
+        float share = state.CrewPercent is float aboard && float.IsFinite(aboard) ? aboard : 1f;
+        if (share < parameters.GetFloat("min_crew_threshold", 0.3f))
+            return state.Status is SavedVesselStatus.Sunk or SavedVesselStatus.Scrapped or SavedVesselStatus.Mothballed
+                ? state : state with { Status = SavedVesselStatus.LowCrew };
+        return state.Status switch
+        {
+            SavedVesselStatus.LowCrew => state with
+                { Status = state.RepairProgress == 100f ? SavedVesselStatus.InPort : SavedVesselStatus.Repairing },
+            SavedVesselStatus.Mothballed => state with { Status = SavedVesselStatus.Commissioning, RepairProgress = 0f },
+            _ => state,
+        };
+    }
+
+    /// <summary>
+    /// A ship can be sent into battle when it is available and has at least <c>min_crew_threshold</c> of its crew
+    /// aboard. A ship at sea keeps its status until it docks, so its crew is checked here instead.
+    /// </summary>
+    internal bool IsDeployable(FleetShip ship) => ship.IsAvailable &&
+        !(ship.ImportedState is { CrewPercent: float share } && float.IsFinite(share) &&
+          share < Params.GetFloat("min_crew_threshold", 0.3f));
+
+    /// <summary>
+    /// Each month crews short of men are filled from the nation's crew pool: a ship laid up short of crew takes a full
+    /// complement, and one in port or under repair takes what it is missing. New men bring the pool's training with
+    /// them. A pool no larger than the need gives nothing. Only ships in port, under repair or laid up short of crew are
+    /// touched: ships at sea wait until they dock, and ships building, mothballed or gone are left alone.
+    /// </summary>
+    private void ReplenishCrews(NationState nation)
+    {
+        for (int i = 0; i < nation.Fleet.Count; i++)
+        {
+            var ship = nation.Fleet[i];
+            if (ship.IsSunk || ship.ImportedState is not { CrewPercent: float share } original || !float.IsFinite(share) ||
+                ship.Spec.TotalCrew <= 0f ||
+                original.Status is not (SavedVesselStatus.InPort or SavedVesselStatus.Repairing or SavedVesselStatus.LowCrew))
+                continue;
+            float total = ship.Spec.TotalCrew;
+            var state = CheckLowCrew(original, Params);
+            if (state.Status == SavedVesselStatus.LowCrew)
+            {
+                if (TakeCrew(nation, (int)total) is float poolTraining)
+                    state = CheckLowCrew(state with { CrewPercent = 1f, CrewTraining = poolTraining }, Params);
+            }
+            else if (share < 1f && state.Status is SavedVesselStatus.InPort or SavedVesselStatus.Repairing)
+            {
+                int amount = Math.Max((int)((1f - share) * (int)total + 0.5f), 1);
+                if (TakeCrew(nation, amount) is float poolTraining)
+                {
+                    float current = CrewTrainingOf(ship);
+                    float blend = Math.Clamp(amount / total, 0f, 1f);
+                    state = CheckLowCrew(state with
+                    {
+                        // The missing men are counted rounded, so taking them fills the ship.
+                        CrewPercent = 1f,
+                        CrewTraining = current + (poolTraining - current) * blend,
+                    }, Params);
+                }
+            }
+            if (state != original) nation.Fleet[i] = ship with { ImportedState = state };
+        }
+    }
+
+    // Takes men from the nation's crew pool when it has more than needed; returns the pool's training, or null.
+    private static float? TakeCrew(NationState nation, int amount)
+    {
+        if (nation.ImportedEconomy is not { CrewPool: int pool } economy || amount >= pool) return null;
+        nation.ImportedEconomy = economy with { CrewPool = pool - amount };
+        return economy.AverageCrewPoolTraining is float training && float.IsFinite(training) ? training : 0f;
+    }
+
     // Its own stream per nation and month, so training never shifts the campaign's replayed draws.
     internal static BattleRandom CrewRandom(string nationId, int turn, int seed) =>
         new(AiPersonality.Mix(nationId + "/crew/" + turn, seed));

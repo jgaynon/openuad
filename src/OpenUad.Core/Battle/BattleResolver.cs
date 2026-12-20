@@ -42,6 +42,8 @@ public sealed record ShipBattleResult(string Name, int Side, bool Sunk, string? 
     public float DamageDealt { get; init; }
     /// <summary>The crew the ship lost.</summary>
     public float CrewLost { get; init; }
+    /// <summary>The share of the complement aboard at the end, 0 to 1; null when the ship has no complement.</summary>
+    public float? CrewShareAfter { get; init; }
 
     /// <summary>The fuel left, 0 to 100, after burning <see cref="FuelBurned"/> from <paramref name="fuel"/> with a range of <paramref name="rangeKm"/> km.</summary>
     public static float FuelAfter(float fuel, float burned, int rangeKm) =>
@@ -111,7 +113,7 @@ public sealed class FleetEngagement
         var outcomes = Simulation.Ships.Select((ship, index) => new ShipBattleResult(
             Fleet[index].Name, ship.Spec.Side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
             ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage), ship.FuelBurned)
-            { DamageDealt = ship.DamageDealt, CrewLost = ship.CrewLost }).ToArray();
+            { DamageDealt = ship.DamageDealt, CrewLost = ship.CrewLost, CrewShareAfter = ship.Spec.TotalCrew > 0f ? ship.CrewPercents : null }).ToArray();
         Result = new FleetBattleResult(Simulation.Winner ?? BattleResolver.Decide(Simulation),
             Simulation.Time, Array.AsReadOnly(outcomes));
     }
@@ -167,6 +169,9 @@ public static class BattleResolver
                 // knows its price, and an imported ship carries both from the save.
                 Price = Known(ship.DesignCost) ?? Known(ship.ImportedState?.DesignCost) ?? ship.Spec.Price,
                 CrewTrainingAmount = Math.Clamp(CampaignSimulation.CrewTrainingOf(ship), 0f, 100f),
+                // An imported ship goes into battle with the share of its crew the save has aboard.
+                StartCrewShare = ship.ImportedState?.CrewPercent is float aboard && float.IsFinite(aboard)
+                    ? Math.Clamp(aboard, 0f, 1f) : ship.Spec.StartCrewShare,
             };
             var battle = sim.AddShip(spec, x, z + start + i * spacing, heading, MathF.Min(15f, MathF.Max(0f, ship.Spec.MaxSpeedKnots)));
             battle.OrderedHeading = heading;

@@ -254,6 +254,7 @@ public sealed partial class CampaignSimulation
         // 4. Repairs at the end of the month. Fleets in the patrol area must return to port.
         foreach (var nation in Nations)
         {
+            ReplenishCrews(nation);
             TrainCrews(nation);
             AdvanceShipyard(nation);
             if (FleetTheatre?.StationFor(nation.Id) is { Position: not FleetPosition.HomePort }) continue;
@@ -340,8 +341,8 @@ public sealed partial class CampaignSimulation
         return a.Length == 0 || b.Length == 0 ? null : StartBattle(first, second, a, b, rules, rangeMeters, seed, maxSeconds);
     }
 
-    private static FleetShip[] ReadyShips(NationState nation) =>
-        nation.Fleet.Where(s => s.IsAvailable).ToArray();
+    private FleetShip[] ReadyShips(NationState nation) =>
+        nation.Fleet.Where(IsDeployable).ToArray();
 
     private FleetEngagement StartBattle(NationState first, NationState second, IReadOnlyList<FleetShip> a,
         IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds, CampaignBattleType? battleType = null)
@@ -388,6 +389,11 @@ public sealed partial class CampaignSimulation
                     after = after with { ImportedState = state with { Fuel = ShipBattleResult.FuelAfter(fuel, outcome.FuelBurned, range) } };
                 else if (original.ImportedState is null && original.RangeKm is int own && own > 0)
                     after = after with { Fuel = ShipBattleResult.FuelAfter(original.Fuel, outcome.FuelBurned, own) };
+                // An imported ship keeps the crew it has left.
+                if (after.ImportedState is { } crewState && outcome.CrewShareAfter is float share)
+                    after = after with { ImportedState = crewState.Status == SavedVesselStatus.AtSea
+                        ? crewState with { CrewPercent = share }
+                        : CheckLowCrew(crewState with { CrewPercent = share }, Params) };
                 fleet[index] = AfterBattleTraining(after, outcome);
             }
         }
