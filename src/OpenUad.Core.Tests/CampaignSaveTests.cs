@@ -193,7 +193,7 @@ internal static class CampaignSaveTests
             "@name,type,beamCoef,draughtCoef\nhull,hull,1,2\n"u8.ToArray(), "synthetic parts");
         var types = UadCsvParser.ParseVanilla("shipTypes", "@name\nca\n"u8.ToArray(), "synthetic types");
         var technologies = UadCsvParser.ParseVanilla("technologies",
-            "@name,effect,component\ntrial-tech,\"build(10), smoke_duration(30), smoke_cooldown(20)\",trial-engine\nother,\"build(50), smoke_duration(500)\",unused-engine\n"u8.ToArray(), "synthetic technologies");
+            "@name,effect,component\ntrial-tech,\"build(10), smoke_duration(30), smoke_cooldown(20), ap_penetration(20), he_penetration(10)\",trial-engine\nother,\"build(50), smoke_duration(500)\",unused-engine\n"u8.ToArray(), "synthetic technologies");
         var data = new LoadedGameData(new Dictionary<string, CsvTable>
             { ["parts"] = parts, ["shipTypes"] = types, ["technologies"] = technologies },
             new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
@@ -223,6 +223,8 @@ internal static class CampaignSaveTests
         Assert(MathF.Abs(withData.Spec.SmokeCooldownMod - 0.8f) < 1e-5f,
             $"smoke cools down faster by the fitted technology's percentage ({withData.Spec.SmokeCooldownMod})");
         Assert(fleetShip.Spec.SmokeCooldownMod == 1f, "without game data the cooldown is unscaled");
+        Assert(MathF.Abs(withData.Spec.PenetrationTech - 1.15f) < 1e-5f && fleetShip.Spec.PenetrationTech == 1f,
+            $"an imported ship's penetration technology is the mean of its AP and HE bonuses ({withData.Spec.PenetrationTech})");
 
         // Without a saved technology list, the build year's technologies count, and later ones do not.
         var dated = UadCsvParser.ParseVanilla("technologies",

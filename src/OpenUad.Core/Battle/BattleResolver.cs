@@ -130,6 +130,8 @@ public static class BattleResolver
         return new FleetEngagement(sim, first.Concat(second).ToArray(), maxSeconds);
     }
 
+    private static float? Known(float? price) => price is > 0f and var p && float.IsFinite(p) ? p : null;
+
     /// <summary>Both ships are laid out side by side, broadside to the enemy line.</summary>
     private static void Add(BattleSimulation sim, IReadOnlyList<FleetShip> fleet, int side, float x, float z)
     {
@@ -141,7 +143,16 @@ public static class BattleResolver
         {
             var ship = fleet[i];
             // The fleet's side decides, not whatever side the spec was built with.
-            var spec = ship.Spec with { Side = side, IsFlagship = ship.Spec.IsFlagship || (!hasFlagship && i == 0) };
+            var spec = ship.Spec with
+            {
+                Side = side,
+                IsFlagship = ship.Spec.IsFlagship || (!hasFlagship && i == 0),
+                // The design's price and the crew's training weigh the ship's estimated power: a ship OpenUAD built
+                // knows its price, and an imported ship carries both from the save.
+                Price = Known(ship.DesignCost) ?? Known(ship.ImportedState?.DesignCost) ?? ship.Spec.Price,
+                CrewTrainingAmount = ship.ImportedState?.CrewTraining is float training && float.IsFinite(training)
+                    ? Math.Clamp(training, 0f, 100f) : ship.Spec.CrewTrainingAmount,
+            };
             var battle = sim.AddShip(spec, x, z + start + i * spacing, heading, MathF.Min(15f, MathF.Max(0f, ship.Spec.MaxSpeedKnots)));
             battle.OrderedHeading = heading;
             battle.OrderedSpeedKnots = MathF.Min(12f, ship.Spec.MaxSpeedKnots);

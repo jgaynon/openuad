@@ -105,6 +105,7 @@ public static class CampaignFleet
             // Smoke duration merges as an "add" technology effect.
             SmokeDurationMod = technology?.Add("smoke_duration") ?? 1f,
             SmokeCooldownMod = technology?.Reduce("smoke_cooldown") ?? 1f,
+            PenetrationTech = technology is null ? 1f : (technology.Add("ap_penetration") + technology.Add("he_penetration")) / 2f,
             ConningTowerZ = TowerPosition("tower_main"),
             FireControlZ = TowerPosition("tower_sec"),
         };

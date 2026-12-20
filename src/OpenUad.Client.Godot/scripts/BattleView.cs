@@ -1298,6 +1298,7 @@ public sealed partial class BattleView : HSplitContainer
         {
             float ends = _sim.SmokeEndsAt(side);
             if (!float.IsNaN(ends)) lines.Add($"{(side == 0 ? "Your" : "Enemy")} smoke screen: {MathF.Max(0f, ends - _sim.Time):F0} s left");
+            if (_sim.GeneralRetreat(side)) lines.Add(side == 0 ? "Your fleet is retreating" : "The enemy fleet is retreating");
         }
         // Shoot info, as in the original: why the commanded ship's main guns hit as often as they do.
         if (Commanded() is { Target: { IsSunk: false, Spotted: true } target } shooter &&

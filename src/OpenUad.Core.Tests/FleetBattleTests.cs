@@ -183,6 +183,20 @@ internal static class FleetBattleTests
         var calm = Campaign(out var p0, out var r0);
         var plain = calm.BeginFleetBattle(p0, r0, rules, 3000f, 7)!;
         Assert(plain.Weather is null && plain.Simulation.Conditions is null, "without the table a campaign battle is calm and clear");
+        Assert(plain.Simulation.GeneralRetreatAllowed, "the computer may call a general retreat in a campaign battle");
+        Assert(!BattleResolver.Start(rules, p0.Fleet, r0.Fleet, 3000f, 7).Simulation.GeneralRetreatAllowed,
+            "a battle outside the campaign has no general retreat");
+        var priced = BattleResolver.Start(rules, new[] { p0.Fleet[0] with { DesignCost = 12345f } }, r0.Fleet, 3000f, 7);
+        Assert(priced.Simulation.Ships[0].Spec.Price == 12345f && priced.Simulation.Ships[1].Spec.Price == r0.Fleet[0].Spec.Price,
+            "a built ship carries its design's price into battle");
+        var imported = p0.Fleet[0] with
+        {
+            ImportedState = new SavedVesselState(SavedVesselStatus.AtSea, null, null, null, null, null, null) { DesignCost = 777f, CrewTraining = 40f },
+        };
+        var carried = BattleResolver.Start(rules, new[] { imported }, r0.Fleet, 3000f, 7).Simulation.Ships[0].Spec;
+        Assert(carried.Price == 777f && carried.CrewTrainingAmount == 40f, $"an imported ship carries its saved price and crew training: {carried.Price}, {carried.CrewTrainingAmount}");
+        Assert(BattleResolver.Start(rules, new[] { imported with { DesignCost = 555f } }, r0.Fleet, 3000f, 7).Simulation.Ships[0].Spec.Price == 555f,
+            "a design OpenUAD priced comes first");
         calm.CancelUnstartedFleetBattle(plain);
 
         // Only storms can be rolled, so the wind must be strong or very strong and the sea must follow it.

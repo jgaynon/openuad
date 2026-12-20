@@ -166,6 +166,7 @@ public static class OutfittedDesign
             ModuleRepairMod = design.Tech.Add("module_repair") * StatEffect("module_repair"),
             EngineRepairMod = design.Tech.Add("module_repair_engine"),
             StructureSlowdownStat = StatEffect("structure_slowdown"),
+            PenetrationTech = (design.Tech.Add("ap_penetration") + design.Tech.Add("he_penetration")) / 2f,
             FloodingSlowdownStat = StatEffect("flooding_slowdown"),
         };
         if (!stats.Has("vis")) return spec;

@@ -263,6 +263,90 @@ public sealed class BattleSimulation
         }
     }
 
+    /// <summary>Whether the computer's sides may call a general retreat. Campaign battles allow it; skirmishes, like the original's custom battles, do not.</summary>
+    public bool GeneralRetreatAllowed { get; set; }
+
+    private readonly bool[] _generalRetreat = new bool[2];
+
+    /// <summary>Whether <paramref name="side"/> has called a general retreat, which turns all its divisions away.</summary>
+    public bool GeneralRetreat(int side) => side is 0 or 1 && _generalRetreat[side];
+
+    // Every thirty seconds each side the computer commands calls a general retreat, or calls it off, when its fleet's
+    // estimated power falls below the general retreat threshold times the enemy's. The original scales the enemy's
+    // power by its AI personality's defence over offence, clamped to 0.01..1.5; OpenUAD has no personalities, so the
+    // scale is 1.
+    private void GeneralRetreats()
+    {
+        if (!GeneralRetreatAllowed) return;
+        float threshold = _rules.Param("general_retreat_threshold", 0.5f);
+        for (int side = 0; side < 2; side++)
+        {
+            if (PlayerSide == side || !_ships.Any(s => s.Spec.Side == side && !s.IsSunk && !s.Surrendered)) continue;
+            _generalRetreat[side] = threshold * EstimatePower(1 - side) > EstimatePower(side);
+        }
+    }
+
+    /// <summary>
+    /// A side's estimated fighting power, as the original weighs it for a general retreat: the sum over its ships afloat
+    /// that still have weapons and ammunition of each ship's power (<see cref="ShipPower"/>), at least 1.
+    /// </summary>
+    public float EstimatePower(int side)
+    {
+        float tons = 0f, price = 0f;
+        foreach (var ship in _ships)
+            if (ship.Spec.Price > 0f && ship.Spec.Tonnage > 0f && float.IsFinite(ship.Spec.Price)) (tons, price) = (tons + ship.Spec.Tonnage, price + ship.Spec.Price);
+        float perTon = tons > 0f ? price / tons : 1f;
+        double total = 0d;
+        foreach (var ship in _ships)
+        {
+            if (ship.Spec.Side != side || ship.IsSunk || ship.Surrendered || !WeaponGroups(ship).Any(g => g.Ammo > 0)) continue;
+            total += ShipPower(ship, perTon);
+        }
+        return (float)Math.Clamp(total, 1d, 1e37d);
+    }
+
+    // One entry per kind of weapon, however many mounts carry it: its share of the ship's firepower and its ammunition.
+    private IEnumerable<(double Firepower, int Ammo, int Full)> WeaponGroups(BattleShip ship)
+    {
+        double pen = ship.Spec.PenetrationTech;
+        // A kind is the part the mounts share (its gun, calibre and barrels), whatever each mount is called.
+        foreach (var group in ship.Guns.GroupBy(g => (g.Spec.Gun.Name, g.Spec.Gun.CaliberInch, g.Spec.Barrels, g.Spec.IsCasemate)))
+        {
+            var spec = group.First().Spec;
+            yield return (_rules.Param("section_damage_gun", 15f) * pen * spec.WeaponDamageBonus * 4d * spec.Gun.DamageMod,
+                group.Sum(g => g.Ammo), group.Sum(g => g.FullAmmo));
+        }
+        foreach (var group in ship.Torpedoes.GroupBy(t => (t.Spec.Tubes, t.Spec.DamageMod)))
+            yield return (_rules.Param("section_damage_torpedo", 70f) * pen * group.First().Spec.DamageMod * 20d,
+                group.Sum(t => t.Ammo), group.Sum(t => t.FullAmmo));
+    }
+
+    /// <summary>
+    /// One ship's estimated power: its price (or <paramref name="pricePerTon"/> times its tonnage when unknown) raised to
+    /// the cost exponent, times the square root of one plus a thousandth of the product of its type's armour limit,
+    /// mean armour, crew, top speed, firepower and ammunition, each to its own exponent, and its remaining health.
+    /// </summary>
+    internal float ShipPower(BattleShip ship, float pricePerTon)
+    {
+        var groups = WeaponGroups(ship).ToList();
+        double Exp(string key, float fallback) => _rules.Param(key, fallback);
+        double firepower = groups.Sum(g => g.Firepower);
+        double ammo = groups.Count == 0 ? 0d : groups.Average(g => (g.Ammo + 1d) / (g.Full + 1d));
+        double speed = _rules.MovingSpeed(ship.Spec.MaxSpeedKnots * Angles.KnotsToMps);
+        double crew = (Math.Clamp(ship.Spec.CrewTrainingAmount, 0f, 100f) + 1d) * ship.CrewPercents;
+        double x = Math.Pow(Math.Max(0f, ship.Spec.Type.ArmorMax) + 1d, 1.75)
+            * Math.Pow(ship.Spec.AverageArmorMm + 0.1d, Exp("power_armor_exp", 0.5f))
+            * Math.Pow(crew, Exp("power_crew_exp", 0.25f))
+            * Math.Pow(Math.Max(0d, speed), Exp("power_speed_exp", 0.5f))
+            * Math.Pow(Math.Max(0d, firepower), Exp("power_firepower_exp", 0.5f))
+            * Math.Pow(ammo + 1d, Exp("power_ammo_exp", 0.5f))
+            * RetreatHealth(ship);
+        if (double.IsNaN(x)) x = 0d;
+        double price = ship.Spec.Price > 0f && float.IsFinite(ship.Spec.Price) ? ship.Spec.Price : pricePerTon * (double)ship.Spec.Tonnage;
+        double term = Math.Pow(Math.Max(0d, price), Exp("power_estimation_cost_exp", 0.6f)) * Math.Sqrt(Math.Clamp(x, 0d, 1e30) * 0.001 + 1d);
+        return (float)(double.IsNaN(term) ? 0d : Math.Clamp(term, 0d, 1e37));
+    }
+
     // A retreating leader turns directly away from the enemy it is shooting at, or else the nearest enemy in sight;
     // with none in sight it holds its course.
     private void SteerAway(BattleShip ship)
@@ -457,7 +541,11 @@ public sealed class BattleSimulation
             if (division.Guards is not null && division.Leader is { } guardLeader) UpdateGuardTarget(division, guardLeader);
         if (_tick % TicksPerEvasion == 0) UpdateEvasion();
         // The original's timer fires on its first call, so the first look is at the start.
-        if (AutoOrders && (_tick - 1) % TicksPerRetreatCheck == 0) ComputerRetreats();
+        if (AutoOrders && (_tick - 1) % TicksPerRetreatCheck == 0)
+        {
+            ComputerRetreats();
+            GeneralRetreats();
+        }
         AiSmoke();
         foreach (var ship in _ships)
         {
@@ -469,7 +557,7 @@ public sealed class BattleSimulation
                 {
                     if (ship.EvadeTo is { } evade && Evades(ship)) ship.OrderedHeading = Angles.Wrap360(Angles.Bearing(evade.X - ship.X, evade.Z - ship.Z));
                     else if (ship.Division.Ahead(ship) is { } ahead) Follow(ship, ahead);
-                    else if (ship.Division.Retreating) SteerAway(ship);
+                    else if (ship.Division.Retreating || GeneralRetreat(ship.Spec.Side)) SteerAway(ship);
                     else if (GuardStation(ship.Division) is { } station) KeepGuardStation(ship, station);
                     else if (FollowStation(ship.Division, NearestTo(ship)) is { } place) KeepGuardStation(ship, place);
                     else
@@ -1771,6 +1859,8 @@ public sealed class BattleSimulation
         Add((ulong)((PlayerSide ?? -1) + 1));
         Add((ulong)((Winner ?? -2) + 2));
         Add(_divisionRandom.State);
+        // Hashed only when called, so replays recorded before general retreats keep their checksums.
+        for (int side = 0; side < 2; side++) if (_generalRetreat[side]) Add(0x6E4E0UL + (ulong)side);
         if (_divisions.Any(d => d.Guards is not null || d.FollowTarget is not null)) Add(_guardRandom.State);
         foreach (var d in _divisions)
         {

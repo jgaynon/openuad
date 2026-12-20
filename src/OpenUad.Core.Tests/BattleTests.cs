@@ -233,6 +233,8 @@ internal static class BattleTests
         yield return ("Ships turn 85 degrees away from a torpedo whose track passes near them", TestTorpedoEvasion);
         yield return ("A retreating division's leader sails directly away from the enemy it fights", TestDivisionRetreat);
         yield return ("The computer's divisions retreat once their ships are broken and flooded", TestComputerRetreat);
+        yield return ("A ship's estimated power weighs its price, armour, crew, speed, firepower, ammunition and damage", TestShipPower);
+        yield return ("The computer's whole side retreats when its fleet's power falls below the threshold share of the enemy's", TestGeneralRetreat);
         yield return ("Ships and torpedoes move along the battle speed curve", TestBattleSpeedCurve);
         yield return ("Ships turn by the original's rudder, turn rate and turn change", TestTurning);
         yield return ("Ships gather and lose speed at the original's acceleration and deceleration", TestAcceleration);
@@ -1793,6 +1795,108 @@ internal static class BattleTests
             "unusable turning values or a negative rate setting leave the ship holding its course");
         Assert(sim.TurnRateLimit(heavy) < sim.TurnRateLimit(ship) && sim.TurnSpeedFactor(heavy) < sim.TurnSpeedFactor(ship),
             "a heavier ship turns more slowly and needs more speed to turn at its full rate");
+    }
+
+    private static BattleRules PowerRules(string threshold = "0.5") => RulesWith(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "0"),
+        ("power_armor_exp", "0.7"), ("power_crew_exp", "0.2"), ("power_speed_exp", "0.6"), ("power_firepower_exp", "0.8"),
+        ("power_ammo_exp", "0.3"), ("power_estimation_cost_exp", "0.4"), ("section_damage_gun", "15"), ("section_damage_torpedo", "70"),
+        ("general_retreat_threshold", threshold), ("division_retreat_threshold", "0"));
+
+    private static BattleShipSpec PowerShip(string name, int side, float price = 1000f, int mounts = 2) =>
+        Battleship(name, side, ShipType() with { ArmorMax = 13f }, 20000f, new ArmorScheme(BeltInches: 10f, DeckInches: 3.4f),
+            Enumerable.Range(0, mounts).Select(i => BattleGun("12in", Gun("g12", 12f, damageMod: 1.5f, ammo: 50), i * 20f, 0f, 180f, barrels: 2) with { WeaponDamageBonus = 1.1f }).ToArray())
+        with
+        {
+            Price = price, PenetrationTech = 1.2f, CrewTrainingAmount = 50f,
+            Torpedoes = new[] { new TorpedoTubeSpec("tt", 0f, 0f, 90f, 30f, 3, 30f, 5000f) { DamageMod = 1.3f } },
+        };
+
+    private static void TestShipPower()
+    {
+        var rules = PowerRules();
+        var sim = new BattleSimulation(rules, 1ul);
+        var ship = sim.AddShip(PowerShip("P", 0), 0f, 0f, 0f, 0f);
+        sim.AddShip(PowerShip("E", 1), 0f, 30000f, 180f, 0f);
+
+        // Worked out here from the traced formula: one gun group however many mounts, one torpedo group.
+        double armourMm = (10.0 + 3.4) / 17.0 * 25.4;
+        double firepower = 15 * 1.2 * 1.1 * 4 * 1.5 + 70 * 1.2 * 1.3 * 20;
+        double speed = rules.MovingSpeed(25f * 0.514444f);
+        double x = Math.Pow(14, 1.75) * Math.Pow(armourMm + 0.1, 0.7) * Math.Pow(51, 0.2) * Math.Pow(speed, 0.6) * Math.Pow(firepower, 0.8) * Math.Pow(2, 0.3);
+        double expected = Math.Pow(1000, 0.4) * Math.Sqrt(x * 0.001 + 1);
+        Close(sim.ShipPower(ship, 1f), expected, msg: "a whole ship's power");
+        Close(sim.EstimatePower(0), expected, msg: "a side of one ship has that ship's power");
+
+        var s4 = new BattleSimulation(rules, 1ul);
+        var four = PowerShip("P", 0, mounts: 4);
+        // Mounts named apart still carry one kind of gun, and two launchers of one kind are one torpedo kind.
+        four = four with
+        {
+            Guns = four.Guns.Select((g, i) => g with { Name = $"turret {i}" }).ToArray(),
+            Torpedoes = new[] { four.Torpedoes[0], four.Torpedoes[0] with { Name = "tt aft", Z = -20f } },
+        };
+        Close(s4.ShipPower(s4.AddShip(four, 0f, 0f, 0f, 0f), 1f), expected, msg: "more mounts of the same weapon add no firepower");
+
+        // Half the shells gone from every group: each ammunition share is (left + 1) / (loaded + 1).
+        foreach (var gun in ship.Guns) gun.Ammo = gun.FullAmmo / 2;
+        foreach (var tube in ship.Torpedoes) tube.Ammo = 0;
+        double shells = ((ship.Guns.Sum(g => g.Ammo) + 1.0) / (ship.Guns.Sum(g => g.FullAmmo) + 1.0) + 1.0 / (ship.Torpedoes.Sum(t => t.FullAmmo) + 1.0)) / 2;
+        double spent = Math.Pow(1000, 0.4) * Math.Sqrt(x / Math.Pow(2, 0.3) * Math.Pow(shells + 1, 0.3) * 0.001 + 1);
+        Close(sim.ShipPower(ship, 1f), spent, msg: "spent ammunition lowers the power");
+
+        var unpriced = sim.AddShip(PowerShip("U", 0, price: 0f), 0f, 500f, 0f, 0f);
+        Close(sim.ShipPower(unpriced, 0.05f), Math.Pow(0.05 * 20000, 0.4) * Math.Sqrt(x * 0.001 + 1), msg: "an unpriced ship is priced by its tonnage");
+
+        // Broken and flooded: the product shrinks by the ship's remaining health.
+        foreach (var section in unpriced.Sections) { section.AddDamage(section.MaxHp * 0.6f); section.Water = 60f; }
+        double health = BattleSimulation.RetreatHealth(unpriced);
+        Assert(health < 0.99 && health > 0, $"fixture: damage left health {health}");
+        Close(sim.ShipPower(unpriced, 0.05f), Math.Pow(1000, 0.4) * Math.Sqrt(x * health * 0.001 + 1), msg: "damage lowers the power");
+    }
+
+    private static void TestGeneralRetreat()
+    {
+        (BattleSimulation Sim, BattleShip[] Strong, BattleShip[] Weak) Setup(bool allowed = true, int? playerSide = null, string threshold = "0.5")
+        {
+            var sim = new BattleSimulation(PowerRules(threshold), 5ul) { PlayerSide = playerSide, GeneralRetreatAllowed = allowed };
+            var strong = Enumerable.Range(0, 3).Select(i => sim.AddShip(PowerShip($"S{i}", 0), i * 600f, 0f, 0f, 0f)).ToArray();
+            // The weak ship starts facing the enemy, so a retreat must turn it round.
+            var weak = new[] { sim.AddShip(PowerShip("W", 1, price: 100f), 0f, 12000f, 180f, 0f) };
+            foreach (var ship in sim.Ships) ship.HoldFire = true;
+            return (sim, strong, weak);
+        }
+        var (sim, strong, weak) = Setup();
+        Assert(0.5f * sim.EstimatePower(0) > sim.EstimatePower(1) && 0.5f * sim.EstimatePower(1) < sim.EstimatePower(0), "fixture: one side far weaker");
+        sim.NextTick();
+        Assert(sim.GeneralRetreat(1) && !sim.GeneralRetreat(0), "the weaker side calls a general retreat and the stronger does not");
+        for (int i = 0; i < 40; i++) sim.NextTick();
+        Assert(weak[0].Spotted || strong.Any(s => s.Spotted), "fixture: the sides see each other");
+        float away = Angles.Wrap360(Angles.Bearing(weak[0].X - strong[0].X, weak[0].Z - strong[0].Z));
+        Assert(MathF.Abs(Angles.Delta(weak[0].OrderedHeading - away)) < 25f, $"the retreating side turns away from the enemy: heading {weak[0].OrderedHeading:F0}, away {away:F0}");
+
+        // The balance turns: the strong side shoots itself dry, so it no longer counts, and the retreat is called off.
+        foreach (var ship in strong)
+        {
+            foreach (var gun in ship.Guns) gun.Ammo = 0;
+            foreach (var tube in ship.Torpedoes) tube.Ammo = 0;
+        }
+        Assert(sim.EstimatePower(0) == 1f, "a side with no ammunition left counts as the minimum power");
+        // Checks fall on ticks 1, 121, 241...: the flag stands through tick 120 and is called off at tick 121.
+        while (sim.Time < 120f * BattleSimulation.TickSeconds - 1e-3f) sim.NextTick();
+        Assert(sim.GeneralRetreat(1), "the retreat stands until the next check, 30 s after the last");
+        sim.NextTick();
+        Assert(!sim.GeneralRetreat(1), "the retreat is called off at the next check once the side is no longer outmatched");
+
+        (sim, _, _) = Setup(allowed: false);
+        sim.NextTick();
+        Assert(!sim.GeneralRetreat(1), "a skirmish never calls a general retreat");
+        (sim, _, _) = Setup(playerSide: 1);
+        sim.NextTick();
+        Assert(!sim.GeneralRetreat(1), "the player's side retreats only on order");
+        (sim, _, _) = Setup(threshold: "0");
+        sim.NextTick();
+        Assert(!sim.GeneralRetreat(1), "a zero threshold never retreats");
+        Assert(!sim.GeneralRetreat(2) && !sim.GeneralRetreat(-1), "unknown sides never retreat");
     }
 
     private static void TestComputerRetreat()

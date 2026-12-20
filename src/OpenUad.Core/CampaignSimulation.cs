@@ -328,6 +328,8 @@ public sealed partial class CampaignSimulation
         var weather = BattleConditionTable?.Roll(seed);
         var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds, weather?.Conditions);
         engagement.Weather = weather;
+        // Campaign battles let the computer call a general retreat, as the original's do; custom battles never do.
+        engagement.Simulation.GeneralRetreatAllowed = true;
         _pendingBattle = (engagement, first, second);
         return engagement;
     }

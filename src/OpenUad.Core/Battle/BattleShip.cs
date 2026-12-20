@@ -108,6 +108,30 @@ public sealed record BattleShipSpec(
     public float FloodingSlowdownStat { get; init; } = 1f;
     /// <summary>Cruising speed in knots. Zero (unknown) uses the simulation's standard fraction of top speed.</summary>
     public float CruiseSpeedKnots { get; init; }
+    /// <summary>The mean of the AP and HE penetration technology bonuses, which scales the ship's estimated firepower.</summary>
+    public float PenetrationTech { get; init; } = 1f;
+    /// <summary>The ship's price, for estimating its fighting power. Zero (unknown) estimates it from its tonnage.</summary>
+    public float Price { get; init; }
+    /// <summary>Crew training, 0 to 100.</summary>
+    public float CrewTrainingAmount { get; init; }
+
+    /// <summary>The mean thickness of the ship's armour zones, in millimetres.</summary>
+    public float AverageArmorMm
+    {
+        get
+        {
+            var a = Armor;
+            float[] zones =
+            {
+                a.BeltInches, a.BeltBowInches ?? a.BeltExtendedInches, a.BeltSternInches ?? a.BeltExtendedInches,
+                a.DeckInches, a.DeckBowInches ?? a.DeckExtendedInches, a.DeckSternInches ?? a.DeckExtendedInches,
+                a.ConningTowerInches, a.SuperstructureInches, a.TurretTopInches, a.TurretInches, a.BarbetteInches,
+                a.InnerBelt.FirstInches, a.InnerBelt.SecondInches, a.InnerBelt.ThirdInches,
+                a.InnerDeck.FirstInches, a.InnerDeck.SecondInches, a.InnerDeck.ThirdInches,
+            };
+            return zones.Select(z => float.IsFinite(z) ? MathF.Max(0f, z) : 0f).Average() * 25.4f;
+        }
+    }
 
     /// <summary>
     /// A ship's cruising speed: its top speed times its best <c>cruising_speed</c> technology percentage and its
@@ -207,7 +231,9 @@ public sealed class BattleGunState
 
 public sealed class TorpedoTubeState
 {
-    internal TorpedoTubeState(TorpedoTubeSpec spec, int ammo) => (Spec, Ammo) = (spec, ammo);
+    internal TorpedoTubeState(TorpedoTubeSpec spec, int ammo) => (Spec, Ammo, FullAmmo) = (spec, ammo, ammo);
+
+    internal int FullAmmo { get; }
 
     public TorpedoTubeSpec Spec { get; }
     public int Ammo { get; internal set; }

@@ -111,6 +111,9 @@ internal static class ShipAssemblyTests
         True(Math.Abs(accel.AccelerationTech - 1.3f) < 1e-4f && Math.Abs(accel.AccelerationStat - 1.5f) < 1e-4f
                 && Math.Abs(accel.AccelerationTopStat - 0.75f) < 1e-4f && Math.Abs(accel.DecelerationMod - 0.8f * 1.2f) < 1e-4f,
             $"acceleration takes technology's add multipliers and the stat effects: {accel.AccelerationTech}, {accel.AccelerationStat}, {accel.AccelerationTopStat}, {accel.DecelerationMod}");
+        var penTech = sampleDesign with { Tech = sampleDesign.Tech with { Effects = new Dictionary<string, float> { ["ap_penetration"] = 20f, ["he_penetration"] = 10f } } };
+        var pen = OutfittedDesign.WithDetection(bare, sample, penTech, new ShipStatTable(Array.Empty<ShipStatDefinition>()));
+        True(Math.Abs(pen.PenetrationTech - 1.15f) < 1e-4f, $"penetration technology is the mean of the AP and HE add multipliers: {pen.PenetrationTech}");
         var moduleTech = sampleDesign with { Tech = sampleDesign.Tech with { Effects = new Dictionary<string, float>
             { ["engine_d"] = 30f, ["engine_r"] = 20f, ["module_repair"] = 50f, ["module_repair_engine"] = 100f } } };
         var modules = OutfittedDesign.WithDetection(bare, sample, moduleTech, new ShipStatTable(new[]
