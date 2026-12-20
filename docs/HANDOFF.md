@@ -56,6 +56,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | bd95067 | Light divisions screen or scout for the flagship's division: at the start each may follow, screen or scout at vanilla's chances, taking the next free bearing (bow and stern first, beams last) at the screen or scout range (screenshot `division-screens.png`) |
 | 8879334 | The player can split a ship off into its own division (X) or join it to the nearest other division (J); the new division keeps the old one's formation and spread (screenshot `division-split.png`) |
 | 3c45edd | Screens and scouts close on the nearest enemy in sight: their station moves toward it by a share of their weapon reach set by the ship type (a tenth for the player's, seven tenths for the computer's) (screenshot `division-guards-close.png`) |
+| (this commit) | Screens and scouts start the battle on their stations, facing the flagship's heading, with their divisions in column behind them (screenshot `division-guards-placed.png`) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -113,6 +114,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Make the battle's opening placement put guards on their stations (the original places them there before the first tick).
+1. Trace what `UpdateDivisionBehaviour` copies when a ship splits off, and the follow-the-flagship rule for light divisions.
 2. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
 3. Graphical gun and damage cards in the battle panel (ROADMAP parity row 3), compared against a vanilla battle screenshot.

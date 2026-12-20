@@ -305,7 +305,8 @@ public sealed class BattleSimulation
                 foreach (var ship in _ships.Where(s => !s.IsSunk)) Move(ship);
             return _events;
         }
-        if (_tick == 1) AssignGuards();
+        // A replay drives positions from its recording, so its guards are not moved onto their stations.
+        if (_tick == 1) AssignGuards(place: recordedMotion is null);
         ReleaseLostGuards();
         if (_tick == 1 || _tick % TicksPerDetection == 0) Detect();
         foreach (var division in _divisions)
@@ -488,7 +489,7 @@ public sealed class BattleSimulation
     // At the start each division that is not of battleships or battlecruisers may follow the flagship's division, or
     // else screen it, or else scout ahead of it, each at its own chance. A division following it keeps its own course,
     // as before.
-    private void AssignGuards()
+    private void AssignGuards(bool place)
     {
         foreach (var division in _divisions)
         {
@@ -499,6 +500,23 @@ public sealed class BattleSimulation
             bool screen = _guardRandom.Chance(_rules.Param("initial_screen", 65f));
             if (!screen && !_guardRandom.Chance(_rules.Param("initial_scout", 35f))) continue;
             Guard(division, flagship, scouting: !screen);
+            if (place) PlaceOnGuardStation(division);
+        }
+    }
+
+    // At the start a guard's leader is put on its station facing the guarded leader's heading, and the rest of its
+    // division on their stations behind it.
+    private void PlaceOnGuardStation(BattleDivision division)
+    {
+        if (GuardStation(division) is not { } station || division.Leader is not { } leader) return;
+        leader.X = station.X;
+        leader.Z = station.Z;
+        leader.Heading = leader.OrderedHeading = station.Guide.Heading;
+        foreach (var ship in division.Ships)
+        {
+            if (ship.IsSunk || ship == leader || division.Ahead(ship) is not { } ahead) continue;
+            ship.Heading = ship.OrderedHeading = ahead.Heading;
+            (ship.X, ship.Z) = division.Station(ship, ahead, BattleDivision.FollowingDistance(ship, ahead, _rules, division.Spread));
         }
     }
 

@@ -1165,7 +1165,7 @@ internal static class BattleTests
             var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
             sim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true, Guns = armed, MaxSpeedKnots = 18f }, 0f, 0f, 0f, 15f);
             for (int i = 0; i < 6; i++)
-                sim.AddShip(SmokeShip($"D{i}", 0, false) with { Type = ShipType(i < 3 ? "dd" : "cl"), Guns = armed, MaxSpeedKnots = 30f }, -3000f - i * 300f, -2000f, 0f, 15f);
+                sim.AddShip(SmokeShip($"D{i}", 0, false) with { Type = ShipType(i < 3 ? "dd" : "cl"), Guns = armed, MaxSpeedKnots = 30f }, -3000f - i * 300f, -2000f, 90f, 15f);
             sim.AddShip(SmokeShip("Foe", 1, false) with { Guns = armed }, 0f, 90000f, 180f, 0f);
             foreach (var ship in sim.Ships) ship.HoldFire = true;
             return sim;
@@ -1177,6 +1177,22 @@ internal static class BattleTests
         var guards = screened.Divisions.Where(d => d.Side == 0 && d != flag).ToArray();
         Assert(guards.Length == 2 && guards.All(d => d.Guards == flag && !d.Scouting), "both light divisions screen the flagship's division");
         Assert(guards.Select(d => d.GuardSlot).OrderBy(i => i).SequenceEqual(new[] { 0, 1 }), "each takes the first free slot");
+        foreach (var guard in guards)
+        {
+            var leader = guard.Leader!;
+            var placed = screened.GuardStation(guard)!.Value;
+            float off = MathF.Sqrt(MathF.Pow(placed.X - leader.X, 2) + MathF.Pow(placed.Z - leader.Z, 2));
+            Assert(off < 50f && MathF.Abs(Angles.Delta(leader.Heading - screened.Ships[0].Heading)) < 1f,
+                $"{leader.Spec.Name} starts on its station on the flagship's heading ({off:0} m off)");
+            foreach (var follower in guard.Ships.Skip(1))
+            {
+                var next = guard.Ahead(follower)!;
+                var (wx, wz) = guard.Station(follower, next, BattleDivision.FollowingDistance(follower, next, screened.Rules, guard.Spread));
+                Assert(MathF.Sqrt(MathF.Pow(wx - follower.X, 2) + MathF.Pow(wz - follower.Z, 2)) < 50f &&
+                    MathF.Abs(Angles.Delta(follower.Heading - next.Heading)) < 1f,
+                    $"{follower.Spec.Name} starts in column behind {next.Spec.Name}, turned from its own heading to the flagship's");
+            }
+        }
         var ahead = guards.Single(d => d.GuardSlot == 0);
         var astern = guards.Single(d => d.GuardSlot == 1);
         var (ax, az) = screened.GuardStation(ahead)!.Value is var a ? (a.X, a.Z) : default;
