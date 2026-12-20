@@ -329,6 +329,10 @@ public sealed class BattleShip
     public bool Surrendered { get; internal set; }
     /// <summary>Removes <paramref name="amount"/> crewmen, clamped at 0.</summary>
     public void LoseCrew(float amount) => Crew = MathF.Max(0f, Crew - amount);
+    /// <summary>The crew lost so far in this battle.</summary>
+    public float CrewLost => MathF.Max(0f, Spec.TotalCrew - Crew);
+    /// <summary>The damage this ship's shells and torpedoes have done to enemy ships.</summary>
+    public float DamageDealt { get; internal set; }
     public bool IsSunk => SinkReason is not null;
     /// <summary>Whether any section is burning.</summary>
     public bool OnFire => Sections.Any(s => s.OnFire);

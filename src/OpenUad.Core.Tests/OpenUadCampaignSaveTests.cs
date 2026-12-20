@@ -575,7 +575,38 @@ internal static class OpenUadCampaignSaveTests
         var restored = OpenUadCampaignSave.Read(path, original.Params, FleetBattleTests.Rules());
         Assert(restored.CurrentDate == original.CurrentDate && restored.Ruleset == original.Ruleset, "date and rules");
         var survivor = restored.Nations[0].Fleet.Single();
-        Assert(survivor.ImportedState == imported, "imported service and expense inputs survive reload");
+        {
+            // A ship OpenUAD built keeps its trained crew beside its spec through a save; an older save without that
+            // property falls back to the spec.
+            var built = new CampaignSimulation(1900, CampaignDifficulty.Normal, original.Params);
+            built.Nations.Add(new NationState("b", "B", true, 1000, 1000));
+            built.Nations[0].Fleet.Add(new FleetShip("trained", "c", FleetBattleTests.Ship("trained", 0, 10f, 1f, 5f).Spec with { CrewTrainingAmount = 3f })
+                { CrewTraining = 37f });
+            string builtPath = Path.Combine(Path.GetDirectoryName(path)!, "built.openuad");
+            OpenUadCampaignSave.Write(builtPath, built);
+            var back = OpenUadCampaignSave.Read(builtPath, built.Params, null).Nations[0].Fleet.Single();
+            Assert(back.CrewTraining == 37f && CampaignSimulation.CrewTrainingOf(back) == 37f, $"a built ship's training survives a save: {back.CrewTraining}");
+            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(builtPath))!;
+            int removed = 0;
+            void Strip(System.Text.Json.Nodes.JsonNode? node)
+            {
+                if (node is System.Text.Json.Nodes.JsonObject obj)
+                {
+                    foreach (var key in obj.Select(p => p.Key).Where(k => string.Equals(k, "crewTraining", StringComparison.OrdinalIgnoreCase) && obj[k] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<float>(out float f) && f == 37f).ToArray())
+                    { obj.Remove(key); removed++; }
+                    foreach (var child in obj.Select(p => p.Value).ToArray()) Strip(child);
+                }
+                else if (node is System.Text.Json.Nodes.JsonArray array) foreach (var child in array) Strip(child);
+            }
+            Strip(root);
+            File.WriteAllText(builtPath, root.ToJsonString());
+            var legacy = OpenUadCampaignSave.Read(builtPath, built.Params, null).Nations[0].Fleet.Single();
+            Assert(removed == 1 && legacy.CrewTraining is null && CampaignSimulation.CrewTrainingOf(legacy) == 3f,
+                $"an older save without it falls back to the spec: {removed} {legacy.CrewTraining}");
+        }
+        // The battle's lesson changes the saved crew training; everything else in the state is as imported.
+        Assert(player.Fleet[0].ImportedState is { CrewTraining: float learned } && learned != 0.4f &&
+            survivor.ImportedState == imported with { CrewTraining = learned }, "imported service and expense inputs survive reload");
         Assert(survivor.ImportedDesignInputs is { BeamAdjustment: 20f, DraughtAdjustment: 10f } inputs &&
             inputs.Components["engine"] == "test_drive" && inputs.Technologies.SequenceEqual(new[] { "drive" }),
             "imported design inputs survive reload");

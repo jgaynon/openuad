@@ -92,16 +92,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 58ad429 | Constructor Crew Info: the Overview panel shows the design's complement, its training level (a new design starts at the least trained level in `crewTrainingLevels`) and that level's accuracy, aiming, reload and damage-control changes |
 | 879ae11 | Crew training in campaign battles: a ship's training (0 to 100) picks a level, blended towards the next across each sixth, and the level's accuracy and reload replace the ship's crew multipliers on hit chance and gun reload. Campaign saves now include the crew levels in their battle fingerprint |
 | 9e94490 | Monthly crew training: each month every crew in service gains or loses training between `min_training_points` and `max_training_points`, by the nation's training budget (×1.15 at sea, scaled by a random roll), and can only rise to `base_max_crew_training`. Ships still building, laid up or sunk do not train |
+| (this commit) | Battle experience: after a campaign battle each surviving crew gains training for the damage it did to enemies and loses it for damage taken and crew lost, within the battle limits (half in the limited role). Ships are credited with every hit's damage, turrets and magazine detonations included. OpenUAD-built ships now keep their training beside their spec (`FleetShip.CrewTraining`), which fixes a crash in the next tactical battle after monthly training replaced a spec |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 197 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 198 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 206 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 207 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -185,10 +186,11 @@ Design parity against 400 imported China designs (ours / original, by material w
 - The sea in rolled weather: the original's wave scale is weather-preset asset data per weather type and time of day (battle formulas §19), not code, so OpenUAD keeps its own rule (the sea follows the wind class).
 - Starting fleets: vanilla has no historical table. It simulates `fleet_generation_years` of AI shipbuilding before turn 0 (battle formulas §21), which needs an AI ship designer and per-personality build ratios that OpenUAD lacks. Every side still starts with six of the earliest hulls.
 - Battle objectives: partly traced (§23). The `kill`, `protect` and `sink_tonnage` checks and how the condition winner feeds the result still need tracing. Convoys also need transport ships, which OpenUAD has none of.
+- Imported ships have no crew complement in battle (`TotalCrew` 0), so they take no casualties, cannot surrender and lose no battle experience for crew lost. Their complement needs the design evaluator run on the imported design.
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
 1. Battle objectives: trace `CheckKill`, `CheckProtect` and `CheckSinkTonnage` (§23), then end typed battles when a side meets its objectives.
 2. Crew damage control: add the `fire_ex` stat (pumps, fire fighting, module repair) and scale it by the crew's damage-control level (§22).
-3. Battle experience: after a battle, add `ship_enemy_damage_training_modifier × damage dealt − (ship_own_damage_training_modifier × damage taken + ship_crew_loses_training_modifier × crew lost)`, within `battle_training_points_min..max`, to each crew (§22).
+3. Imported crews in battle: give imported ships their crew complement, so casualties, surrender and crew-loss experience apply to them.

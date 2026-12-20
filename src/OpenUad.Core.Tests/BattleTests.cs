@@ -160,6 +160,36 @@ internal static class BattleTests
 
     // A battleship tuned so that two of them reliably damage each other (low armour, wide arcs,
     // decent base hit chance) for the simulation invariant tests.
+    private static void TestDamageCredit()
+    {
+        var sim = new BattleSimulation(Rules(), 11);
+        var a = sim.AddShip(SimShip("a", 0) with { TotalCrew = 900f }, 0f, 0f, 0f, 0f);
+        var b = sim.AddShip(SimShip("b", 1) with { TotalCrew = 900f }, 4000f, 0f, 0f, 0f);
+        // Each hit names its source; a magazine detonation follows the hit that caused it.
+        var expected = new Dictionary<BattleShip, float> { [a] = 0f, [b] = 0f };
+        var lastSource = new Dictionary<BattleShip, BattleShip>();
+        int hits = 0;
+        while (sim.Winner is null && sim.Time < 900f)
+        {
+            foreach (var e in sim.NextTick())
+            {
+                if (e.Kind is BattleEventKind.Hit or BattleEventKind.TorpedoHit && e.Source is { } from)
+                {
+                    lastSource[e.Ship] = from;
+                    if (from.Spec.Side != e.Ship.Spec.Side) { expected[from] += e.Damage; hits++; }
+                }
+                else if (e.Kind == BattleEventKind.Detonation && lastSource.TryGetValue(e.Ship, out var cause) &&
+                    cause.Spec.Side != e.Ship.Spec.Side)
+                    expected[cause] += e.Damage;
+            }
+        }
+        Assert(hits > 0, "the fixture must score hits");
+        foreach (var ship in new[] { a, b })
+            Assert(MathF.Abs(ship.DamageDealt - expected[ship]) <= 1e-3f * MathF.Max(1f, expected[ship]),
+                $"{ship.Spec.Name} is credited exactly with its hits: {ship.DamageDealt} against {expected[ship]}");
+        Assert(a.CrewLost + b.CrewLost > 0f && a.CrewLost == 900f - a.Crew && b.CrewLost == 900f - b.Crew, "crew losses are counted");
+    }
+
     private static void TestCrewTrainingInBattle()
     {
         // Invented levels; Seasoned is missing and counts as neutral.
@@ -296,6 +326,7 @@ internal static class BattleTests
         yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
         yield return ("The hit chance breakdown lists the factors that make up the hit chance", TestHitChanceBreakdown);
         yield return ("Crew training scales hit chance and gun reload by the crew's level", TestCrewTrainingInBattle);
+        yield return ("Each ship is credited with the damage its hits do to enemies, and crews lost are counted", TestDamageCredit);
         yield return ("Ship types with the smoke param can lay smoke", TestSmokeShipTypes);
         yield return ("The computer lays smoke when both sides are in sight, but not for the player", TestAiSmoke);
         yield return ("BattleRules.TorpedoDamage", TestTorpedoDamage);
@@ -3094,6 +3125,18 @@ internal static class BattleTests
         var events = RunTorpedoes(TorpedoSim(RulesWith(NoPremature, NoDeviation, ("torpedo_inaccuracy", "0"), ("torpedo_dud_base_chance", "0")), 4000f), 400f);
         var hits = events.Where(e => e.Kind == BattleEventKind.TorpedoHit).ToList();
         Assert(hits.Count >= 1, "a steady target must be hit");
+        // The launching ship is credited exactly with its torpedo hits and the detonations they set off.
+        float expected = 0f;
+        BattleShip? cause = null;
+        foreach (var e in events)
+        {
+            if (e.Kind is BattleEventKind.Hit or BattleEventKind.TorpedoHit) cause = e.Source;
+            if (e.Kind == BattleEventKind.TorpedoHit || (e.Kind == BattleEventKind.Detonation && cause is not null && cause.Spec.Side != e.Ship.Spec.Side))
+                expected += e.Damage;
+        }
+        var launcher = hits[0].Source!;
+        Assert(MathF.Abs(launcher.DamageDealt - expected) <= 1e-3f * MathF.Max(1f, expected),
+            $"torpedo damage is credited once: {launcher.DamageDealt} against {expected}");
         Assert(hits.Any(e => e.Index is 4 or 5), $"the aimed torpedo must hit amidships, not sections {string.Join(",", hits.Select(e => e.Index))}");
     }
 

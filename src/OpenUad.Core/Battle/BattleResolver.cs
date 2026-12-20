@@ -10,6 +10,11 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
 {
     /// <summary>The original design retained for rebuilding the ship's tactical outfit.</summary>
     public ShipBlueprint? Blueprint { get; init; }
+    /// <summary>
+    /// Crew training, 0 to 100, for a ship OpenUAD built, once the campaign has trained it. Kept here rather than in
+    /// <see cref="Spec"/>, whose identity the client uses to find the ship's outfit.
+    /// </summary>
+    public float? CrewTraining { get; init; }
     public bool IsStartingShip { get; init; }
     public SavedVesselState? ImportedState { get; init; }
     public SavedShipDesignInputs? ImportedDesignInputs { get; init; }
@@ -33,6 +38,11 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
 public sealed record ShipBattleResult(string Name, int Side, bool Sunk, string? SinkReason, float SunkAt,
     float StructureRatio, float FloodingRatio, float DamageTaken, float FuelBurned = 0f)
 {
+    /// <summary>The damage the ship did to enemy ships.</summary>
+    public float DamageDealt { get; init; }
+    /// <summary>The crew the ship lost.</summary>
+    public float CrewLost { get; init; }
+
     /// <summary>The fuel left, 0 to 100, after burning <see cref="FuelBurned"/> from <paramref name="fuel"/> with a range of <paramref name="rangeKm"/> km.</summary>
     public static float FuelAfter(float fuel, float burned, int rangeKm) =>
         rangeKm > 0 ? Math.Clamp(fuel - 100f * burned / (rangeKm + 1f), 0f, 100f) : fuel;
@@ -100,7 +110,8 @@ public sealed class FleetEngagement
 
         var outcomes = Simulation.Ships.Select((ship, index) => new ShipBattleResult(
             Fleet[index].Name, ship.Spec.Side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
-            ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage), ship.FuelBurned)).ToArray();
+            ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage), ship.FuelBurned)
+            { DamageDealt = ship.DamageDealt, CrewLost = ship.CrewLost }).ToArray();
         Result = new FleetBattleResult(Simulation.Winner ?? BattleResolver.Decide(Simulation),
             Simulation.Time, Array.AsReadOnly(outcomes));
     }
@@ -155,8 +166,7 @@ public static class BattleResolver
                 // The design's price and the crew's training weigh the ship's estimated power: a ship OpenUAD built
                 // knows its price, and an imported ship carries both from the save.
                 Price = Known(ship.DesignCost) ?? Known(ship.ImportedState?.DesignCost) ?? ship.Spec.Price,
-                CrewTrainingAmount = ship.ImportedState?.CrewTraining is float training && float.IsFinite(training)
-                    ? Math.Clamp(training, 0f, 100f) : ship.Spec.CrewTrainingAmount,
+                CrewTrainingAmount = Math.Clamp(CampaignSimulation.CrewTrainingOf(ship), 0f, 100f),
             };
             var battle = sim.AddShip(spec, x, z + start + i * spacing, heading, MathF.Min(15f, MathF.Max(0f, ship.Spec.MaxSpeedKnots)));
             battle.OrderedHeading = heading;

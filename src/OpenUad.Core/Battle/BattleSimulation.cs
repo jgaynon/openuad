@@ -1460,6 +1460,8 @@ public sealed class BattleSimulation
         // Magazines lie low in the ship, so only turret and waterline hits reach them.
         if (result is HitResult.Penetration or HitResult.OverPenetration && (turret is not null || section.IsLower))
             damage += Detonate(ship, section, torpedo: false, raw);
+        // The shooter is credited with everything the hit did, including what a struck turret takes.
+        if (shell.From.Spec.Side != ship.Spec.Side) shell.From.DamageDealt += damage;
         if (turret is not null) damage = DamageGun(ship, turret, damage);
         else if (!section.IsLower && damage > 0f && result is (HitResult.Penetration or HitResult.OverPenetration))
         {
@@ -1745,6 +1747,7 @@ public sealed class BattleSimulation
         });
         damage += Detonate(ship, section, torpedo: true, raw);
         DamageSections(ship, section.Index, damage);
+        if (torpedo.From.Spec.Side != ship.Spec.Side) torpedo.From.DamageDealt += damage;
         Ignite(ship, section, _rules.FireChance(HitResult.Torpedo, ShellType.HE, damage, tonnage, ship.Spec.AntiFire));
         Flood(ship, section, _rules.FloodingChance(HitResult.Torpedo, tonnage, section.Underwater, section.DamageRatio, ship.Spec.FloodingChance));
         DamageModule(ship, section, _rules.Param("module_damage_chance_torpedo", 50f));

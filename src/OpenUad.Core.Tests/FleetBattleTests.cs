@@ -156,6 +156,15 @@ internal static class FleetBattleTests
         Assert(result.Winner == 0, $"Britain should win, got {result.Winner}");
         Assert(germany.Fleet.Count == 0, "Germany lost its only ship");
         Assert(war.VictoryPointsA > 0f, "a win awards victory points");
+        var strong = result.Ships.Single(s => s.Side == 0);
+        Assert(strong.DamageDealt > 0f, $"the winner is credited with damage: {strong.DamageDealt}");
+        float expected = Math.Clamp(CampaignSimulation.BattleExperience(strong.DamageDealt, strong.DamageTaken, strong.CrewLost, false, sim.Params), 0f, 100f);
+        Assert(expected > 0f, $"the winner learns from the battle: {expected}");
+        float trained = CampaignSimulation.CrewTrainingOf(britain.Fleet[0]);
+        // The month's training follows the battle, so the result is the battle's lesson, then the month's change.
+        var roll = CampaignSimulation.CrewRandom("britain", sim.CurrentTurn, sim.RandomSeed).NextFloat();
+        Assert(MathF.Abs(trained - CampaignSimulation.TrainedCrew(expected, 0.25f, false, roll, sim.Params)) < 1e-4f,
+            $"the battle's lesson reaches the crew: {trained} from {expected}");
 
         // Without battle rules, a war turn fights nothing.
         var quiet = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
@@ -300,6 +309,19 @@ internal static class FleetBattleTests
 
     private static void MonthlyCrewTraining()
     {
+        var battle = new ParamStore(new Dictionary<string, string>
+        {
+            ["ship_enemy_damage_training_modifier"] = "0.01", ["ship_own_damage_training_modifier"] = "0.005",
+            ["ship_crew_loses_training_modifier"] = "0.2", ["battle_training_points_min"] = "-30", ["battle_training_points_max"] = "20",
+            ["limited_training_modifier"] = "0.25",
+        });
+        Assert(MathF.Abs(CampaignSimulation.BattleExperience(1000f, 400f, 10f, false, battle) - (10f - 2f - 2f)) < 1e-4f,
+            "damage done teaches, damage taken and crew lost unteach");
+        Assert(CampaignSimulation.BattleExperience(1e6f, 0f, 0f, false, battle) == 20f &&
+            CampaignSimulation.BattleExperience(0f, 1e6f, 0f, false, battle) == -30f, "a battle's lesson has limits");
+        Assert(CampaignSimulation.BattleExperience(1e6f, 0f, 0f, true, battle) == 5f, "a ship in the limited role learns less");
+        Assert(CampaignSimulation.BattleExperience(float.NaN, 0f, 0f, false, battle) == 0f, "an unknown amount teaches nothing");
+
         var p = new ParamStore(new Dictionary<string, string>
             { ["min_training_points"] = "-4", ["max_training_points"] = "8", ["base_max_crew_training"] = "20" });
         static bool Near(float a, float b) => MathF.Abs(a - b) < 1e-4f;
@@ -333,9 +355,15 @@ internal static class FleetBattleTests
         campaign.NextTurn();
         float built = CampaignSimulation.CrewTrainingOf(nation.Fleet[0]);
         float imported = CampaignSimulation.CrewTrainingOf(nation.Fleet[1]);
-        Assert(built == 0f && imported < 10f && imported >= 10f - 5f && nation.Fleet[1].Spec.CrewTrainingAmount == 0f,
+        Assert(built == 0f && imported < 10f && imported >= 10f - 5f && nation.Fleet[1].CrewTraining is null,
             $"the starting budget is too small to train, so crews slip: {built} {imported}");
         Assert(ReferenceEquals(nation.Fleet[0].Spec, spec), "a ship whose training does not change keeps its record");
+        // Training never replaces the spec: the client finds each ship's outfit by its spec's identity.
+        var keep = Campaign(true, 2);
+        keep.Nations[0].Fleet.Add(new FleetShip("kept", "c", spec));
+        keep.NextTurn();
+        Assert(ReferenceEquals(keep.Nations[0].Fleet[0].Spec, spec) && keep.Nations[0].Fleet[0].CrewTraining > 0f,
+            "a trained ship keeps its spec and carries its training beside it");
         var funded = Campaign(true, 4);
         funded.Nations[0].Fleet.Add(new FleetShip("built", "c", spec));
         funded.Nations[0].Fleet.Add(new FleetShip("lost", "c", spec with { Name = "lost", CrewTrainingAmount = 10f }) { IsSunk = true });
@@ -343,7 +371,7 @@ internal static class FleetBattleTests
             { ImportedState = new SavedVesselState(SavedVesselStatus.Building, null, null, null, null, 10f, null) { CrewTraining = 10f } });
         funded.NextTurn();
         Assert(CampaignSimulation.CrewTrainingOf(funded.Nations[0].Fleet[0]) is > 0f and <= 5f &&
-            funded.Nations[0].Fleet[1].Spec.CrewTrainingAmount == 10f &&
+            CampaignSimulation.CrewTrainingOf(funded.Nations[0].Fleet[1]) == 10f &&
             CampaignSimulation.CrewTrainingOf(funded.Nations[0].Fleet[2]) == 10f,
             $"full funds train a crew in service, not one still building or sunk: {CampaignSimulation.CrewTrainingOf(funded.Nations[0].Fleet[0])}");
         var twin = Campaign(false, 3);

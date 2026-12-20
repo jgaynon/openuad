@@ -8,12 +8,14 @@ public sealed partial class CampaignSimulation
 {
     /// <summary>A ship's crew training, 0 to 100: the saved value for an imported ship, otherwise its own.</summary>
     public static float CrewTrainingOf(FleetShip ship) =>
-        ship.ImportedState?.CrewTraining is float saved && float.IsFinite(saved) ? saved : ship.Spec.CrewTrainingAmount;
+        ship.ImportedState?.CrewTraining is float saved && float.IsFinite(saved) ? saved
+        : ship.CrewTraining is float own && float.IsFinite(own) ? own
+        : float.IsFinite(ship.Spec.CrewTrainingAmount) ? ship.Spec.CrewTrainingAmount : 0f;
 
     internal static FleetShip WithCrewTraining(FleetShip ship, float training) =>
         ship.ImportedState is { CrewTraining: float saved } state && float.IsFinite(saved)
             ? ship with { ImportedState = state with { CrewTraining = training } }
-            : ship with { Spec = ship.Spec with { CrewTrainingAmount = training } };
+            : ship with { CrewTraining = training };
 
     /// <summary>
     /// The month's training for a crew. Funds move it between the lowest and highest monthly change, a ship at sea
@@ -30,6 +32,30 @@ public sealed partial class CampaignSimulation
         if (!float.IsFinite(current)) current = 0f;
         if (current + gain <= ceiling || gain < 0f) return Math.Clamp(current + gain, 0f, 100f);
         return ceiling <= current ? current : ceiling;
+    }
+
+    /// <summary>
+    /// What a battle teaches a crew: damage done to the enemy adds training, while damage taken and crew lost take it
+    /// away, within the battle limits. A ship held back in the limited role learns half as much.
+    /// </summary>
+    internal static float BattleExperience(float dealt, float taken, float crewLost, bool limited, ParamStore parameters)
+    {
+        float gain = parameters.GetFloat("ship_enemy_damage_training_modifier", 0.00125f) * dealt -
+            (parameters.GetFloat("ship_own_damage_training_modifier", 0.00125f) * taken +
+             parameters.GetFloat("ship_crew_loses_training_modifier", 0.1f) * crewLost);
+        if (!float.IsFinite(gain)) return 0f;
+        gain = Math.Clamp(gain, parameters.GetFloat("battle_training_points_min", -10f), parameters.GetFloat("battle_training_points_max", 10f));
+        return limited ? gain * parameters.GetFloat("limited_training_modifier", 0.5f) : gain;
+    }
+
+    // The game's limited campaign role.
+    private const int LimitedRole = 2;
+
+    internal FleetShip AfterBattleTraining(FleetShip ship, ShipBattleResult outcome)
+    {
+        float gain = BattleExperience(outcome.DamageDealt, outcome.DamageTaken, outcome.CrewLost,
+            ship.ImportedState?.Role == LimitedRole, Params);
+        return gain == 0f ? ship : WithCrewTraining(ship, Math.Clamp(CrewTrainingOf(ship) + gain, 0f, 100f));
     }
 
     // Its own stream per nation and month, so training never shifts the campaign's replayed draws.

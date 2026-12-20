@@ -388,7 +388,7 @@ public sealed partial class CampaignSimulation
                     after = after with { ImportedState = state with { Fuel = ShipBattleResult.FuelAfter(fuel, outcome.FuelBurned, range) } };
                 else if (original.ImportedState is null && original.RangeKm is int own && own > 0)
                     after = after with { Fuel = ShipBattleResult.FuelAfter(original.Fuel, outcome.FuelBurned, own) };
-                fleet[index] = after;
+                fleet[index] = AfterBattleTraining(after, outcome);
             }
         }
         // Losses can empty room in a port.
