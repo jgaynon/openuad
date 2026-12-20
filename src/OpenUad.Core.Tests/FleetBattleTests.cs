@@ -33,6 +33,7 @@ internal static class FleetBattleTests
         yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
         yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
         yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
+        yield return ("Battle objectives decide typed battles as the original's checks do", BattleObjectiveRules);
     }
 
     internal static BattleRules Rules() => new(
@@ -190,8 +191,8 @@ internal static class FleetBattleTests
         CampaignBattleType.FromGameData(new LoadedGameData(new Dictionary<string, CsvTable>
         {
             ["battleTypeEx"] = UadCsvParser.ParseVanilla("battleTypeEx", (
-                "@name,BattleType,ProbabilityWeight,ShipTypesAttacker,ShipTypesDefender,MinShipsAttacker,MaxShipsAttacker,MinShipsDefender,MaxShipsDefender,EngageDistanceMin,EngageDistanceMax,NeedSwap,ObjectivesAttacker,ObjectivesDefender,Disabled\n" +
-                "duel,Battle,10,BB,\"bb, dd(0;1)\",1,1,1,2,7000,9000,1,sink,sink,\n" +
+                "@name,BattleType,ProbabilityWeight,ShipTypesAttacker,ShipTypesDefender,MinShipsAttacker,MaxShipsAttacker,MinShipsDefender,MaxShipsDefender,EngageDistanceMin,EngageDistanceMax,NeedSwap,ObjectivesAttacker,ObjectivesDefender,Disabled,BattleDuration\n" +
+                "duel,Battle,10,BB,\"bb, dd(0;1)\",1,1,1,2,7000,9000,1,sink,\"sink, protect(100)\",,3600\n" +
                 "raid,Ambush,5,dd,bb,2,3,1,1,5000,6000,1,sink,sink,\n" +
                 "meet,Meeting,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
                 "convoy,Convoy,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
@@ -210,6 +211,9 @@ internal static class FleetBattleTests
             && duel.AttackerTypes.SequenceEqual(new[] { "bb" }) && duel.DefenderTypes.SequenceEqual(new[] { "bb", "dd" }),
             "ship type lists drop their count ranges and case");
         Assert(duel.Allows(true, "BB") && !duel.Allows(true, "dd") && duel.Allows(false, "dd"), "each side has its own ship types");
+        Assert(duel.AttackerObjectives.SequenceEqual(new[] { new BattleObjective(BattleObjectiveKind.Sink, 99f) }) &&
+            duel.DefenderObjectives.SequenceEqual(new[] { new BattleObjective(BattleObjectiveKind.Sink, 99f), new BattleObjective(BattleObjectiveKind.Protect, 100f) }) &&
+            duel.DurationSeconds == 3600f && types[1].DurationSeconds == 0f, "each side's objectives and the time limit are read");
     }
 
     private static void BattleTypePlans()
@@ -267,6 +271,98 @@ internal static class FleetBattleTests
         Assert(fitted.SetEquals(new[] { "duel" }), $"an unfitting draw is skipped for a fitting one: {string.Join(",", fitted)}");
     }
 
+    private static void BattleObjectiveRules()
+    {
+        var parsed = BattleObjectives.Parse("sink, kill(100;tr), protect(50), sink_tonnage(55), protect(75;bb), kill(), odd(3), ");
+        Assert(parsed.SequenceEqual(new[]
+        {
+            new BattleObjective(BattleObjectiveKind.Sink, 99f), new BattleObjective(BattleObjectiveKind.Kill, 100f, "tr"),
+            new BattleObjective(BattleObjectiveKind.Protect, 50f), new BattleObjective(BattleObjectiveKind.SinkTonnage, 55f),
+            new BattleObjective(BattleObjectiveKind.Protect, 75f, "bb"),
+        }) && BattleObjectives.Parse(null).Count == 0, $"objectives are read and unreadable ones skipped: {string.Join(" ", parsed)}");
+
+        ObjectiveShip S(int side, string type, float tons, bool lost = false) => new(side, type, tons, lost);
+        var none = Array.Empty<BattleObjective>();
+        // Side 0 attacks; the main side is 0 unless said otherwise.
+        BattleObjectiveSet Set(string attacker, string defender, int main = 0, int attackerSide = 0) =>
+            new(attackerSide, main, BattleObjectives.Parse(attacker), BattleObjectives.Parse(defender));
+        var fleet = new[] { S(0, "bb", 100f), S(0, "dd", 10f), S(1, "bb", 100f), S(1, "tr", 5f), S(1, "tr", 5f) };
+        Assert(BattleObjectives.Winner(Set("sink, kill(100;tr), sink_tonnage(50)", "sink"), fleet, false) is null, "nothing met decides nothing");
+        var trLost = new[] { fleet[0], fleet[1], fleet[2], S(1, "tr", 5f, true), S(1, "tr", 5f, true) };
+        Assert(BattleObjectives.Winner(Set("kill(100;tr)", "sink"), trLost, false) == 0 &&
+            BattleObjectives.Winner(Set("kill(100;tr)", "sink", attackerSide: 1, main: 1), trLost, false) is null &&
+            BattleObjectives.Winner(Set("kill(100;dd)", "sink"), trLost, false) is null &&
+            BattleObjectives.Winner(Set("kill(100;ca)", "sink"), trLost, false) is null,
+            "kill counts the named class of the enemy, and no ship of the class meets nothing");
+        var bigLost = new[] { fleet[0], fleet[1], S(1, "bb", 100f, true), fleet[3], fleet[4] };
+        Assert(BattleObjectives.Winner(Set("sink_tonnage(90)", "sink"), bigLost, false) == 0 &&
+            BattleObjectives.Winner(Set("sink_tonnage(95)", "sink"), bigLost, false) is null &&
+            BattleObjectives.Winner(Set("sink_tonnage(100;bb)", "sink"), bigLost, false) == 0 &&
+            BattleObjectives.Winner(Set("sink_tonnage(1;tr)", "sink"), bigLost, false) is null, "sink tonnage weighs the enemy's lost tons, of a class if named");
+        var allLost = new[] { fleet[0], fleet[1], S(1, "bb", 100f, true), S(1, "tr", 5f, true), S(1, "tr", 5f, true) };
+        Assert(BattleObjectives.Winner(Set("sink", "sink", main: 1, attackerSide: 0), new[] { S(0, "bb", 1f, true), S(1, "bb", 1f) }, false) == 1,
+            "sink wins for the main side even when it defends");
+        Assert(BattleObjectives.Winner(Set("sink", "sink"), allLost, false) == 0, "sink wins for the main side");
+        // A failed protect only counts when time is up, and then the attacker wins.
+        var ownLost = new[] { S(0, "bb", 100f, true), fleet[1], fleet[2], fleet[3], fleet[4] };
+        Assert(BattleObjectives.Winner(Set("sink, protect(100)", "sink"), ownLost, false) is null, "a failed protect does not end the battle");
+        Assert(BattleObjectives.Winner(Set("sink", "sink, protect(100)", main: 0, attackerSide: 1), ownLost, true) == 1 &&
+            BattleObjectives.Winner(Set("sink", "sink, protect(50)", main: 0, attackerSide: 1), ownLost, true) is null &&
+            BattleObjectives.Winner(Set("sink", "sink", main: 0, attackerSide: 1), ownLost, true) is null,
+            "when time is up a failed protect gives the attacker the win; a kept one, or none, decides nothing");
+        Assert(BattleObjectives.Protected(BattleObjectives.Parse("protect(100;bb), protect(50)"), ownLost, 0) &&
+            !BattleObjectives.Protected(BattleObjectives.Parse("protect(100;bb)"), ownLost, 0) &&
+            BattleObjectives.Protected(none, ownLost, 0), "one protect kept is enough");
+        var oneOfFive = Enumerable.Range(0, 5).Select(i => S(0, "dd", 1f, lost: i > 0)).ToArray();
+        Assert(BattleObjectives.Protected(BattleObjectives.Parse("protect(20)"), oneOfFive, 0) &&
+            !BattleObjectives.Protected(BattleObjectives.Parse("protect(21)"), oneOfFive, 0), "one of five kept meets exactly 20%");
+        var fractional = new[] { S(0, "bb", 1f), S(1, "bb", 1002f, true), S(1, "bb", 8998f) };
+        Assert(BattleObjectives.Winner(Set("sink_tonnage(10.02)", "sink"), fractional, false) == 0 &&
+            BattleObjectives.Winner(Set("sink_tonnage(10.03)", "sink"), fractional, false) is null, "1,002 of 10,000 tons meets exactly 10.02%");
+        Assert(BattleObjectives.Protected(BattleObjectives.Parse("protect(100;bb)"), new[] { S(0, "BB", 1f) }, 0) &&
+            BattleObjectives.Winner(Set("kill(100;Bb)", "sink"), new[] { S(0, "bb", 1f), S(1, "BB", 1f, true) }, false) == 0 &&
+            BattleObjectives.Winner(Set("sink_tonnage(100;bB)", "sink"), new[] { S(0, "bb", 1f), S(1, "BB", 1f, true) }, false) == 0,
+            "ship classes match in any case, as battle eligibility does");
+
+        // An engagement ends as soon as the objectives decide it, and its time limit comes from the type.
+        var rules = Rules();
+        FleetShip Hull(string name, int side) => Ship(name, side, 4f, 0.1f, 0.1f) with { ShipClass = "bb" };
+        var engagement = BattleResolver.Start(rules, new[] { Hull("A", 0) }, new[] { Hull("B1", 1), Hull("B2", 1) }, 20000f, 3);
+        engagement.Objectives = new BattleObjectiveSet(0, 0, BattleObjectives.Parse("sink_tonnage(40)"), none);
+        var victim = engagement.Simulation.Ships[1];
+        engagement.Simulation.DamageShip(victim, 0, 1e9f);
+        while (engagement.Result is null && engagement.Simulation.Time < 60f) engagement.Step();
+        Assert(victim.IsSunk && engagement.Result is { Winner: 0 } r && r.Duration < 60f && engagement.Simulation.Ships[2].IsSunk == false,
+            $"meeting sink tonnage ends the battle for the attacker: {engagement.Result?.Winner} {engagement.Result?.Duration}");
+        var timed = BattleResolver.Start(rules, new[] { Hull("A", 0) }, new[] { Hull("B1", 1), Hull("B2", 1) }, 20000f, 3);
+        timed.Objectives = new BattleObjectiveSet(0, 1, none, BattleObjectives.Parse("sink, protect(100)"), 30f);
+        timed.Simulation.DamageShip(timed.Simulation.Ships[1], 0, 1e9f);
+        var timedResult = timed.Resolve();
+        Assert(timedResult.Winner == 0 && timedResult.Duration is >= 30f and < 31f,
+            $"at the type's time limit the defender's lost protect gives the attacker the win: {timedResult.Winner} {timedResult.Duration}");
+        // Objectives given at the start count even when the battle has no time at all.
+        var instant = BattleResolver.Start(rules, new[] { Hull("A", 0) }, new[] { Hull("B", 1) }, 20000f, 3, 0f,
+            objectives: new BattleObjectiveSet(0, 1, none, BattleObjectives.Parse("protect(100;dd)")));
+        Assert(instant.Result is { Winner: 0 }, $"a defender with nothing of the class to protect loses at once when time is up: {instant.Result?.Winner}");
+        // A battle that stalls with both fleets afloat is over as if its time were up, so the objectives still decide.
+        // Unarmed fleets, one ship lost on each side: the simulation alone would call it a draw.
+        FleetShip Unarmed(string name, int side) => Hull(name, side) with { Spec = Hull(name, side).Spec with { Guns = Array.Empty<BattleGunSpec>(), Torpedoes = Array.Empty<TorpedoTubeSpec>() } };
+        BattleObjectiveSet? DefenderProtects(bool on) => on ? new BattleObjectiveSet(0, 1, none, BattleObjectives.Parse("protect(100)")) : null;
+        FleetBattleResult Stall(bool objectives)
+        {
+            var stalled = BattleResolver.Start(rules, new[] { Unarmed("A1", 0), Unarmed("A2", 0) }, new[] { Unarmed("B1", 1), Unarmed("B2", 1) }, 30000f, 3,
+                objectives: DefenderProtects(objectives));
+            stalled.Simulation.DamageShip(stalled.Simulation.Ships[0], 0, 1e9f);
+            stalled.Simulation.DamageShip(stalled.Simulation.Ships[2], 0, 1e9f);
+            var result = stalled.Resolve();
+            Assert(!stalled.Simulation.Ships[1].IsSunk && !stalled.Simulation.Ships[3].IsSunk && result.Duration < BattleResolver.DefaultMaxSeconds,
+                $"both fleets stay afloat and the battle stalls early: {result.Duration}");
+            return result;
+        }
+        Assert(Stall(false).Winner == -1 && Stall(true).Winner == 0,
+            $"a stalemate still gives a failed protect's attacker the win: {Stall(false).Winner} {Stall(true).Winner}");
+    }
+
     private static void BattleTypeCampaign()
     {
         var rules = Rules();
@@ -291,6 +387,13 @@ internal static class FleetBattleTests
         var (c0, c1) = (Centre(0), Centre(1));
         float distance = MathF.Sqrt(MathF.Pow(c0.X - c1.X, 2) + MathF.Pow(c0.Z - c1.Z, 2));
         Assert(engagement.BattleType?.Id == "duel" && MathF.Abs(distance - 5300f) < 1f, $"the fleets' centres start the type's range apart: {distance}");
+        Assert(offer.AttackerId is "player" or "rival" && engagement.Objectives is { MainSide: 0, TimeLimitSeconds: 3600f } set &&
+            set.AttackerSide == (offer.AttackerId == "player" ? 0 : 1) &&
+            ReferenceEquals(set.Attacker, offer.BattleType!.AttackerObjectives) && ReferenceEquals(set.Defender, offer.BattleType.DefenderObjectives),
+            $"the battle checks the player's objectives, knowing who attacks: {offer.AttackerId} {engagement.Objectives}");
+        // The duel's attacker brings one battleship and the defender two ships, so the counts show who attacks.
+        Assert(offer.AttackerId == (offer.AvailableShips.Count == 1 ? "player" : "rival"),
+            $"the attacker is the side the type drew as attacker: {offer.AttackerId} with {offer.AvailableShips.Count} ships");
 
         // A war whose fleets no type fits brings no battle.
         var other = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>())) { BattleRules = rules };

@@ -19,6 +19,13 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
     int MinAttackers, int MaxAttackers, int MinDefenders, int MaxDefenders,
     float EngageMin, float EngageMax, bool NeedSwap = true)
 {
+    /// <summary>What the attacker must do (<c>ObjectivesAttacker</c>).</summary>
+    public IReadOnlyList<BattleObjective> AttackerObjectives { get; init; } = Array.Empty<BattleObjective>();
+    /// <summary>What the defender must do (<c>ObjectivesDefender</c>).</summary>
+    public IReadOnlyList<BattleObjective> DefenderObjectives { get; init; } = Array.Empty<BattleObjective>();
+    /// <summary>How long the battle lasts, in seconds (<c>BattleDuration</c>); zero or less for no limit of its own.</summary>
+    public float DurationSeconds { get; init; }
+
     /// <summary>
     /// The types a campaign battle may be drawn from: weight at least 1, not disabled, and not a meeting, straggler or
     /// custom battle (as in the original). OpenUAD also leaves out the kinds it cannot stage yet: convoys and other
@@ -48,7 +55,12 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
             if (!(min > 0f)) continue;
             result.Add(new CampaignBattleType(id, kind, weight, ShipTypes(Cell("ShipTypesAttacker")), ShipTypes(Cell("ShipTypesDefender")),
                 Math.Max(0, Int("MinShipsAttacker", 0)), Int("MaxShipsAttacker", -1), Math.Max(0, Int("MinShipsDefender", 0)), Int("MaxShipsDefender", -1),
-                min, Math.Max(min, max), Cell("NeedSwap") is "" or "1" || IsTrue(Cell("NeedSwap"))));
+                min, Math.Max(min, max), Cell("NeedSwap") is "" or "1" || IsTrue(Cell("NeedSwap")))
+            {
+                AttackerObjectives = BattleObjectives.Parse(Cell("ObjectivesAttacker")),
+                DefenderObjectives = BattleObjectives.Parse(Cell("ObjectivesDefender")),
+                DurationSeconds = Math.Max(0f, Float("BattleDuration", 0f)),
+            });
         }
         return result;
     }

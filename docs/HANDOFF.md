@@ -99,16 +99,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 81cde2f | Damage control: pumps and fire fighting take technology and the `pump` and `fire_stop` stat effects, and campaign crews scale the damage-control stat (`fire_ex`) by their skill, which rescales pumps, fire fighting and module repair |
 | bb99f7e | Crew training technology: researched `training_efficiency` raises the most a month can teach and `max_crew_training` raises the training ceiling, as add multipliers over the nation's researched technologies |
 | 24ef6d9 | Crew aiming: campaign crews range faster by their whole training level times the blended aiming skill, plus one (Cadets at the base rate) |
+| f502e10 | Battle objectives: typed campaign battles carry their sides' `sink`, `kill`, `protect` and `sink_tonnage` objectives and their `BattleDuration`; the main side's objectives end the battle as soon as they are met (sink for the main side, kill and sink tonnage for the attacker), and when time runs out a failed protect gives the attacker the win |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 200 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 201 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 209 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 210 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -184,6 +185,8 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Ships at sea that fall below the crew threshold keep their at-sea status until they dock (vanilla's own check would lay them up wherever they are); they are only kept out of battle. Mothballed ships are never recrewed, since OpenUAD cannot tell a ship mothballed by choice.
 - Nation-wide technology effects (crew training) sum only the researchable technologies a nation holds. The `start` and special technologies are not tracked, which is harmless for the shipped tables (none grant these effects) but would drop such effects from a mod.
 - Crew aiming scales OpenUAD's whole per-ship ranging increment by `level × Aiming + 1`. The original applies it per salvo to each gun group's own aim progress, so veteran crews (up to 8.5×) now range much faster than before in campaign battles.
+- A battle whose objectives are met ends at once with that winner; the original offers the player the choice to end or fight on. The objectives checked are the main side's: the player's, or the attacker's when two AI nations fight.
+- Objective ship classes match in any case, as battle eligibility does, and percentages are compared with a small tolerance so an exact share (1 of 5 at 20%) meets its threshold.
 - The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
@@ -194,12 +197,12 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Ammunition replenishment: not needed for save parity. Vanilla saves store no per-ship ammunition (0 of 4,114 ship rows in three saves), so a loaded vanilla campaign starts every battle with full magazines, as OpenUAD does. The runtime refill rule is recorded in the audit.
 - The sea in rolled weather: the original's wave scale is weather-preset asset data per weather type and time of day (battle formulas §19), not code, so OpenUAD keeps its own rule (the sea follows the wind class).
 - Starting fleets: vanilla has no historical table. It simulates `fleet_generation_years` of AI shipbuilding before turn 0 (battle formulas §21), which needs an AI ship designer and per-personality build ratios that OpenUAD lacks. Every side still starts with six of the earliest hulls.
-- Battle objectives: partly traced (§23). The `kill`, `protect` and `sink_tonnage` checks and how the condition winner feeds the result still need tracing. Convoys also need transport ships, which OpenUAD has none of.
+- Convoy battles: their objectives work, but OpenUAD has no transport ships, so a convoy fleet holds only warships.
 - Imported ships whose design inputs were not saved have no complement, so their crew share is not applied. Ships OpenUAD builds itself always sail fully manned (they have no saved crew share).
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
-1. Battle objectives: trace `CheckKill`, `CheckProtect` and `CheckSinkTonnage` (§23), then end typed battles when a side meets its objectives.
-2. Gun aim model: replace OpenUAD's per-ship ranging increment with the original's per-gun-group, per-salvo accumulator (§22: aim speed, `aim` technology and stat, close and far modifiers), keeping the crew factor.
-3. Crew-station penalties: trace `Ship.GetCrewStationPenalty` and apply it to reload, damage control and aiming (§22).
+1. Gun aim model: replace OpenUAD's per-ship ranging increment with the original's per-gun-group, per-salvo accumulator (§22: aim speed, `aim` technology and stat, close and far modifiers), keeping the crew factor.
+2. Crew-station penalties: trace the per-station crew penalty and apply it to reload, damage control and aiming (§22); it needs per-station crew counts.
+3. Convoy battles: add transport ships to convoy fleets so convoy objectives protect real cargo.

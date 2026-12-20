@@ -524,12 +524,14 @@ public sealed partial class BattleView : HSplitContainer
         _skirmishSetup.Hide();
         ShowWeather(encounter.Weather);
         _start.Hide();
+        // An engagement can be decided before its first tick (an objective already met), so the controls follow its result.
+        bool decided = encounter.Result is not null;
         _resolve.Show();
-        _resolve.Disabled = false;
+        _resolve.Disabled = decided;
         _leave.Show();
         _leave.Disabled = true;
         _returnToFleet.Show();
-        _returnToFleet.Disabled = true;
+        _returnToFleet.Disabled = !decided;
         _pause.SetPressedNoSignal(false);
         _follow.Clear();
         foreach (var visual in _ships) _follow.AddItem(visual.Ship.Spec.Name);

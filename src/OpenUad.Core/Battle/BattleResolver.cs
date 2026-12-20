@@ -73,13 +73,20 @@ public sealed class FleetEngagement
     /// <summary>The campaign battle type drawn for this battle, if any was.</summary>
     public CampaignBattleType? BattleType { get; internal set; }
 
-    internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds)
+    /// <summary>The battle type's objectives and time limit, when it has them; they can decide the battle.</summary>
+    public BattleObjectiveSet? Objectives { get; internal set; }
+
+    internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds, BattleObjectiveSet? objectives = null)
     {
         Simulation = simulation;
         Fleet = Array.AsReadOnly(fleet);
         _maxSeconds = maxSeconds;
+        Objectives = objectives;
         FinishIfReady();
     }
+
+    private ObjectiveShip[] ObjectiveShips() => Simulation.Ships.Select((ship, index) =>
+        new ObjectiveShip(ship.Spec.Side, Fleet[index].ShipClass, ship.Spec.Tonnage, ship.IsSunk)).ToArray();
 
     public IReadOnlyList<BattleEvent> Step()
     {
@@ -108,13 +115,23 @@ public sealed class FleetEngagement
 
     private void FinishIfReady(bool force = false)
     {
-        if (!force && Simulation.Winner is null && Simulation.Time < _maxSeconds) return;
+        int? winner = Simulation.Winner;
+        // A side with nothing left settles the battle; otherwise the objectives come first. A battle the simulation
+        // ends with both fleets afloat (nobody fires any more) is over as if its time were up.
+        bool eliminated = winner is not null && Simulation.Ships.GroupBy(s => s.Spec.Side).Count(g => g.Any(s => !s.IsSunk)) < 2;
+        if (!force && !eliminated)
+        {
+            float limit = Objectives is { TimeLimitSeconds: > 0f and var own } ? MathF.Min(_maxSeconds, own) : _maxSeconds;
+            bool timeUp = winner is not null || Simulation.Time >= limit;
+            if (Objectives is { } objectives && BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp) is int decided) winner = decided;
+            else if (winner is null && !timeUp) return;
+        }
 
         var outcomes = Simulation.Ships.Select((ship, index) => new ShipBattleResult(
             Fleet[index].Name, ship.Spec.Side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
             ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage), ship.FuelBurned)
             { DamageDealt = ship.DamageDealt, CrewLost = ship.CrewLost, CrewShareAfter = ship.Spec.TotalCrew > 0f ? ship.CrewPercents : null }).ToArray();
-        Result = new FleetBattleResult(Simulation.Winner ?? BattleResolver.Decide(Simulation),
+        Result = new FleetBattleResult(winner ?? BattleResolver.Decide(Simulation),
             Simulation.Time, Array.AsReadOnly(outcomes));
     }
 }
@@ -136,7 +153,8 @@ public static class BattleResolver
         Start(rules, first, second, rangeMeters, seed, maxSeconds, conditions).Resolve();
 
     public static FleetEngagement Start(BattleRules rules, IReadOnlyList<FleetShip> first, IReadOnlyList<FleetShip> second,
-        float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds, BattleConditions? conditions = null)
+        float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds, BattleConditions? conditions = null,
+        BattleObjectiveSet? objectives = null)
     {
         if (first.Count == 0 || second.Count == 0) throw new ArgumentException("Both fleets need at least one ship.");
         if (!float.IsFinite(maxSeconds) || maxSeconds < 0f) throw new ArgumentOutOfRangeException(nameof(maxSeconds));
@@ -145,7 +163,7 @@ public static class BattleResolver
         float offset = rangeMeters / MathF.Sqrt(2f);
         Add(sim, first, 0, 0f, offset);
         Add(sim, second, 1, offset, 0f);
-        return new FleetEngagement(sim, first.Concat(second).ToArray(), maxSeconds);
+        return new FleetEngagement(sim, first.Concat(second).ToArray(), maxSeconds, objectives);
     }
 
     private static float? Known(float? price) => price is > 0f and var p && float.IsFinite(p) ? p : null;

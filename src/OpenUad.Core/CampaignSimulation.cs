@@ -37,6 +37,8 @@ public sealed record WartimeEncounter(
 {
     /// <summary>The battle type drawn for this encounter, when the campaign has battle types.</summary>
     public CampaignBattleType? BattleType { get; init; }
+    /// <summary>The id of the attacking nation in the battle type's terms, when a type was drawn.</summary>
+    public string? AttackerId { get; init; }
 }
 
 /// <summary>
@@ -65,7 +67,7 @@ public sealed partial class CampaignSimulation
     internal int RandomSeed { get; }
     internal IReadOnlyList<int> RandomDraws => _randomDraws;
     private (FleetEngagement Engagement, NationState First, NationState Second)? _pendingBattle;
-    private (WartimeEncounter Offer, BattleRules Rules, float Range, ulong Seed, CampaignBattleType? Type)? _encounter;
+    private (WartimeEncounter Offer, BattleRules Rules, float Range, ulong Seed, CampaignBattleType? Type, string? AttackerId)? _encounter;
     private TurnProgress? _turn;
 
     public bool HasPendingFleetBattle => _pendingBattle is not null;
@@ -232,22 +234,24 @@ public sealed partial class CampaignSimulation
             if (a.Length == 0 || b.Length == 0) continue;
             float range = BattleRangeMeters;
             CampaignBattleType? battleType = null;
+            string? attackerId = null;
             if (BattleTypes is { } types)
             {
                 if (CampaignBattleType.Plan(types, a, b, seed) is not { } plan) continue;
                 (a, b, range, battleType) = (plan.First.ToArray(), plan.Second.ToArray(), plan.RangeMeters, plan.Type);
+                attackerId = plan.Swapped ? nb.Id : na.Id;
             }
             if (turn.Interactive && (na.IsHuman || nb.IsHuman))
             {
                 // The tactical view always puts the player on side zero.
                 var offer = na.IsHuman
-                    ? new WartimeEncounter(na, nb, Array.AsReadOnly(a), Array.AsReadOnly(b)) { BattleType = battleType }
-                    : new WartimeEncounter(nb, na, Array.AsReadOnly(b), Array.AsReadOnly(a)) { BattleType = battleType };
-                _encounter = (offer, rules, range, seed, battleType);
+                    ? new WartimeEncounter(na, nb, Array.AsReadOnly(a), Array.AsReadOnly(b)) { BattleType = battleType, AttackerId = attackerId }
+                    : new WartimeEncounter(nb, na, Array.AsReadOnly(b), Array.AsReadOnly(a)) { BattleType = battleType, AttackerId = attackerId };
+                _encounter = (offer, rules, range, seed, battleType, attackerId);
                 return null;
             }
 
-            var engagement = StartBattle(na, nb, a, b, rules, range, seed, BattleResolver.DefaultMaxSeconds, battleType);
+            var engagement = StartBattle(na, nb, a, b, rules, range, seed, BattleResolver.DefaultMaxSeconds, battleType, attackerId);
             turn.Battles.Add((na.Id, nb.Id, ResolveBattle(engagement)));
         }
 
@@ -302,7 +306,7 @@ public sealed partial class CampaignSimulation
         if (deployment.Length == 0 || deployment.Length != requested.Length)
             throw new ArgumentException("Select at least one available ship and select each ship only once.", nameof(selected));
         return StartBattle(offer.Player, offer.Opponent, deployment, offer.OpposingShips,
-            pending.Rules, pending.Range, pending.Seed, maxSeconds, pending.Type);
+            pending.Rules, pending.Range, pending.Seed, maxSeconds, pending.Type, pending.AttackerId);
     }
 
     public FleetBattleResult AutoResolveWartimeBattle(IEnumerable<FleetShip> selected) =>
@@ -345,10 +349,20 @@ public sealed partial class CampaignSimulation
         nation.Fleet.Where(IsDeployable).ToArray();
 
     private FleetEngagement StartBattle(NationState first, NationState second, IReadOnlyList<FleetShip> a,
-        IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds, CampaignBattleType? battleType = null)
+        IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds, CampaignBattleType? battleType = null,
+        string? attackerId = null)
     {
         var weather = BattleConditionTable?.Roll(seed);
-        var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds, weather?.Conditions);
+        BattleObjectiveSet? objectives = null;
+        if (battleType is not null)
+        {
+            // The original checks the player's objectives; when no player fights, OpenUAD checks the attacker's.
+            int attackerSide = attackerId == second.Id && attackerId != first.Id ? 1 : 0;
+            int mainSide = first.IsHuman ? 0 : second.IsHuman ? 1 : attackerSide;
+            objectives = new BattleObjectiveSet(attackerSide, mainSide, battleType.AttackerObjectives,
+                battleType.DefenderObjectives, battleType.DurationSeconds);
+        }
+        var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds, weather?.Conditions, objectives);
         engagement.Weather = weather;
         engagement.BattleType = battleType;
         // Campaign battles let the computer call a general retreat, as the original's do; custom battles never do.
