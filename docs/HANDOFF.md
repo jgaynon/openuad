@@ -97,7 +97,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 55b1407 | Crew aboard: imported ships fight with their saved share of crew and keep what is left; ships in port below `min_crew_threshold` are laid up short of crew, ships at sea keep sailing but are not sent to battle, and each month ships in port, under repair or laid up are refilled from the crew pool with its training |
 | 1d208fe | Replenishment keeps the game's rounded crew share, so a fractional shortfall costs one more man the next month |
 | 81cde2f | Damage control: pumps and fire fighting take technology and the `pump` and `fire_stop` stat effects, and campaign crews scale the damage-control stat (`fire_ex`) by their skill, which rescales pumps, fire fighting and module repair |
-| (this commit) | Crew training technology: researched `training_efficiency` raises the most a month can teach and `max_crew_training` raises the training ceiling, as add multipliers over the nation's researched technologies |
+| bb99f7e | Crew training technology: researched `training_efficiency` raises the most a month can teach and `max_crew_training` raises the training ceiling, as add multipliers over the nation's researched technologies |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
