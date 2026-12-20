@@ -53,7 +53,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 3d9b1df | Theatre ports named for a province with one game port (Malta, Bermuda) take that port's capacity |
 | 21ebd4a | Battle divisions can sail in line abreast (Line abreast order, key L): each ship keeps station on the beam of the ship two places up, alternating port and starboard (screenshot `line-formation.png`) |
 | 7cbd910 | Table-built campaigns keep the medium nations as minors: each month an unallied minor with a port may join a random major (base chance plus a liked bonus), adding a tenth of its province income to that major's budget, and an alliance lapses in heavy unrest after a year. The formation rate matches the vanilla China 1900 save series (6 to 7 a year) |
-| (this commit) | Light divisions screen or scout for the flagship's division: at the start each may follow, screen or scout at vanilla's chances, taking the next free bearing (bow and stern first, beams last) at the screen or scout range (screenshot `division-screens.png`) |
+| bd95067 | Light divisions screen or scout for the flagship's division: at the start each may follow, screen or scout at vanilla's chances, taking the next free bearing (bow and stern first, beams last) at the screen or scout range (screenshot `division-screens.png`) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
