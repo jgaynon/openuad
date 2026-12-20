@@ -55,7 +55,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 7cbd910 | Table-built campaigns keep the medium nations as minors: each month an unallied minor with a port may join a random major (base chance plus a liked bonus), adding a tenth of its province income to that major's budget, and an alliance lapses in heavy unrest after a year. The formation rate matches the vanilla China 1900 save series (6 to 7 a year) |
 | bd95067 | Light divisions screen or scout for the flagship's division: at the start each may follow, screen or scout at vanilla's chances, taking the next free bearing (bow and stern first, beams last) at the screen or scout range (screenshot `division-screens.png`) |
 | 8879334 | The player can split a ship off into its own division (X) or join it to the nearest other division (J); the new division keeps the old one's formation and spread (screenshot `division-split.png`) |
-| (this commit) | Screens and scouts close on the nearest enemy in sight: their station moves toward it by a share of their weapon reach set by the ship type (a tenth for the player's, seven tenths for the computer's) (screenshot `division-guards-close.png`) |
+| 3c45edd | Screens and scouts close on the nearest enemy in sight: their station moves toward it by a share of their weapon reach set by the ship type (a tenth for the player's, seven tenths for the computer's) (screenshot `division-guards-close.png`) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
