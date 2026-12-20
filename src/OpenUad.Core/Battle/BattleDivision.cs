@@ -43,6 +43,9 @@ public sealed class BattleDivision
     /// <summary>A small random offset from the guard station, so guards do not sit exactly on their marks.</summary>
     public (float X, float Z) GuardOffset { get; internal set; }
     internal List<int> TakenGuardSlots { get; } = new();
+    /// <summary>The enemy this guard closes on, rechecked every 15 seconds; null when none is near.</summary>
+    public BattleShip? GuardTarget { get; internal set; }
+    internal float GuardTargetCheckAt;
     public IReadOnlyList<BattleShip> Ships => _ships;
     public BattleShip? Leader => _ships.FirstOrDefault(s => !s.IsSunk);
     internal bool IsFull => _ships.Count >= Size;

@@ -225,6 +225,7 @@ internal static class BattleTests
         yield return ("In line abreast ships keep station on both beams, two places up the division", TestLineFormation);
         yield return ("Light divisions screen or scout for the flagship's division from their own bearings", TestDivisionGuards);
         yield return ("A ship split off forms its own division; a ship can join any division of its side", TestDivisionSplitJoin);
+        yield return ("A screen's station moves toward a near enemy by a share of its weapon reach", TestGuardsCloseOnEnemy);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1218,6 +1219,59 @@ internal static class BattleTests
         foreach (var ship in screened.Ships[0].Division.Ships) ship.SinkReason = "structure";
         screened.NextTick();
         Assert(guards.All(d => d.Guards is null) && flag.TakenGuardSlots.Count == 0, "guards are released when the guarded division is lost");
+    }
+
+    private static void TestGuardsCloseOnEnemy()
+    {
+        BattleSimulation Setup(float enemyZ, int? playerSide)
+        {
+            var sim = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "100"), ("screen_range", "1500"),
+                ("screen_range_away", "14000")), 5ul) { AutoOrders = false, PlayerSide = playerSide };
+            var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+            sim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true, Guns = armed, SpottingMeters = 30000f }, 0f, 0f, 0f, 0f);
+            sim.AddShip(SmokeShip("D", 0, false) with { Type = ShipType("dd") with { OptimalEnemyDistance = 1f }, Guns = armed, SpottingMeters = 30000f }, 500f, 0f, 0f, 0f);
+            sim.AddShip(SmokeShip("E", 1, false) with { Guns = armed, SpottingMeters = 30000f }, 0f, enemyZ, 90f, 0f);
+            foreach (var ship in sim.Ships) ship.HoldFire = true;
+            sim.NextTick();
+            return sim;
+        }
+        float Shift(BattleSimulation sim, out BattleDivision guard)
+        {
+            guard = sim.Ships[1].Division;
+            var near = sim.GuardStation(guard)!.Value;
+            var target = guard.GuardTarget;
+            guard.GuardTarget = null;
+            var plain = sim.GuardStation(guard)!.Value;
+            guard.GuardTarget = target;
+            float mx = near.X - plain.X, mz = near.Z - plain.Z;
+            if (target is not null && (mx != 0f || mz != 0f))
+            {
+                // Toward a point 750 m ahead of the enemy, which heads east.
+                float tx = target.X + 750f - plain.X, tz = target.Z - plain.Z;
+                float cos = (mx * tx + mz * tz) / (MathF.Sqrt(mx * mx + mz * mz) * MathF.Sqrt(tx * tx + tz * tz));
+                Assert(cos > 0.9999f, $"the station moves toward the point ahead of the enemy (cos {cos})");
+            }
+            return MathF.Sqrt(mx * mx + mz * mz);
+        }
+
+        var ai = Setup(9000f, null);
+        float reach = BattleSimulation.AverageWeaponRange(ai.Ships[1]);
+        Assert(reach > 0f, "fixture: the screen has a weapon reach");
+        float aiShift = Shift(ai, out var aiGuard);
+        Assert(aiGuard.GuardTarget == ai.Ships[2], "the screen picks the enemy in sight");
+        Close(aiShift, 0.7 * reach, 1e-3, "the computer's screen moves seven tenths of its reach toward it");
+        var player = Setup(9000f, 0);
+        Close(Shift(player, out _), 0.1 * reach, 1e-3, "the player's only a tenth");
+
+        var far = Setup(70000f, null);
+        far.Ships[2].Spotted = true;
+        far.Ships[1].Division.GuardTargetCheckAt = 0f;
+        far.UpdateGuardTarget(far.Ships[1].Division, far.Ships[1]);
+        Assert(far.Ships[1].Division.GuardTarget is null, "an enemy in sight but beyond the search radius is not picked");
+        far.Ships[1].Division.GuardTarget = far.Ships[2];
+        Assert(Shift(far, out _) == 0f, "and one beyond the away range leaves the station alone");
+        ai.Guard(aiGuard, null);
+        Assert(aiGuard.GuardTarget is null, "a released guard forgets its enemy");
     }
 
     private static void TestDivisionSplitJoin()

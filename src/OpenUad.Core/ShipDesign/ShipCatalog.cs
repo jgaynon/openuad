@@ -114,6 +114,8 @@ public sealed record ShipTypeSpec(
     /// <summary>The calibre range, in inches, counted as this type's main battery.</summary>
     public float MainFrom { get; init; }
     public float MainTo { get; init; } = 99f;
+    /// <summary>0 to 1: how far, as a share of its weapon range, a screen of this type closes on the enemy.</summary>
+    public float OptimalEnemyDistance { get; init; }
 }
 
 /// <summary>A <c>torpedoTubes.csv</c> row. The lists hold one multiplier per mark.</summary>
@@ -441,6 +443,7 @@ public sealed class ShipCatalog
                     CanLaySmoke = PartParams.Parse(r.GetValueOrDefault("param", "")).Tags.Contains("smoke"),
                     MainFrom = Col("mainFrom", 0f),
                     MainTo = Col("mainTo", 99f),
+                    OptimalEnemyDistance = Col("optimalEnemyDistance", 0f),
                     MaxRangeKm = marks.TryGetValue("max_range", out float maxRange) && maxRange > 0f ? maxRange : null,
                 };
             }

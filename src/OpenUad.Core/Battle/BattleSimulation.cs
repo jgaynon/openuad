@@ -308,6 +308,8 @@ public sealed class BattleSimulation
         if (_tick == 1) AssignGuards();
         ReleaseLostGuards();
         if (_tick == 1 || _tick % TicksPerDetection == 0) Detect();
+        foreach (var division in _divisions)
+            if (division.Guards is not null && division.Leader is { } guardLeader) UpdateGuardTarget(division, guardLeader);
         AiSmoke();
         foreach (var ship in _ships)
         {
@@ -508,6 +510,8 @@ public sealed class BattleSimulation
             old.TakenGuardSlots.Remove(division.GuardSlot);
             division.Guards = null;
             division.GuardSlot = -1;
+            division.GuardTarget = null;
+            division.GuardTargetCheckAt = 0f;
         }
         if (guarded is null || guarded == division || guarded.Side != division.Side || !_divisions.Contains(guarded) ||
             !_divisions.Contains(division)) return;
@@ -557,9 +561,75 @@ public sealed class BattleSimulation
         var (fx, fz) = Angles.Forward(leader.Heading);
         float shift = index * _rules.Param("divisions_space", 1000f);
         // Starboard of a heading (fx, fz) is (fz, -fx); the shift is to port.
-        return (leader,
-            cx + bx * range * reach - fz * shift + division.GuardOffset.X,
-            cz + bz * range * reach + fx * shift + division.GuardOffset.Z);
+        float sx = cx + bx * range * reach - fz * shift + division.GuardOffset.X;
+        float sz = cz + bz * range * reach + fx * shift + division.GuardOffset.Z;
+
+        // With an enemy near, the station moves toward a point ahead of it, by a share of the guard's weapon reach
+        // set by its type: the computer's guards go most of the way, the player's only a tenth.
+        if (division.GuardTarget is { IsSunk: false } enemy && division.Leader is { } own)
+        {
+            float weaponRange = AverageWeaponRange(own);
+            float dx = enemy.X - sx, dz = enemy.Z - sz;
+            float distance = MathF.Sqrt(dx * dx + dz * dz);
+            float closeIn = Lerp(1f, 1.5f, weaponRange / RangeScaleMeters);
+            float away = division.Scouting ? _rules.Param("scout_range_away", 8000f) : _rules.Param("screen_range_away", 1000f);
+            float leash = _rules.Param("optimal_battle_range_mulitplier", 1f) * weaponRange *
+                Math.Clamp(own.Spec.Type.OptimalEnemyDistance, 0f, 1f);
+            if (away * closeIn > distance - leash)
+            {
+                var (ex, ez) = Angles.Forward(enemy.Heading);
+                float offset = _rules.Param("division_attack_offset", 750f);
+                float vx = dx + ex * offset, vz = dz + ez * offset;
+                float length = MathF.Sqrt(vx * vx + vz * vz);
+                if (length > 0f)
+                {
+                    float share = own.Spec.Side == PlayerSide ? 0.1f : 0.7f;
+                    sx += vx / length * share * leash;
+                    sz += vz / length * share * leash;
+                }
+            }
+        }
+        return (leader, sx, sz);
+    }
+
+    private const float GuardTargetSeconds = 15f, RangeScaleMeters = 45000f;
+
+    private static float Lerp(float a, float b, float t) => a + (b - a) * Math.Clamp(t, 0f, 1f);
+
+    // Half the sum of the mean main-gun reach and the mean torpedo run, each counted only when the ship carries them.
+    internal static float AverageWeaponRange(BattleShip ship)
+    {
+        // A bad (non-finite) range is left out rather than poisoning the mean.
+        var main = ship.Guns.Where(g => g.Spec.IsMain).Select(g => g.FiringSpec.Gun.Mark(g.Spec.Mark).RangeMeters)
+            .Where(float.IsFinite).ToList();
+        var runs = ship.Torpedoes.Select(t => t.Spec.RangeMeters).Where(float.IsFinite).ToList();
+        return 0.5f * ((main.Count == 0 ? 0f : main.Average()) + (runs.Count == 0 ? 0f : runs.Average()));
+    }
+
+    // Every 15 seconds a guard's leader picks the nearest enemy in sight within its gun reach plus a multiple of the
+    // screen or scout range, the multiple rising with its weapon reach; with none, it has no enemy to close on.
+    internal void UpdateGuardTarget(BattleDivision division, BattleShip leader)
+    {
+        if (Time < division.GuardTargetCheckAt) return;
+        division.GuardTargetCheckAt = Time + GuardTargetSeconds;
+        float multiple = Lerp(16f, 30f, AverageWeaponRange(leader) / RangeScaleMeters);
+        float range = division.Scouting ? _rules.Param("scout_range", 8000f) : _rules.Param("screen_range", 1000f);
+        float gunReach = leader.Guns.Count > 0 ? leader.GunRangeMeters : -1f;
+        float radius = gunReach + range * multiple;
+        division.GuardTarget = null;
+        if (!(radius > 0f)) return;
+        float best = float.MaxValue;
+        foreach (var enemy in _ships)
+        {
+            if (enemy.IsSunk || enemy.Spec.Side == leader.Spec.Side || !enemy.Spotted) continue;
+            float dx = enemy.X - leader.X, dz = enemy.Z - leader.Z;
+            float squared = dx * dx + dz * dz;
+            if (squared < radius * radius && squared < best)
+            {
+                division.GuardTarget = enemy;
+                best = squared;
+            }
+        }
     }
 
     private void Move(BattleShip ship)
@@ -1232,6 +1302,8 @@ public sealed class BattleSimulation
                 Add((ulong)d.GuardSlot + (d.Scouting ? 0x10000UL : 0UL));
                 AddFloat(d.GuardOffset.X);
                 AddFloat(d.GuardOffset.Z);
+                Add((ulong)((d.GuardTarget?.Id ?? -1) + 1));
+                AddFloat(d.GuardTargetCheckAt);
             }
             AddFloat(d.SmokeEndsAt);
             AddFloat(d.SmokeCooldownEndsAt);
