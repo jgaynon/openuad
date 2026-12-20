@@ -45,7 +45,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 5ecee45 | Imported task forces burn fuel for the distance they sail and the zone they hold, against each ship's range from its type, fuel technology and size, and draw fuel at sea from their nearest home port |
 | da64528 | Imported task forces that reach a destination port dock there; forces with failed routes no longer burn fuel |
 | 33ec9aa | Ships in an over-full port cost up to a quarter more to keep up |
-| (this commit) | Engine weight follows the hull's form and its beam and draught sliders; empty slider ranges take the parts table's default row |
+| 75c9083 | Engine weight follows the hull's form and its beam and draught sliders; empty slider ranges take the parts table's default row |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
