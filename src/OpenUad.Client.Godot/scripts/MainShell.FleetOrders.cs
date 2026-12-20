@@ -25,6 +25,13 @@ public partial class MainShell
         });
     }
 
+    /// <summary>Gives the theatre's ports the capacities of the game's matching ports, when game data is loaded.</summary>
+    private void ApplyTheatrePortCapacities(CampaignSimulation campaign)
+    {
+        if (_gameData is not null && campaign.FleetTheatre is { } theatre)
+            campaign.TheatrePortCapacities = CampaignFactory.TheatrePortCapacities(theatre.Map, _gameData, campaign.StartYear);
+    }
+
     private void BuildFleetOrders(VBoxContainer parent)
     {
         _fleetOrders = new VBoxContainer();

@@ -49,6 +49,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 7167855 | Fleets OpenUAD builds itself carry fuel and a range: they burn fuel for each month of a voyage by the great-circle length of the passage and fill up in any port they can dock at |
 | 16b6e0a | Ships OpenUAD builds itself pay monthly upkeep from their price, more at sea and when low on fuel there; the fleet list shows fuel (screenshot `own-fleet-fuel.png`) |
 | 199db29 | Maintenance technology lowers that upkeep, and fleets OpenUAD builds draw fuel at sea from their nearest dockable port |
+| (this commit) | Theatre ports that match a game port by name take its capacity; a crowded port limits refuelling in port and at sea and raises upkeep for the fleet lying in it |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -56,7 +57,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 165 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 166 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -97,7 +98,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Blockers
 
 - Engine weight is 0.989 of the original. The rest is per ship (copies of one design differ by up to 7%, never lighter than OpenUAD), which fits an engine flaw that is not imported.
-- Ships OpenUAD builds itself from saves made before upkeep carry no price, so they stay free. These fleets have no roles, so role upkeep does not apply; theatre ports have no capacity, so refuelling is never limited by crowding. Imported fuel still holds the zone radius at its minimum (an estimate; see the audit), places ports at their sea area's centre, and does not model ammunition replenishment. The movement, refuelling and battle fuel rules are recorded in the research repo's campaign parity audit.
+- Ships OpenUAD builds itself from saves made before upkeep carry no price, so they stay free. These fleets have no roles, so role upkeep does not apply; theatre ports with no game port of the same name (the North Sea starter ports, Malta, Sydney, Bermuda) have no capacity, so crowding never limits them. Imported fuel still holds the zone radius at its minimum (an estimate; see the audit), places ports at their sea area's centre, and does not model ammunition replenishment. The movement, refuelling and battle fuel rules are recorded in the research repo's campaign parity audit.
 - Minefields on paths: no available save contains a minefield and OpenUAD has no mine laying, so there is nothing to apply or test.
 - Ammunition replenishment: OpenUAD imports no per-gun ammunition state and campaign ships spend none in battle, so there is nothing to refill.
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
@@ -105,5 +106,5 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Recommended next three tasks
 
 1. Battle results for imported ships: spend ammunition and fuel in fleet battles so the replenishment rules have something to refill.
-2. Port capacity for the theatre map, so crowding limits refuelling and raises upkeep for fleets OpenUAD builds.
+2. Match the remaining theatre ports (starter ports, Malta, Sydney, Bermuda) to game ports, or give them capacities in the map file.
 3. Import per-ship flaws (engine first) so imported designs match the original weight for weight.

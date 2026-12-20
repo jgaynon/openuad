@@ -392,6 +392,34 @@ public static class CampaignFactory
         return sim;
     }
 
+    /// <summary>
+    /// Capacities for the theatre map's ports: each port whose name matches a row of the game's ports table (by its
+    /// display name, ignoring case) takes that port's capacity, raised by start year as imported ports are. Other ports
+    /// get no entry.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> TheatrePortCapacities(CampaignMap map, LoadedGameData data, int startYear)
+    {
+        var result = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (data.GetTable("ports") is not { } table) return result;
+        float yearFraction = Math.Clamp((startYear - CampaignLifecycle.MinStartYear) /
+            (float)(CampaignLifecycle.FormulasMaxYear - CampaignLifecycle.MinStartYear), 0f, 1f);
+        float multiplier = 1 + (data.Params.GetFloat("port_capacity_max_modifier", 3f) - 1) * yearFraction;
+        var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in table.Order)
+        {
+            string? name = table.GetCell(id, "nameUi")?.Trim();
+            string? raw = table.GetCell(id, "portСapacity") ?? table.GetCell(id, "portCapacity");
+            if (string.IsNullOrEmpty(name) || raw is null ||
+                !int.TryParse(raw, NumberStyles.Integer | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out int capacity))
+                continue;
+            byName.TryAdd(name, capacity);
+        }
+        foreach (var place in map.Places)
+            if (place.Kind == CampaignPlaceKind.Port && byName.TryGetValue(place.Name.Trim(), out int capacity))
+                result[place.Id] = (int)Math.Clamp(capacity * multiplier, 0d, int.MaxValue);
+        return result;
+    }
+
     private static void RestoreConstructionCapacity(CampaignSimulation sim, SavedCampaign save,
         LoadedGameData data, float yearFraction)
     {

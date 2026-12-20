@@ -221,6 +221,9 @@ public static class EconomyEngine
         {
             if (ship.IsSunk || ship.ImportedState is not null || ship.DesignCost is not (> 0f and float cost)) continue;
             double upkeep = upkeepRate * cost * OwnMaintenanceTechFactor(ship);
+            // An over-full port raises the upkeep of the ships in it.
+            if (!nation.OwnFleetAtSea && nation.OwnPortFullness > 0f)
+                upkeep *= 1 + parameters.GetFloat("port_capacity_penalty", 0.25f) * nation.OwnPortFullness;
             if (nation.OwnFleetAtSea)
             {
                 if (ship.RangeKm is > 0 && ship.Fuel <= parameters.GetFloat("low_fuel_threshold", 10f))

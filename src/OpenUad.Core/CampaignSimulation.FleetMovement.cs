@@ -219,11 +219,17 @@ public sealed partial class CampaignSimulation
         if (FleetTheatre is not { } theatre) return;
         // Every rival responds to the same positions at the start of the month.
         var stations = theatre.Stations.ToDictionary(station => station.NationId, StringComparer.Ordinal);
+        // Ships in port (home or another the nation may dock at) refuel before any fleet moves, so every fleet sees
+        // the ports as they stood at the start of the month.
+        var rooms = stations.Values.Where(s => s is { Position: FleetPosition.HomePort, LocationId: not null })
+            .Select(s => s.LocationId!).Distinct(StringComparer.Ordinal)
+            .ToDictionary(port => port, TheatrePortRoom, StringComparer.Ordinal);
+        foreach (var station in stations.Values)
+            if (station.Position == FleetPosition.HomePort && nations.TryGetValue(station.NationId, out var docked))
+                RefuelStationFleet(docked, station, rooms[station.LocationId!]);
         foreach (var station in stations.Values)
         {
             if (!nations.TryGetValue(station.NationId, out var nation)) continue;
-            // Ships in port (home or another the nation may dock at) refuel before the month's movement.
-            if (station.Position == FleetPosition.HomePort) RefuelStationFleet(nation);
             var moving = station;
             if (station.Position != FleetPosition.InTransit)
             {

@@ -345,6 +345,7 @@ public partial class MainShell : Control
         AddFleetShips(human, humanHulls, 0, humanHulls.Count, side: 0);
         AddFleetShips(_enemyNation, enemyHulls, 0, enemyHulls.Count, side: 1);
         ConfigureDefaultFleetTheatre(_sim);
+        ApplyTheatrePortCapacities(_sim);
         RefreshFleetView();
     }
 

@@ -7,22 +7,73 @@ public sealed partial class CampaignSimulation
 {
     private const double EarthRadiusKm = 6371.0;
 
-    /// <summary>Marks each nation whose theatre fleet is away from port, for its ships' upkeep.</summary>
+    /// <summary>
+    /// Capacity, in tons, of theatre ports that have one, by place id. Ports without an entry have room for any fleet.
+    /// Derived from game data by the client (see <see cref="CampaignFactory.TheatrePortCapacities"/>) and not saved.
+    /// </summary>
+    public IReadOnlyDictionary<string, int> TheatrePortCapacities
+    {
+        get => _theatrePortCapacities;
+        set
+        {
+            _theatrePortCapacities = value;
+            UpdateOwnFleetsAtSea();
+        }
+    }
+    private IReadOnlyDictionary<string, int> _theatrePortCapacities = new Dictionary<string, int>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Marks each nation whose theatre fleet is away from port, and how over-full the port is for a fleet lying in one,
+    /// for its ships' upkeep.
+    /// </summary>
     internal void UpdateOwnFleetsAtSea()
     {
         foreach (var nation in Nations)
-            nation.OwnFleetAtSea = FleetTheatre?.StationFor(nation.Id) is { Position: not FleetPosition.HomePort };
+        {
+            var station = FleetTheatre?.StationFor(nation.Id);
+            nation.OwnFleetAtSea = station is { Position: not FleetPosition.HomePort };
+            nation.OwnPortFullness = station is { Position: FleetPosition.HomePort, LocationId: { } port } &&
+                _theatrePortCapacities.TryGetValue(port, out int capacity)
+                ? CampaignFuel.PortFullness(TheatrePortWeight(port), capacity, Params) : 0f;
+        }
     }
 
-    /// <summary>
-    /// Fills every ship of the nation's own fleet that has a range. This runs in any port the fleet can dock at, as the
-    /// original refuels ships in every port their nation holds; the theatre's ports have no capacity limit.
-    /// </summary>
-    private static void RefuelStationFleet(NationState nation)
+    /// <summary>The tonnage of the own ships of every fleet lying in a theatre port.</summary>
+    private float TheatrePortWeight(string portId)
     {
+        if (FleetTheatre is not { } theatre) return 0f;
+        float weight = 0f;
+        foreach (var station in theatre.Stations)
+        {
+            if (station is not { Position: FleetPosition.HomePort } || station.LocationId != portId ||
+                Nations.Find(n => n.Id == station.NationId) is not { } nation) continue;
+            foreach (var ship in nation.Fleet)
+                if (!ship.IsSunk && ship.ImportedState is null) weight += ship.Spec.Tonnage;
+        }
+        return weight;
+    }
+
+    /// <summary>A theatre port's free room in tons, or no limit for a port without a capacity.</summary>
+    private float TheatrePortRoom(string portId) =>
+        _theatrePortCapacities.TryGetValue(portId, out int capacity) ? capacity - TheatrePortWeight(portId) : float.MaxValue;
+
+    /// <summary>
+    /// Refuels the ships of a fleet lying in port, as imported ships refuel in port: a full load when the port's free
+    /// room covers it, otherwise 25 points. This runs in any port the fleet can dock at, as the original refuels ships
+    /// in every port their nation holds. A port without a capacity always has room.
+    /// </summary>
+    private void RefuelStationFleet(NationState nation, FleetStation station, float room)
+    {
+        if (station.LocationId is not { } port) return;
+        bool unlimited = !_theatrePortCapacities.ContainsKey(port);
+        float transport = Math.Clamp(nation.TransportCapacity / 100f, 0f, 1f);
         for (int i = 0; i < nation.Fleet.Count; i++)
             if (nation.Fleet[i] is { IsSunk: false, ImportedState: null, RangeKm: > 0, Fuel: < 100f } ship)
-                nation.Fleet[i] = ship with { Fuel = 100f };
+                nation.Fleet[i] = ship with
+                {
+                    Fuel = unlimited ? 100f : CampaignFuel.PortRefuel(ship.Fuel, ship.Spec.Tonnage, ship.Blueprint?.Tech.FuelWeight ?? 1f, room,
+                        transport, !nation.IsHuman, Params, out _),
+                };
     }
 
     /// <summary>
@@ -48,7 +99,7 @@ public sealed partial class CampaignSimulation
     /// <summary>
     /// Refuelling at sea, as for imported task forces: the nearest port the fleet can dock at (by great circle from
     /// its current place; ties by id) supplies it at <see cref="CampaignFuel.SeaModifier"/> of a port's rate, falling
-    /// with distance in map units. The theatre's ports have no capacity limit, so the supply is a full load.
+    /// with distance in map units. The supply is limited by that port's free room, if it has a capacity.
     /// </summary>
     private void RefuelStationAtSea(FleetTheatre theatre, NationState nation, FleetStation station)
     {
@@ -60,12 +111,13 @@ public sealed partial class CampaignSimulation
             .OrderBy(p => p.Km).ThenBy(p => p.Port.Id, StringComparer.Ordinal).FirstOrDefault();
         if (nearest.Port is null) return;
         float transport = Math.Clamp(nation.TransportCapacity / 100f, 0f, 1f);
+        float room = TheatrePortRoom(nearest.Port.Id);
         float modifier = CampaignFuel.SeaModifier(nearest.Km / KmPerMapUnit, transport, !nation.IsHuman, Params);
         for (int i = 0; i < nation.Fleet.Count; i++)
         {
             if (nation.Fleet[i] is not { IsSunk: false, ImportedState: null, RangeKm: > 0, Fuel: < 100f } ship) continue;
             float refuelled = CampaignFuel.PortRefuel(ship.Fuel, ship.Spec.Tonnage, ship.Blueprint?.Tech.FuelWeight ?? 1f,
-                float.MaxValue, transport, !nation.IsHuman, Params, out _, modifier);
+                room, transport, !nation.IsHuman, Params, out _, modifier);
             nation.Fleet[i] = ship with { Fuel = refuelled };
         }
     }

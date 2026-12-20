@@ -343,6 +343,8 @@ public sealed partial class CampaignSimulation
             if (outcome.Sunk) fleet.RemoveAt(index);
             else fleet[index] = original with { Condition = Math.Clamp(original.Condition * (1f - outcome.DamageShare), 0f, 1f) };
         }
+        // Losses can empty room in a port.
+        UpdateOwnFleetsAtSea();
 
         var war = Relations.Find(r => r.AtWar &&
             ((r.NationA == pending.First.Id && r.NationB == pending.Second.Id) ||

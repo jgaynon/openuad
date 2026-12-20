@@ -19,8 +19,14 @@ public sealed partial class CampaignSimulation
     /// Replaces one of <paramref name="nation"/>'s ships, afloat or under construction, with a copy carrying
     /// <paramref name="spec"/>. Only between turns, so no battle holds the old ship. Returns the replacement, or null.
     /// </summary>
-    public FleetShip? ReplaceShipSpec(NationState nation, FleetShip ship, BattleShipSpec spec) =>
-        IsAtTurnBoundary && !HasPendingFleetBattle && Nations.Contains(nation) ? nation.ReplaceShipSpec(ship, spec) : null;
+    public FleetShip? ReplaceShipSpec(NationState nation, FleetShip ship, BattleShipSpec spec)
+    {
+        if (!IsAtTurnBoundary || HasPendingFleetBattle || !Nations.Contains(nation)) return null;
+        var replaced = nation.ReplaceShipSpec(ship, spec);
+        // A new tonnage can change how crowded the fleet's port is.
+        UpdateOwnFleetsAtSea();
+        return replaced;
+    }
 
     public bool TryOrderShip(NationState nation, FleetShip ship, double cost)
     {
@@ -50,6 +56,7 @@ public sealed partial class CampaignSimulation
             nation.Fleet.Add(queue[0].Ship);
             queue.RemoveAt(0);
         }
+        UpdateOwnFleetsAtSea();
     }
 
     private void AdvanceImportedShipyard(NationState nation)

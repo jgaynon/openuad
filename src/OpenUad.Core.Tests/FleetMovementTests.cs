@@ -29,6 +29,7 @@ internal static class FleetMovementTests
         yield return ("Own fleets burn fuel by the great-circle length of each month's leg and refill in their home port", StationFuel);
         yield return ("Own fleets at sea draw fuel from their nearest dockable port", SeaRefuel);
         yield return ("Sea refuelling picks the nearest port the fleet may dock at", SeaRefuelPortChoice);
+        yield return ("Theatre ports take the game's capacities; a crowded port limits refuelling and raises upkeep", TheatrePortCrowding);
         yield return ("Sea refuelling runs each month at sea and not on the month a fleet reaches port", SeaRefuelVoyage);
         yield return ("Own ships with a price pay upkeep, more at sea and when low on fuel there", OwnShipUpkeep);
         yield return ("Pacific and Atlantic routes connect the stock map and preserve a date-line crossing across saves", OceanCrossing);
@@ -670,6 +671,103 @@ internal static class FleetMovementTests
         Check(expected != fromHome && expected != fromForeign);
         Check(campaign.BeginInteractiveTurn() is { Turn: 1 } && Station(campaign).LocationId == "sea");
         Check(player.Fleet[0].Fuel == expected);
+    }
+
+    private static void TheatrePortCrowding()
+    {
+        // Capacities come from the game's ports table by display name, either spelling of the column, raised by start year.
+        CsvTable Ports(string column) => UadCsvParser.ParseVanilla("ports",
+            System.Text.Encoding.UTF8.GetBytes($"@name,nameUi,province,{column}\nhome_row,Home,x,40000\nnear_row,near ,y,\"1,000\"\n"), "ports");
+        var map = new CampaignMap(new[]
+        {
+            new CampaignPlace("home", "Home", CampaignPlaceKind.Port, 0, 50, "player"),
+            new CampaignPlace("near", "Near", CampaignPlaceKind.Port, 9, 50, "player"),
+            new CampaignPlace("foreign", "Foreign", CampaignPlaceKind.Port, 9.8, 50, "rival"),
+            new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 10, 50),
+        }, new[] { new SeaPassage("home", "sea", 1), new SeaPassage("near", "sea", 1), new SeaPassage("foreign", "sea", 1) });
+        foreach (string column in new[] { "portCapacity", "port\u0421apacity" })
+        {
+            var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["ports"] = Ports(column) },
+                new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+            var early = CampaignFactory.TheatrePortCapacities(map, data, UadCalendar.CampaignLifecycle.MinStartYear);
+            Check(early.Count == 2 && early["home"] == 40000 && early["near"] == 1000);
+            Check(CampaignFactory.TheatrePortCapacities(map, data, UadCalendar.CampaignLifecycle.FormulasMaxYear)["home"] == 120000);
+        }
+
+        CampaignSimulation Docked(int homeCapacity, float fuel)
+        {
+            var campaign = Campaign(atWar: false, configureTheatre: false);
+            campaign.ConfigureFleetTheatre(map, new[]
+            {
+                new FleetStation("player", "Home") { HomePortId = "home", PatrolAreaId = "sea", LocationId = "home" },
+                new FleetStation("rival", "Foreign") { HomePortId = "foreign", PatrolAreaId = "sea", LocationId = "foreign" },
+            });
+            var player = campaign.Nations[0];
+            player.Fleet[0] = player.Fleet[0] with { RangeKm = 3000, Fuel = fuel, DesignCost = 1000f };
+            campaign.TheatrePortCapacities = new Dictionary<string, int> { ["home"] = homeCapacity, ["near"] = 0 };
+            return campaign;
+        }
+
+        // A full port gives 25 points a month; a roomy one fills the ship.
+        var crowded = Docked(0, 50f);
+        Check(crowded.BeginInteractiveTurn() is { Turn: 1 } && crowded.Nations[0].Fleet[0].Fuel == 75f);
+        var roomy = Docked(1_000_000, 50f);
+        Check(roomy.BeginInteractiveTurn() is { Turn: 1 } && roomy.Nations[0].Fleet[0].Fuel == 100f);
+
+        // An over-full port raises in-port upkeep by port_capacity_penalty times its fullness.
+        float tonnage = crowded.Nations[0].Fleet[0].Spec.Tonnage;
+        int capacity = (int)(tonnage / 1.5f);
+        var full = Docked(capacity, 100f);
+        float fullness = CampaignFuel.PortFullness(tonnage, capacity, full.Params);
+        Check(fullness > 0f && fullness < 1f && full.Nations[0].OwnPortFullness == fullness);
+        Check(Math.Abs(EconomyEngine.ComputeMonthlyBreakdown(full.Nations[0], full.Params).ShipMaintenanceExpense - 50 * (1 + 0.25 * fullness)) < 1e-4);
+        Check(roomy.Nations[0].OwnPortFullness == 0f);
+
+        // At sea, the nearest dockable port's free room limits the supply: a full one gives a quarter step of its rate.
+        var atSea = Docked(1_000_000, 40f);
+        Check(atSea.TrySetPatrolOrder("player", "sea") && atSea.BeginInteractiveTurn() is { Turn: 1 });
+        atSea.Nations[0].Fleet[0] = atSea.Nations[0].Fleet[0] with { Fuel = 40f };
+        float modifier = CampaignFuel.SeaModifier(CampaignSimulation.GreatCircleKm(10, 50, 9, 50) / 200.375, 1f, false, atSea.Params);
+        Check(atSea.BeginInteractiveTurn() is { Turn: 2 } && Math.Abs(atSea.Nations[0].Fleet[0].Fuel - (40f + 25f * modifier)) < 1e-4f);
+
+        // A delivered ship crowds the port at once, and the preview matches the month that follows.
+        var yard = Docked(capacity * 2, 100f);
+        var extra = FleetBattleTests.Ship("Extra", 0, 8f, 1f, 4f);
+        extra = extra with { Spec = extra.Spec with { Tonnage = tonnage * 2f }, DesignCost = 1000f };
+        Check(yard.TryOrderShip(yard.Nations[0], extra, 10d));
+        while (yard.Nations[0].Fleet.Count < 2) Check(yard.BeginInteractiveTurn() is not null);
+        Check(yard.Nations[0].OwnPortFullness > 0f);
+        var previewYard = EconomyEngine.ComputeMonthlyBreakdown(yard.Nations[0], yard.Params);
+        double cashBefore = yard.Nations[0].Cash;
+        Check(yard.BeginInteractiveTurn() is not null);
+        Check(Math.Abs(yard.Nations[0].Cash - cashBefore - previewYard.NetMonthlyIncome) < 1e-6);
+
+        // Two fleets sharing an ownerless port: the one that stays refuels against the port as it stood at the start
+        // of the month, whichever fleet is listed first.
+        foreach (bool playerFirst in new[] { true, false })
+        {
+            var sharedMap = new CampaignMap(new[]
+            {
+                new CampaignPlace("shared", "Shared", CampaignPlaceKind.Port, 0, 50),
+                new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 10, 50),
+            }, new[] { new SeaPassage("shared", "sea", 1) });
+            var campaign = Campaign(atWar: false, configureTheatre: false);
+            var playerStation = new FleetStation("player", "Shared") { HomePortId = "shared", PatrolAreaId = "sea", LocationId = "shared" };
+            var rivalStation = new FleetStation("rival", "Shared") { HomePortId = "shared", PatrolAreaId = "sea", LocationId = "shared" };
+            campaign.ConfigureFleetTheatre(sharedMap, playerFirst ? new[] { playerStation, rivalStation } : new[] { rivalStation, playerStation });
+            var rival = campaign.Nations[1];
+            rival.Fleet[0] = rival.Fleet[0] with { RangeKm = 3000, Fuel = 50f };
+            float both = campaign.Nations[0].Fleet[0].Spec.Tonnage + rival.Fleet[0].Spec.Tonnage;
+            campaign.TheatrePortCapacities = new Dictionary<string, int> { ["shared"] = (int)both - 1 };
+            Check(campaign.TrySetPatrolOrder("player", "sea") && campaign.BeginInteractiveTurn() is { Turn: 1 });
+            Check(Station(campaign).LocationId == "sea" && Station(campaign, "rival").LocationId == "shared");
+            Check(rival.Fleet[0].Fuel == 75f);
+        }
+
+        // A port with no capacity always fills the ship, whatever the refuelling parameters.
+        var unlimited = Regional(atWar: false, new Dictionary<string, string> { ["fuel_replenish_modifier"] = "0" });
+        unlimited.Nations[0].Fleet[0] = unlimited.Nations[0].Fleet[0] with { RangeKm = 3000, Fuel = 50f };
+        Check(unlimited.BeginInteractiveTurn() is { Turn: 1 } && unlimited.Nations[0].Fleet[0].Fuel == 100f);
     }
 
     private static void SeaRefuelVoyage()

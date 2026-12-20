@@ -186,6 +186,7 @@ public partial class MainShell
             loaded = OpenUadCampaignSave.Read(ProjectSettings.GlobalizePath(path), _sim.Params, _battleRules);
             outfits = _demoCampaign ? new() : RestoreFleetOutfits(loaded);
             ConfigureDefaultFleetTheatre(loaded);
+            ApplyTheatrePortCapacities(loaded);
         }
         catch (Exception ex) when (IsCampaignFileError(ex))
         {

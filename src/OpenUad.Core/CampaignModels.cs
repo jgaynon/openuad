@@ -128,6 +128,8 @@ public sealed class NationState
     /// station and not saved.
     /// </summary>
     public bool OwnFleetAtSea { get; set; }
+    /// <summary>How over-full the port the nation's own fleet lies in is, 0 to 1. Kept current by the simulation; not saved.</summary>
+    public float OwnPortFullness { get; set; }
     public double ShipBuildingExpense { get; set; }
     public double ShipRepairExpense { get; set; }
     public double ShipCommissioningExpense { get; set; }
