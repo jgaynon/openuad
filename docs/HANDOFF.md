@@ -61,6 +61,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | bc961df | A light division that rolls "follow the flagship" falls in astern of the flagship division's last ship on a free bearing, and keeps re-taking the nearest one; a split ship keeps its division's follow order |
 | 6283856 | Ships burn fuel in battle by throttle and size every three seconds, and the campaign takes it off their fuel (saved fuel and range for imported ships) |
 | a29b25b | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
+| (this commit) | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -83,6 +84,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-damage-silhouette.png`: the damage map on side and top hull outlines.
 - `battle-gun-cards.png` against `vanilla-battle.png`: the new gun cards under the damage map.
 - `division-follow.png`: a campaign battle after the follow order (light divisions start astern of the flagship's division when they roll it).
 - `openuad-constructor.png` against `vanilla-constructor.png` and `vanilla-constructor3d.png`.
@@ -124,4 +126,4 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 1. Trace retreat and torpedo avoidance for divisions (the last unrecovered division orders).
 2. Battle ammunition for campaign ships: import the saved per-gun ammunition store and spend it in battle, so ammunition replenishment has something to refill.
-3. A ship silhouette for the damage map (the original draws damage over side and top views of the ship).
+3. Draw the damage map over the ship's own rendered profile (the original paints damage onto side and top images of the actual ship; OpenUAD uses a generic hull outline).

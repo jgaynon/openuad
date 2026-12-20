@@ -5,8 +5,9 @@ using OpenUad.Core.Battle;
 namespace OpenUad.Client.Godot;
 
 /// <summary>
-/// A side view of one ship's thirty hull sections, as in the original's damage panel: deck on top, upper side, then lower
-/// side, stern on the left. Damage reddens a section, water fills it blue from below and fire marks it orange.
+/// One ship's thirty hull sections drawn on its outline, as in the original's damage panel: a side view with the upper
+/// side above the waterline and the lower side below it, and a top view of the deck, stern on the left. Damage reddens a
+/// section, water fills it blue from below and fire marks it orange.
 /// </summary>
 public partial class SectionMap : Control
 {
@@ -24,7 +25,12 @@ public partial class SectionMap : Control
         set { _ship = value; QueueRedraw(); }
     }
 
-    public SectionMap() => CustomMinimumSize = new Vector2(0, 92);
+    public SectionMap() => CustomMinimumSize = new Vector2(0, 132);
+
+    // Hull outlines, stern at x = 0 and bow at x = 1. The side view's keel rises toward both ends, more at the bow;
+    // the top view's half beam narrows to a point at the bow and rounds off at the stern.
+    private static float KeelDepth(float x) => x < 0.12f ? 0.55f + 0.45f * x / 0.12f : x > 0.8f ? 1f - 0.75f * (x - 0.8f) / 0.2f : 1f;
+    private static float HalfBeam(float x) => x < 0.1f ? 0.6f + 0.4f * MathF.Sqrt(x / 0.1f) : x > 0.65f ? MathF.Sqrt(MathF.Max(0f, 1f - (x - 0.65f) / 0.35f)) : 1f;
 
     public override void _Draw()
     {
@@ -40,19 +46,49 @@ public partial class SectionMap : Control
             // The ship's name is in the follow list above; the original's panel shows these two figures.
             _ship.IsSunk ? "Sunk" : $"Structure {structure:P0}, float {floating:P0}", HorizontalAlignment.Left, Size.X - 8, fontSize,
             _ship.IsSunk ? Colors.Gray : Colors.White);
-        float top = fontSize + 8, height = Size.Y - top - 2, width = Size.X - 8;
+        float top = fontSize + 8, width = Size.X - 8, height = Size.Y - top - 4;
         if (height <= 0f || width <= 0f) return;
-        float cellW = width / 10f, cellH = height / 3f;
+        // Side view above (upper and lower side rows, split at the waterline), top view below (the deck row).
+        float sideH = height * 0.5f, deckH = height * 0.42f, gap = height * 0.08f;
+        float waterline = top + sideH * 0.45f, keel = top + sideH;
+        float deckMid = top + sideH + gap + deckH / 2f;
         foreach (var section in _ship.Sections)
         {
-            int column = section.Index % 10, row = 3 - section.Row; // deck row on top
-            var rect = new Rect2(4 + column * cellW, top + row * cellH, cellW - 1f, cellH - 1f);
-            DrawRect(rect, Intact.Lerp(Wrecked, Math.Clamp(section.DamageRatio, 0f, 1f)));
+            int column = section.Index % 10;
+            float x0 = column / 10f, x1 = (column + 1) / 10f;
+            float left = 4 + x0 * width, right = 4 + x1 * width - 1f;
+            Vector2[] cell = section.Row switch
+            {
+                3 => new[]
+                {
+                    new Vector2(left, deckMid - HalfBeam(x0) * deckH / 2f), new Vector2(right, deckMid - HalfBeam(x1) * deckH / 2f),
+                    new Vector2(right, deckMid + HalfBeam(x1) * deckH / 2f), new Vector2(left, deckMid + HalfBeam(x0) * deckH / 2f),
+                },
+                2 => new[] { new Vector2(left, top), new Vector2(right, top), new Vector2(right, waterline - 1f), new Vector2(left, waterline - 1f) },
+                _ => new[]
+                {
+                    new Vector2(left, waterline), new Vector2(right, waterline),
+                    new Vector2(right, waterline + (keel - waterline) * KeelDepth(x1)), new Vector2(left, waterline + (keel - waterline) * KeelDepth(x0)),
+                },
+            };
+            DrawColoredPolygon(cell, Intact.Lerp(Wrecked, Math.Clamp(section.DamageRatio, 0f, 1f)));
             float water = Math.Clamp(section.Water / 100f, 0f, 1f);
             if (water > 0f)
-                DrawRect(new Rect2(rect.Position.X, rect.End.Y - rect.Size.Y * water, rect.Size.X, rect.Size.Y * water), Water);
+            {
+                // Water rises from the bottom edge of the cell.
+                var filled = new[]
+                {
+                    cell[3].Lerp(cell[0], water), cell[2].Lerp(cell[1], water), cell[2], cell[3],
+                };
+                DrawColoredPolygon(filled, Water);
+            }
             if (section.OnFire)
-                DrawRect(rect.Grow(-rect.Size.Y * 0.3f), Fire);
+            {
+                var centre = (cell[0] + cell[1] + cell[2] + cell[3]) / 4f;
+                DrawCircle(centre, MathF.Min(right - left, cell[3].Y - cell[0].Y) * 0.3f, Fire);
+            }
         }
+        // The waterline across the side view.
+        DrawLine(new Vector2(4, waterline - 0.5f), new Vector2(4 + width, waterline - 0.5f), new Color(0.3f, 0.6f, 0.9f), 1f);
     }
 }
