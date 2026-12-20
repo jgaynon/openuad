@@ -114,6 +114,8 @@ public sealed record BattleShipSpec(
     public float Price { get; init; }
     /// <summary>Crew training, 0 to 100.</summary>
     public float CrewTrainingAmount { get; init; }
+    /// <summary>The crew training multiplier on gun reload time (above 1 is slower).</summary>
+    public float CrewReload { get; init; } = 1f;
 
     /// <summary>The mean thickness of the ship's armour zones, in millimetres.</summary>
     public float AverageArmorMm
@@ -200,14 +202,14 @@ public sealed class BattleSection
 
 public sealed class BattleGunState
 {
-    internal BattleGunState(BattleGunSpec spec, int index, BattleRules rules)
+    internal BattleGunState(BattleGunSpec spec, int index, BattleRules rules, float crewReload = 1f)
     {
         Spec = spec;
         FiringSpec = rules.TuneBarrel(spec);
         float fireRate = FiringSpec.Gun.Mark(spec.Mark).FireRate;
-        ReloadInterval = spec.ReloadSeconds > 0f && float.IsFinite(spec.ReloadSeconds)
+        ReloadInterval = (spec.ReloadSeconds > 0f && float.IsFinite(spec.ReloadSeconds)
             ? spec.ReloadSeconds
-            : 60f / fireRate;
+            : 60f / fireRate) * crewReload;
         Index = index;
         Bearing = spec.RestBearing;
         Ammo = FullAmmo;
@@ -261,7 +263,8 @@ public sealed class BattleShip
             float center = ((i % 10 + 0.5f) / 10f - 0.5f) * spec.Length;
             return new BattleSection(i, center, rules.SectionMaxHp(center, spec.CitadelMinZ, spec.CitadelMaxZ));
         }).ToArray();
-        Guns = spec.Guns.Select((g, i) => new BattleGunState(g, i, rules)).ToArray();
+        float crewReload = spec.CrewReload > 0f && float.IsFinite(spec.CrewReload) ? spec.CrewReload : 1f;
+        Guns = spec.Guns.Select((g, i) => new BattleGunState(g, i, rules, crewReload)).ToArray();
         int loads = (int)rules.Param("torpedo_ammo", 3f);
         Torpedoes = spec.Torpedoes.Select(t => new TorpedoTubeState(t, t.Tubes * loads)).ToArray();
         TotalHp = Sections.Sum(s => s.MaxHp);

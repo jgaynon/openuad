@@ -26,6 +26,35 @@ public sealed record CrewTrainingLevel(string Name, float Accuracy, float Aiming
         return result;
     }
 
+    /// <summary>How many training points make one level.</summary>
+    public const float PointsPerLevel = 100f / 6f;
+
+    /// <summary>The level names from least to most trained; training points pick among them in this order.</summary>
+    public static readonly string[] Names = { "Cadets", "Green", "Trained", "Regular", "Seasoned", "Veterans" };
+
+    /// <summary>
+    /// A crew's modifiers at a training amount (0 to 100): each 1/6 of the range is one level, and the values blend
+    /// towards the next level across it. A level missing from the table counts as neutral.
+    /// </summary>
+    public static CrewTrainingLevel At(IReadOnlyList<CrewTrainingLevel> levels, float points)
+    {
+        points = float.IsFinite(points) ? Math.Clamp(points, 0f, 100f) : 0f;
+        int index = Math.Clamp((int)(points / PointsPerLevel), 0, Names.Length - 1);
+        int next = Math.Min(index + 1, Names.Length - 1);
+        float t = Math.Clamp((points - index * PointsPerLevel) / PointsPerLevel, 0f, 1f);
+        CrewTrainingLevel Find(int i)
+        {
+            foreach (var level in levels)
+                if (string.Equals(level.Name, Names[i], StringComparison.OrdinalIgnoreCase)) return level;
+            return new CrewTrainingLevel(Names[i], 1f, 1f, 1f, 1f);
+        }
+        var a = Find(index);
+        var b = Find(next);
+        static float Lerp(float x, float y, float f) => x + (y - x) * f;
+        return new CrewTrainingLevel(a.Name, Lerp(a.Accuracy, b.Accuracy, t), Lerp(a.Aiming, b.Aiming, t),
+            Lerp(a.Reload, b.Reload, t), Lerp(a.DamageControl, b.DamageControl, t));
+    }
+
     /// <summary>A modifier as a signed percentage change, e.g. 0.85 as "-15.0%".</summary>
     public static string Percent(float modifier) => ((modifier - 1f) * 100f).ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + "%";
 }

@@ -160,6 +160,55 @@ internal static class BattleTests
 
     // A battleship tuned so that two of them reliably damage each other (low armour, wide arcs,
     // decent base hit chance) for the simulation invariant tests.
+    private static void TestCrewTrainingInBattle()
+    {
+        // Invented levels; Seasoned is missing and counts as neutral.
+        var levels = new[]
+        {
+            new CrewTrainingLevel("Cadets", 0.8f, 0.5f, 1.2f, 0.6f), new CrewTrainingLevel("Green", 0.9f, 0.7f, 1.1f, 0.8f),
+            new CrewTrainingLevel("Trained", 1.1f, 0.9f, 0.9f, 1f), new CrewTrainingLevel("Regular", 1.2f, 1f, 0.8f, 1.1f),
+            new CrewTrainingLevel("Veterans", 1.5f, 2f, 0.5f, 2f),
+        };
+        static bool Near(float a, float b) => MathF.Abs(a - b) < 1e-4f;
+        var cadets = CrewTrainingLevel.At(levels, 0f);
+        Assert(Near(cadets.Accuracy, 0.8f) && Near(cadets.Reload, 1.2f), $"no training is the first level: {cadets}");
+        // 25 points is halfway from Green (16.7) to Trained (33.3).
+        var green = CrewTrainingLevel.At(levels, 25f);
+        Assert(Near(green.Accuracy, 1f) && Near(green.Reload, 1f) && Near(green.DamageControl, 0.9f), $"between levels the values blend: {green}");
+        var top = CrewTrainingLevel.At(levels, 100f);
+        Assert(Near(top.Accuracy, 1.5f) && Near(top.Aiming, 2f), $"full training is the last level: {top}");
+        var seasoned = CrewTrainingLevel.At(levels, 4 * CrewTrainingLevel.PointsPerLevel + 0.001f);
+        Assert(Near(seasoned.Accuracy, 1f) && Near(seasoned.Reload, 1f), $"a level missing from the table is neutral: {seasoned}");
+        Assert(Near(CrewTrainingLevel.At(Array.Empty<CrewTrainingLevel>(), 50f).Accuracy, 1f), "no table is neutral");
+        Assert(Near(CrewTrainingLevel.At(levels, float.NaN).Accuracy, 0.8f) && Near(CrewTrainingLevel.At(levels, 500f).Accuracy, 1.5f),
+            "out-of-range training is clamped");
+
+        float Chance(BattleRules rules, float training, out float reload)
+        {
+            var sim = new BattleSimulation(rules, 5) { AutoOrders = false };
+            // The spec's own multipliers are replaced, not compounded, when the rules carry levels.
+            var shooter = sim.AddShip(SimShip("a", 0) with { CrewTrainingAmount = training, CrewTraining = 0.5f, CrewReload = 3f }, 0f, 0f, 0f, 0f);
+            var target = sim.AddShip(SimShip("b", 1), 3000f, 0f, 0f, 0f);
+            reload = shooter.Guns[0].ReloadInterval;
+            return sim.HitChance(shooter, shooter.Spec.Guns[0], target, 3000f);
+        }
+        float plain = Chance(Rules(), 0f, out float plainReload) / 0.5f;
+        plainReload /= 3f;
+        var trained = new BattleRules(Params(), Table()) { CrewLevels = levels };
+        float raw = Chance(trained, 0f, out float rawReload);
+        float veteran = Chance(trained, 100f, out float veteranReload);
+        Assert(Near(raw / plain, 0.8f) && Near(veteran / plain, 1.5f), $"accuracy scales the hit chance: {plain} {raw} {veteran}");
+        Assert(Near(rawReload / plainReload, 1.2f) && Near(veteranReload / plainReload, 0.5f),
+            $"the reload factor scales the gun's reload time: {plainReload} {rawReload} {veteranReload}");
+        // Training that is not finite fights, and is weighed, as none.
+        var check = new BattleSimulation(trained, 5) { AutoOrders = false };
+        var zero = check.AddShip(SimShip("z", 0), 0f, 0f, 0f, 0f);
+        var nan = check.AddShip(SimShip("n", 0) with { CrewTrainingAmount = float.NaN }, 0f, 100f, 0f, 0f);
+        var inf = check.AddShip(SimShip("i", 0) with { CrewTrainingAmount = float.PositiveInfinity }, 0f, 200f, 0f, 0f);
+        Assert(nan.Spec.CrewTrainingAmount == 0f && inf.Spec.CrewTrainingAmount == 0f && Near(inf.Spec.CrewTraining, zero.Spec.CrewTraining),
+            $"non-finite training counts as none: {nan.Spec.CrewTrainingAmount} {inf.Spec.CrewTrainingAmount}");
+    }
+
     private static BattleShipSpec SimShip(string name, int side)
     {
         var type = ShipType("bb", gunDamage: 1f, torpedoDamage: 1f);
@@ -246,6 +295,7 @@ internal static class BattleTests
         yield return ("A target is behind smoke when the line of fire passes near a smoke ship", TestTargetBehindSmoke);
         yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
         yield return ("The hit chance breakdown lists the factors that make up the hit chance", TestHitChanceBreakdown);
+        yield return ("Crew training scales hit chance and gun reload by the crew's level", TestCrewTrainingInBattle);
         yield return ("Ship types with the smoke param can lay smoke", TestSmokeShipTypes);
         yield return ("The computer lays smoke when both sides are in sight, but not for the player", TestAiSmoke);
         yield return ("BattleRules.TorpedoDamage", TestTorpedoDamage);

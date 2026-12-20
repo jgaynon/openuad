@@ -342,7 +342,7 @@ public partial class MainShell : Control
             return;
         }
         if (_gameData is null || _outfitter is null || _hulls.Count == 0) return;
-        _battleRules = new BattleRules(_gameData.Params, PenetrationTable.FromGameData(_gameData));
+        _battleRules = new BattleRules(_gameData.Params, PenetrationTable.FromGameData(_gameData)) { CrewLevels = CrewTrainingLevel.FromGameData(_gameData) };
         _sim.BattleRules = _battleRules;
         ConfigureBattleWeather(_sim);
 

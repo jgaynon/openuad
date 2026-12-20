@@ -517,6 +517,12 @@ public sealed class BattleSimulation
 
     public BattleShip AddShip(BattleShipSpec spec, float x, float z, float heading, float speedKnots)
     {
+        if (_rules.CrewLevels.Count > 0)
+        {
+            float training = float.IsFinite(spec.CrewTrainingAmount) ? Math.Clamp(spec.CrewTrainingAmount, 0f, 100f) : 0f;
+            var crew = CrewTrainingLevel.At(_rules.CrewLevels, training);
+            spec = spec with { CrewTrainingAmount = training, CrewTraining = crew.Accuracy, CrewReload = crew.Reload };
+        }
         var ship = new BattleShip(_rules, spec, x, z, heading, Math.Clamp(speedKnots, 0f, spec.MaxSpeedKnots)) { Id = _ships.Count };
         _ships.Add(ship);
         ship.Division = DivisionFor(spec);

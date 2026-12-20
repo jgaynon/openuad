@@ -22,6 +22,11 @@ public sealed class BattleRules
     }
 
     public PenetrationTable PenetrationTable { get; }
+    /// <summary>
+    /// The crew training levels. When set, each ship's training amount sets its accuracy and gun reload multipliers;
+    /// when empty, ships keep the multipliers in their specs.
+    /// </summary>
+    public IReadOnlyList<CrewTrainingLevel> CrewLevels { get; init; } = Array.Empty<CrewTrainingLevel>();
     internal string ParameterFingerprint => _p.ContentFingerprint();
 
     internal float Param(string key, float fallback) => _p.GetFloat(key, fallback);

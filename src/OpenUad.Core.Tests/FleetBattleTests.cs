@@ -404,6 +404,27 @@ internal static class FleetBattleTests
             string path = System.IO.Path.Combine(folder.FullName, "random.openuad");
             OpenUadCampaignSave.Write(path, random);
             var loaded = OpenUadCampaignSave.Read(path, random.Params, null);
+            // Crew levels change battle outcomes, so a campaign saved with them needs the same levels to load.
+            var plainRules = Rules();
+            var crewRules = new BattleRules(new ParamStore(new Dictionary<string, string>()), plainRules.PenetrationTable)
+                { CrewLevels = new[] { new CrewTrainingLevel("Cadets", 0.8f, 1f, 1.2f, 1f) } };
+            var crewed = Campaign(false, 5);
+            crewed.BattleRules = crewRules;
+            string crewPath = System.IO.Path.Combine(folder.FullName, "crew.openuad");
+            OpenUadCampaignSave.Write(crewPath, crewed);
+            OpenUadCampaignSave.Read(crewPath, crewed.Params, crewRules);
+            bool refused = false;
+            try { OpenUadCampaignSave.Read(crewPath, crewed.Params, new BattleRules(new ParamStore(new Dictionary<string, string>()), plainRules.PenetrationTable) { CrewLevels = new[] { new CrewTrainingLevel("Cadets", 0.8f, 1f, 1.2f, 1f) } }); }
+            catch (System.IO.InvalidDataException) { refused = true; }
+            Assert(!refused, "the same crew levels load");
+            foreach (var other in new[] { new BattleRules(new ParamStore(new Dictionary<string, string>()), plainRules.PenetrationTable),
+                new BattleRules(new ParamStore(new Dictionary<string, string>()), plainRules.PenetrationTable) { CrewLevels = new[] { new CrewTrainingLevel("Cadets", 0.9f, 1f, 1.2f, 1f) } } })
+            {
+                refused = false;
+                try { OpenUadCampaignSave.Read(crewPath, crewed.Params, other); }
+                catch (System.IO.InvalidDataException) { refused = true; }
+                Assert(refused, "missing or different crew levels refuse the save");
+            }
             loaded.AssignPersonalities(data);
             Assert(!loaded.Ruleset.HistoricalAi && loaded.Nations.Select(n => n.Personality?.Id).SequenceEqual(random.Nations.Select(n => n.Personality?.Id)),
                 "a saved campaign keeps its AI choice and gives the same personalities again");

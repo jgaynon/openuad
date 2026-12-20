@@ -90,6 +90,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 43b9ea9 | Constructor Sections panel: under the Overview, the design's thirty sections on its measured side and deck outlines, as the battle damage map draws them; both maps now outline each section |
 | 81686d8 | Constructor Designs panel: the player's designs (one entry per plan among ships afloat and on order, with a count) over the top left of the view; choosing one loads its hull, tonnage, speed, armour and characteristics. `--load-design N` loads one at launch |
 | 58ad429 | Constructor Crew Info: the Overview panel shows the design's complement, its training level (a new design starts at the least trained level in `crewTrainingLevels`) and that level's accuracy, aiming, reload and damage-control changes |
+| (this commit) | Crew training in campaign battles: a ship's training (0 to 100) picks a level, blended towards the next across each sixth, and the level's accuracy and reload replace the ship's crew multipliers on hit chance and gun reload. Campaign saves now include the crew levels in their battle fingerprint |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -171,6 +172,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 - Movement fuel holds each force's zone radius at its minimum; the original's power-projection widening is estimated to add only a few km with the shipped scaling. Ports are placed at their sea area's centre for refuelling at sea.
 - New-campaign wealth growth uses the original's desired growth at the start (cycle at its midpoint, no oil, war or revolution). The original's saved starting rate is lower and set elsewhere; that seed is not traced.
+- Crew training applies to campaign battles only; custom battles keep neutral crews. Ships OpenUAD builds itself start untrained (Cadets). Campaigns saved before this change will not load in the new client: the crew levels change battle outcomes, so they are now part of the battle fingerprint.
 - The main party at a new game is the largest `percentParty` share, read in reverse order. This was observed in a 1900 start, not traced.
 
 ## Blockers
@@ -180,10 +182,12 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Minefields on paths: no available save contains a minefield and OpenUAD has no mine laying, so there is nothing to apply or test.
 - Ammunition replenishment: not needed for save parity. Vanilla saves store no per-ship ammunition (0 of 4,114 ship rows in three saves), so a loaded vanilla campaign starts every battle with full magazines, as OpenUAD does. The runtime refill rule is recorded in the audit.
 - The sea in rolled weather: the original's wave scale is weather-preset asset data per weather type and time of day (battle formulas §19), not code, so OpenUAD keeps its own rule (the sea follows the wind class).
+- Starting fleets: vanilla has no historical table. It simulates `fleet_generation_years` of AI shipbuilding before turn 0 (battle formulas §21), which needs an AI ship designer and per-personality build ratios that OpenUAD lacks. Every side still starts with six of the earliest hulls.
+- Battle objectives: partly traced (§23). The `kill`, `protect` and `sink_tonnage` checks and how the condition winner feeds the result still need tracing. Convoys also need transport ships, which OpenUAD has none of.
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
-1. More battle types: convoys (merchant ships to protect or sink) and the objectives (`sink_tonnage`, `protect`, `kill`) that decide who wins a typed battle.
-2. Crew training in the campaign: crews start at the least trained level and improve with time at sea and battles; apply each ship's level to its gunnery, reload and damage control in battle.
-3. Starting fleets by year and nation: a new campaign gives every side the same six earliest hulls; vanilla starts each navy with its historical ships for the year.
+1. Battle objectives: trace `CheckKill`, `CheckProtect` and `CheckSinkTonnage` (§23), then end typed battles when a side meets its objectives.
+2. Crew damage control: add the `fire_ex` stat (pumps, fire fighting, module repair) and scale it by the crew's damage-control level (§22).
+3. Crew training in the campaign: crews improve with time and battles (`Ship.IncreaseCrewTraining`, `BattleManager.CalculateCrewTraining`).

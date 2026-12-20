@@ -126,9 +126,11 @@ public static class OpenUadCampaignSave
         return Path.GetFullPath(path);
     }
 
+    // Crew levels count only when set, so saves made with rules that have none keep their fingerprint.
     private static string? BattleFingerprint(BattleRules? rules) => rules is null ? null :
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { Parameters = rules.ParameterFingerprint, rules.PenetrationTable.Rows }, Json)));
+        Convert.ToHexString(SHA256.HashData(rules.CrewLevels.Count == 0
+            ? JsonSerializer.SerializeToUtf8Bytes(new { Parameters = rules.ParameterFingerprint, rules.PenetrationTable.Rows }, Json)
+            : JsonSerializer.SerializeToUtf8Bytes(new { Parameters = rules.ParameterFingerprint, rules.PenetrationTable.Rows, rules.CrewLevels }, Json)));
 
     private static void Validate(Snapshot snapshot)
     {
