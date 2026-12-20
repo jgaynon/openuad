@@ -63,7 +63,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | a29b25b | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
 | 8c91f6b | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
 | 9b0e26a | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
-| (this commit) | A Retreat order (button and R key) sends a division directly away from the enemy it fights; follow and guard orders end it and a split ship keeps it |
+| c568195 | A Retreat order (button and R key) sends a division directly away from the enemy it fights; follow and guard orders end it and a split ship keeps it |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
