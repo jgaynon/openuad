@@ -36,6 +36,7 @@ public sealed partial class BattleView : HSplitContainer
     private Button _start = null!, _pause = null!, _resolve = null!, _returnToFleet = null!;
     private RichTextLabel _status = null!, _log = null!;
     private SectionMap _sectionMap = null!;
+    private GunCards _gunCards = null!;
     private Node3D _world = null!;
     private SeaScene.Sea _sea = null!;
     private BattleConditionOptions _conditionOptions = null!;
@@ -190,6 +191,9 @@ public sealed partial class BattleView : HSplitContainer
         // The commanded ship's damage, section by section.
         _sectionMap = new SectionMap();
         left.AddChild(_sectionMap);
+        // Its guns and torpedo tubes, a card for each group.
+        _gunCards = new GunCards();
+        left.AddChild(_gunCards);
         _status = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsStretchRatio = 2f };
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
@@ -1193,6 +1197,7 @@ public sealed partial class BattleView : HSplitContainer
     {
         SyncOrders();
         _sectionMap.Ship = Commanded() ?? _sim?.Ships.FirstOrDefault(s => s.Spec.Side == 0);
+        _gunCards.Ship = Commanded();
         if (_sim is null || _ships.Count < 2)
         {
             _status.Text = "Pick two ships and start the battle.";
@@ -1205,19 +1210,6 @@ public sealed partial class BattleView : HSplitContainer
         {
             float ends = _sim.SmokeEndsAt(side);
             if (!float.IsNaN(ends)) lines.Add($"{(side == 0 ? "Your" : "Enemy")} smoke screen: {MathF.Max(0f, ends - _sim.Time):F0} s left");
-        }
-        // Gun cards, as in the original: each calibre's working mounts, ammunition left and whether it is loaded.
-        if (Commanded() is { } armed && armed.Guns.Count > 0)
-        {
-            lines.Add("");
-            lines.Add("Guns:");
-            foreach (var group in armed.Guns.GroupBy(g => (g.Spec.Gun.CaliberInch, g.Spec.Barrels, g.Spec.IsMain))
-                         .OrderByDescending(g => g.Key.IsMain).ThenByDescending(g => g.Key.CaliberInch))
-            {
-                int working = group.Count(g => !g.IsDestroyed), loaded = group.Count(g => !g.IsDestroyed && g.ReloadLeft <= 0f);
-                lines.Add($"  {group.Count()}x{group.Key.Barrels} {group.Key.CaliberInch:0.#}\" {(group.Key.IsMain ? "main" : "sec")}: " +
-                    $"{working} up, {group.Sum(g => g.Ammo):N0} rds, {loaded} ready");
-            }
         }
         // Shoot info, as in the original: why the commanded ship's main guns hit as often as they do.
         if (Commanded() is { Target: { IsSunk: false, Spotted: true } target } shooter &&
