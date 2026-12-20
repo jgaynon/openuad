@@ -51,7 +51,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 199db29 | Maintenance technology lowers that upkeep, and fleets OpenUAD builds draw fuel at sea from their nearest dockable port |
 | d61db99 | Theatre ports that match a game port by name take its capacity; a crowded port limits refuelling in port and at sea and raises upkeep for the fleet lying in it |
 | 3d9b1df | Theatre ports named for a province with one game port (Malta, Bermuda) take that port's capacity |
-| (this commit) | Battle divisions can sail in line abreast (Line abreast order, key L): each ship keeps station on the beam of the ship two places up, alternating port and starboard (screenshot `line-formation.png`) |
+| 21ebd4a | Battle divisions can sail in line abreast (Line abreast order, key L): each ship keeps station on the beam of the ship two places up, alternating port and starboard (screenshot `line-formation.png`) |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
