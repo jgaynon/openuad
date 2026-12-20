@@ -63,6 +63,7 @@ public partial class MainShell : Control
     private HSlider _bulkheadsSlider = null!;
     private HSlider _quartersSlider = null!;
     private Label _designHeader = null!;
+    private SectionMap _designSections = null!;
     private static readonly string[] LevelNames = { "Very Low", "Low", "Medium", "High", "Very High" };
     private static readonly string[] QuarterNames = { "Cramped", "Standard", "Spacious" };
     private Node3D _shipRoot = null!;
@@ -724,6 +725,12 @@ public partial class MainShell : Control
         overviewBox.AddChild(overviewTitle);
         overviewBox.AddChild(new HSeparator());
         overviewBox.AddChild(_designerStats);
+        var sectionsTitle = new Label { Text = "Sections" };
+        sectionsTitle.AddThemeFontSizeOverride("font_size", 18);
+        overviewBox.AddChild(sectionsTitle);
+        overviewBox.AddChild(new HSeparator());
+        _designSections = new SectionMap { CustomMinimumSize = new Vector2(330, 120), MouseFilter = Control.MouseFilterEnum.Ignore };
+        overviewBox.AddChild(_designSections);
         overview.AddChild(overviewBox);
         viewStack.AddChild(overview);
         split.AddChild(viewStack);
@@ -801,7 +808,9 @@ public partial class MainShell : Control
                 _ship = _outfitter.Outfit(hull, (float)_displacementSlider.Value);
                 if (_ship is null) throw new InvalidDataException($"Prefab '{hull.Model}' has no hull sections.");
                 var shown = _fittingsToggle.ButtonPressed ? _ship : _ship with { Fittings = Array.Empty<ShipFitting>() };
-                _shipRoot.AddChild(_shipRenderer.Build(shown, out _));
+                var built = _shipRenderer.Build(shown, out _);
+                _shipRoot.AddChild(built);
+                _designSections.ShowDesign(ShipProfile.Measure(built));
                 var size = _ship.HullModel.Size;
                 int guns = _ship.Fittings.Count(f => f.Role == FittingRole.MainGun);
                 _hullInfoLabel.Text = $"{size.Z:F0} m x {size.X:F0} m, {ShipModelBuilder.MiddleSectionCount(hull, _ship.Tonnage)} midsections, " +

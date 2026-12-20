@@ -19,11 +19,19 @@ public partial class SectionMap : Control
 
     private BattleShip? _ship;
     private ShipProfile? _profile;
+    private bool _design;
+
+    /// <summary>Shows a design's undamaged sections on its outline, for the ship constructor.</summary>
+    public void ShowDesign(ShipProfile? profile)
+    {
+        (_ship, _profile, _design) = (null, profile, true);
+        QueueRedraw();
+    }
 
     /// <summary>Shows <paramref name="ship"/> on its measured outline, or a generic one when <paramref name="profile"/> is null.</summary>
     public void Show(BattleShip? ship, ShipProfile? profile)
     {
-        (_ship, _profile) = (ship, profile);
+        (_ship, _profile, _design) = (ship, profile, false);
         QueueRedraw();
     }
 
@@ -45,16 +53,20 @@ public partial class SectionMap : Control
     {
         var font = GetThemeDefaultFont();
         int fontSize = GetThemeDefaultFontSize();
-        if (_ship is null)
+        if (_ship is null && !_design)
         {
             DrawString(font, new Vector2(4, fontSize + 2), "No ship selected", HorizontalAlignment.Left, -1, fontSize, Colors.Gray);
             return;
         }
-        float structure = 1f - _ship.StructureRatio, floating = 1f - _ship.FloodingRatio;
-        DrawString(font, new Vector2(4, fontSize + 2),
-            // The ship's name is in the follow list above; the original's panel shows these two figures.
-            _ship.IsSunk ? "Sunk" : $"Structure {structure:P0}, float {floating:P0}", HorizontalAlignment.Left, Size.X - 8, fontSize,
-            _ship.IsSunk ? Colors.Gray : Colors.White);
+        if (_ship is { } shown)
+        {
+            float structure = 1f - shown.StructureRatio, floating = 1f - shown.FloodingRatio;
+            DrawString(font, new Vector2(4, fontSize + 2),
+                // The ship's name is in the follow list above; the original's panel shows these two figures.
+                shown.IsSunk ? "Sunk" : $"Structure {structure:P0}, float {floating:P0}", HorizontalAlignment.Left, Size.X - 8, fontSize,
+                shown.IsSunk ? Colors.Gray : Colors.White);
+        }
+        else DrawString(font, new Vector2(4, fontSize + 2), "Side and deck sections, stern to bow", HorizontalAlignment.Left, Size.X - 8, fontSize, Colors.White);
         float top = fontSize + 8, width = Size.X - 8, height = Size.Y - top - 4;
         if (height <= 0f || width <= 0f) return;
         // Side view above (upper and lower side rows, split at the waterline), top view below (the deck row). With the
@@ -81,14 +93,16 @@ public partial class SectionMap : Control
             beam = x => HalfBeam(x) * deckH / 2f;
         }
         const int Steps = 6;
-        foreach (var section in _ship.Sections)
+        for (int index = 0; index < 30; index++)
         {
-            int column = section.Index % 10;
+            // A design has no damage; a battle ship's sections carry theirs. Rows: lower side, upper side, deck.
+            var section = _ship?.Sections[index];
+            int row = index / 10 + 1, column = index % 10;
             float x0 = column / 10f, x1 = (column + 1) / 10f;
             float left = 4 + x0 * width, right = 4 + x1 * width - 1f;
             float wl = waterline;
-            Func<float, float> upper = section.Row switch { 3 => x => deckMid - beam(x), 2 => above, _ => _ => wl };
-            Func<float, float> lower = section.Row switch { 3 => x => deckMid + beam(x), 2 => _ => wl - 1f, _ => below };
+            Func<float, float> upper = row switch { 3 => x => deckMid - beam(x), 2 => above, _ => _ => wl };
+            Func<float, float> lower = row switch { 3 => x => deckMid + beam(x), 2 => _ => wl - 1f, _ => below };
             var upperEdge = new Vector2[Steps + 1];
             var lowerEdge = new Vector2[Steps + 1];
             for (int k = 0; k <= Steps; k++)
@@ -98,7 +112,10 @@ public partial class SectionMap : Control
                 upperEdge[k] = new Vector2(px, MathF.Min(u, l));
                 lowerEdge[k] = new Vector2(px, MathF.Max(u, l));
             }
-            Polygon(upperEdge, lowerEdge, Intact.Lerp(Wrecked, Math.Clamp(section.DamageRatio, 0f, 1f)));
+            Polygon(upperEdge, lowerEdge, Intact.Lerp(Wrecked, Math.Clamp(section?.DamageRatio ?? 0f, 0f, 1f)));
+            // Cell borders, so the thirty sections read as separate compartments.
+            DrawPolyline(upperEdge.Concat(lowerEdge.Reverse()).Append(upperEdge[0]).ToArray(), new Color(0.2f, 0.21f, 0.22f), 1f);
+            if (section is null) continue;
             float water = Math.Clamp(section.Water / 100f, 0f, 1f);
             if (water > 0f)
                 // Water rises from the bottom edge of the cell.
