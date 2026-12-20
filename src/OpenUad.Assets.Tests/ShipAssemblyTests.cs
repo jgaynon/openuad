@@ -98,6 +98,20 @@ internal static class ShipAssemblyTests
         True(Math.Abs(accel.AccelerationTech - 1.3f) < 1e-4f && Math.Abs(accel.AccelerationStat - 1.5f) < 1e-4f
                 && Math.Abs(accel.AccelerationTopStat - 0.75f) < 1e-4f && Math.Abs(accel.DecelerationMod - 0.8f * 1.2f) < 1e-4f,
             $"acceleration takes technology's add multipliers and the stat effects: {accel.AccelerationTech}, {accel.AccelerationStat}, {accel.AccelerationTopStat}, {accel.DecelerationMod}");
+        var moduleTech = sampleDesign with { Tech = sampleDesign.Tech with { Effects = new Dictionary<string, float>
+            { ["engine_d"] = 30f, ["engine_r"] = 20f, ["module_repair"] = 50f, ["module_repair_engine"] = 100f } } };
+        var modules = OutfittedDesign.WithDetection(bare, sample, moduleTech, new ShipStatTable(new[]
+        {
+            new ShipStatDefinition("no_part_has_this", "sum", new[]
+            {
+                new ShipStatEffect("module_repair", 20f, 0f), new ShipStatEffect("structure_slowdown", -10f, 0f), new ShipStatEffect("flooding_slowdown", -30f, 0f),
+            }),
+        }));
+        True(Math.Abs(modules.EngineHitMod - 0.7f) < 1e-4f && Math.Abs(modules.EngineSlowdownMod - 0.8f) < 1e-4f
+                && Math.Abs(modules.ModuleRepairMod - 1.5f * 1.2f) < 1e-4f && Math.Abs(modules.EngineRepairMod - 2f) < 1e-4f
+                && Math.Abs(modules.StructureSlowdownStat - 0.9f) < 1e-4f && Math.Abs(modules.FloodingSlowdownStat - 0.7f) < 1e-4f,
+            $"module damage takes engine technology's reduce multipliers, repair's add multipliers and the slowdown stats: {modules.EngineHitMod}, "
+            + $"{modules.EngineSlowdownMod}, {modules.ModuleRepairMod}, {modules.EngineRepairMod}, {modules.StructureSlowdownStat}, {modules.FloodingSlowdownStat}");
 
         // A battleship stands out further than a destroyer.
         True(seen["bb_7_bismarck"].VisibilityMeters > seen["dd_4_japan"].VisibilityMeters,

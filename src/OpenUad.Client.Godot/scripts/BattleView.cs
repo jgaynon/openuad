@@ -1295,6 +1295,12 @@ public sealed partial class BattleView : HSplitContainer
             lines.Add($"{s.Spec.Name} ({s.Spec.Tonnage:N0} t, belt {s.Spec.Armor.BeltInches:F1} in){(s.IsSunk ? $": sunk by {s.SinkReason}" : "")}");
             lines.Add($"  Damage {s.StructureRatio:P0}, flooding {s.FloodingRatio:P0}, sections on fire {s.Sections.Count(x => x.OnFire)} of {s.Sections.Count}");
             lines.Add($"  {s.SpeedKnots:F0} kn heading {s.Heading:F0}°, main turrets {working} of {main}, aim {s.AimProgress:P0}");
+            var knockedOut = new List<string>();
+            if (s.RudderDamaged) knockedOut.Add("rudder jammed");
+            if (s.EngineDamaged.Count(d => d) is var engines and > 0) knockedOut.Add($"engines {engines} of {s.EngineDamaged.Count} out");
+            if (s.ConningTowerDamaged) knockedOut.Add("conning tower hit");
+            if (s.FireControlDamaged) knockedOut.Add("fire control hit");
+            if (knockedOut.Count > 0 && !s.IsSunk) lines.Add("  Damaged: " + string.Join(", ", knockedOut));
             if ((s.HoldFire || s.HoldTorpedoes) && !s.IsSunk)
                 lines.Add("  Holding " + (s.HoldFire && s.HoldTorpedoes ? "guns and torpedoes" : s.HoldFire ? "gunfire" : "torpedoes"));
             if (s.ManualHelm && !s.IsSunk) lines.Add($"  Helm: steer {s.OrderedHeading:F0}° at {s.OrderedSpeedKnots:F0} kn{(s.OrderedTarget is { } t ? $", engage {t.Spec.Name}" : "")}");

@@ -493,6 +493,10 @@ public sealed class BattleSimulation
             }
         }
         foreach (var ship in _ships) CheckSunk(ship);
+        // After the sinking checks, so a ship lost this tick is not repaired first.
+        if (_tick % TicksPerModuleRepair == 0)
+            foreach (var ship in _ships)
+                if (!ship.IsSunk) RepairModules(ship);
         CheckWinner();
         return _events;
     }
@@ -569,11 +573,93 @@ public sealed class BattleSimulation
         ship.Guns.Where(g => !g.IsDestroyed && MathF.Abs(Angles.Delta(relativeBearing - g.Spec.RestBearing)) <= g.Spec.ArcHalfAngle)
             .Sum(g => Math.Min(g.Ammo, g.Spec.Barrels) * MathF.Pow(g.Spec.Gun.CaliberInch, 3f));
 
-    /// <summary>The fastest the ship can sail now: its top speed less what flooding takes.</summary>
-    public float SpeedLimitKnots(BattleShip ship)
+    /// <summary>The fastest the ship can sail now: its top speed times <see cref="SpeedDamageFactor"/>.</summary>
+    public float SpeedLimitKnots(BattleShip ship) => ship.Spec.MaxSpeedKnots * SpeedDamageFactor(ship);
+
+    /// <summary>
+    /// The share of top speed damage leaves: knocked-out engines, structure damage and flooding each take up to their
+    /// table's share (flooding less with better bulkheads), no one of them more than <c>slowdown_max_single</c> and all
+    /// together no more than <c>slowdown_max_all</c>.
+    /// </summary>
+    internal float SpeedDamageFactor(BattleShip ship)
     {
-        float flooded = ship.FloodingRatio * _rules.Param("flooding_slowdown", 80f) / 100f;
-        return ship.Spec.MaxSpeedKnots * (1f - Math.Clamp(flooded, 0f, 1f));
+        var spec = ship.Spec;
+        // Caps outside 0 to 100 percent are held there, so damage never reverses the ship or speeds it up.
+        float single = Math.Clamp(1f - _rules.Param("slowdown_max_single", 95f) * 0.01f, 0f, 1f);
+        if (!float.IsFinite(single)) single = 0f;
+        float Share(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 1f) : 0f;
+        float Keep(float lost) => Math.Clamp(float.IsFinite(lost) ? 1f - lost : 1f, single, 1f);
+        float engines = Keep(Lerp(0f, _rules.Param("engine_slowdown", 90f) * 0.01f * Positive(spec.EngineSlowdownMod), ship.EngineDamage));
+        float structure = Keep(Positive(spec.StructureSlowdownStat) * Lerp(0f, _rules.Param("structure_slowdown", 50f) * 0.01f, Share(ship.StructureRatio)));
+        float bulkheads = Lerp(0f, _rules.Param("surv_flooding_slowdown_decrease", 30f) * 0.01f, Share(spec.Survivability));
+        float flooding = Keep(Positive(spec.FloodingSlowdownStat) * Lerp(0f, _rules.Param("flooding_slowdown", 80f) * 0.01f, Share(ship.FloodingRatio))
+            * (1f - bulkheads));
+        float all = Math.Clamp(1f - _rules.Param("slowdown_max_all", 99f) / 100f, 0f, 1f);
+        if (!float.IsFinite(all)) all = 0f;
+        return Math.Clamp(engines * structure * flooding, all, 1f);
+    }
+
+    // Modules sit in sections of the lowest row, counted from the stern: the rudder in the second, and the three engine
+    // rooms in the fourth to sixth (the original moves them to the hull's engine room; OpenUAD keeps its default place).
+    internal const int RudderSection = 1;
+    internal static readonly int[] EngineSections = { 3, 4, 5 };
+    private const float RudderHitMod = 0.8f;
+    private const float ModuleRepairSeconds = 10f;
+    private const int TicksPerModuleRepair = (int)(ModuleRepairSeconds / TickSeconds);
+
+    /// <summary>
+    /// The percentage chance a hit on <paramref name="section"/> knocks out the module there: the hit's chance times the
+    /// module's (the rudder is harder to hit) and, for an engine room, the ship's engine protection. Zero when the section
+    /// has no working module.
+    /// </summary>
+    internal float ModuleHitChance(BattleShip ship, BattleSection section, float hitChance)
+    {
+        float chance;
+        if (section.Index == RudderSection) chance = ship.RudderDamaged ? 0f : RudderHitMod * hitChance;
+        else if (Array.IndexOf(EngineSections, section.Index) is var engine and >= 0)
+            chance = ship.EngineRooms[engine] ? 0f : hitChance * Positive(ship.Spec.EngineHitMod);
+        else chance = 0f;
+        return float.IsFinite(chance) && chance > 0f ? chance : 0f;
+    }
+
+    /// <summary>The module chance a gun hit carries: full for a penetration, a hundredth for a partial or blocked hit.</summary>
+    internal float GunModuleChance(HitResult result) => result switch
+    {
+        HitResult.Penetration or HitResult.OverPenetration => _rules.Param("module_damage_chance_gun", 20f),
+        HitResult.Partial or HitResult.Blocked => _rules.Param("module_damage_chance_gun", 20f) * 0.01f,
+        _ => 0f,
+    };
+
+    internal void DamageModule(BattleShip ship, BattleSection section, float hitChance)
+    {
+        float chance = ModuleHitChance(ship, section, hitChance);
+        if (chance <= 0f || !_random.Chance(chance)) return;
+        if (section.Index == RudderSection) ship.RudderDamaged = true;
+        else ship.EngineRooms[Array.IndexOf(EngineSections, section.Index)] = true;
+    }
+
+    /// <summary>A module whose section is wrecked (at the strongest section's hit points) or full of water stays out.</summary>
+    internal bool ModuleBeyondRepair(BattleSection section) =>
+        section.Damage >= 100f * _rules.Param("section_multiplier_hitpoints_weight_max", 1.5f) || section.Water >= 100f;
+
+    /// <summary>The percentage chance, every ten seconds, that the crew repairs a module.</summary>
+    internal float ModuleRepairChance(BattleShip ship, bool engine)
+    {
+        float chance = _rules.Param("repair_module_chance", 5f) * Positive(ship.Spec.ModuleRepairMod) * (engine ? Positive(ship.Spec.EngineRepairMod) : 1f);
+        return float.IsFinite(chance) && chance > 0f ? chance : 0f;
+    }
+
+    // A repair that cannot happen draws nothing, so turning repairs off leaves the rest of the battle's rolls alone.
+    private bool Repaired(BattleShip ship, BattleSection section, bool engine) =>
+        !ModuleBeyondRepair(section) && ModuleRepairChance(ship, engine) is var chance and > 0f && _random.Chance(chance);
+
+    private void RepairModules(BattleShip ship)
+    {
+        if (ship.RudderDamaged && Repaired(ship, ship.Sections[RudderSection], engine: false))
+            ship.RudderDamaged = false;
+        for (int i = 0; i < EngineSections.Length; i++)
+            if (ship.EngineRooms[i] && Repaired(ship, ship.Sections[EngineSections[i]], engine: true))
+                ship.EngineRooms[i] = false;
     }
 
     /// <summary>How near, in its own lengths (a turning circle), a follower of a stopped ship counts as on station.</summary>
@@ -946,7 +1032,8 @@ public sealed class BattleSimulation
         float baseline = 1f / (MathF.Pow(size, -0.25f) * _rules.Param("rotation_speed_change", 0.05f));
         float drag = baseline * MathF.Sqrt(size) * (0.5f + 2f * ship.SpeedMps / 35f);
         float steering = Positive(ship.Spec.TurnChangeMod) > 0f ? baseline / ship.Spec.TurnChangeMod : float.PositiveInfinity;
-        float change = rate / (steering + drag);
+        // A jammed rudder makes a turn build five times slower.
+        float change = rate / (steering + drag) * (ship.RudderDamaged ? 0.2f : 1f);
         return float.IsFinite(change) && change > 0f ? change : 0f;
     }
 
@@ -1266,6 +1353,7 @@ public sealed class BattleSimulation
             ship.LoseCrew(_rules.CrewLoss(damage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()));
         Ignite(ship, section, _rules.FireChance(result, shell.Type, damage, tonnage, ship.Spec.AntiFire, section.IsDeck));
         Flood(ship, section, _rules.FloodingChance(result, tonnage, section.Underwater, section.DamageRatio, ship.Spec.FloodingChance));
+        DamageModule(ship, section, GunModuleChance(result));
     }
 
     internal HitResult ClassifyGunHit(BattleShip ship, BattleSection section, bool side, bool turretHit,
@@ -1535,6 +1623,7 @@ public sealed class BattleSimulation
         DamageSections(ship, section.Index, damage);
         Ignite(ship, section, _rules.FireChance(HitResult.Torpedo, ShellType.HE, damage, tonnage, ship.Spec.AntiFire));
         Flood(ship, section, _rules.FloodingChance(HitResult.Torpedo, tonnage, section.Underwater, section.DamageRatio, ship.Spec.FloodingChance));
+        DamageModule(ship, section, _rules.Param("module_damage_chance_torpedo", 50f));
     }
 
     internal void Upkeep(BattleShip ship)
@@ -1719,6 +1808,12 @@ public sealed class BattleSimulation
             AddFloat(s.RevealedUntil);
             Add(s.ConningTowerDamaged ? 1UL : 0UL);
             Add(s.FireControlDamaged ? 1UL : 0UL);
+            // Hashed only once damaged, so battles without module damage keep their checksums.
+            if (s.RudderDamaged || s.EngineDamage > 0f)
+            {
+                Add(s.RudderDamaged ? 1UL : 0UL);
+                foreach (bool engine in s.EngineRooms) Add(engine ? 1UL : 0UL);
+            }
             AddFloat(s.Recoil);
             AddFloat(s.Crew);
             // Hashed only while set, so battles without torpedoes keep their checksums.

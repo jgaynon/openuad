@@ -235,6 +235,7 @@ internal static class BattleTests
         yield return ("Ships and torpedoes move along the battle speed curve", TestBattleSpeedCurve);
         yield return ("Ships turn by the original's rudder, turn rate and turn change", TestTurning);
         yield return ("Ships gather and lose speed at the original's acceleration and deceleration", TestAcceleration);
+        yield return ("Hits knock out the rudder and engine rooms, which slow the ship until repaired", TestModuleDamage);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1454,6 +1455,176 @@ internal static class BattleTests
             { AutoOrders = false };
         var still = negative.AddShip(spec, 0f, 0f, 0f, 0f);
         Assert(negative.Acceleration(still) == 0f && negative.Deceleration(still) == 0f, "negative tables give no rate, even in pairs");
+    }
+
+    private static void TestModuleDamage()
+    {
+        var none = Array.Empty<BattleGunSpec>();
+        var rules = RulesWith(("engine_slowdown", "60"), ("structure_slowdown", "40"), ("flooding_slowdown", "70"),
+            ("surv_flooding_slowdown_decrease", "50"), ("slowdown_max_single", "90"), ("slowdown_max_all", "95"),
+            ("module_damage_chance_gun", "40"), ("repair_module_chance", "8"), ("section_multiplier_hitpoints_weight_max", "1.5"));
+        var sim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var spec = Battleship("mod", 0, ShipType(), 20000f, new ArmorScheme(), none) with
+        {
+            MaxSpeedKnots = 30f, Survivability = 0.5f, EngineHitMod = 0.7f, EngineSlowdownMod = 0.5f, ModuleRepairMod = 1.5f,
+            EngineRepairMod = 2f, StructureSlowdownStat = 1.2f, FloodingSlowdownStat = 0.9f,
+        };
+        var ship = sim.AddShip(spec, 0f, 0f, 0f, 0f);
+        sim.AddShip(Battleship("far", 1, ShipType(), 20000f, new ArmorScheme(), none), 0f, 60000f, 180f, 0f);
+        Close(sim.SpeedDamageFactor(ship), 1.0, msg: "an undamaged ship keeps full speed");
+
+        // Which sections hold modules, and the chance a hit there knocks one out.
+        Close(sim.GunModuleChance(HitResult.Penetration), 40.0, msg: "a penetration carries the full module chance");
+        Close(sim.GunModuleChance(HitResult.OverPenetration), 40.0, msg: "as does an over-penetration");
+        Close(sim.GunModuleChance(HitResult.Partial), 0.4, msg: "a partial hit a hundredth of it");
+        Close(sim.GunModuleChance(HitResult.Blocked), 0.4, msg: "as does a blocked one");
+        Assert(sim.GunModuleChance(HitResult.Ricochet) == 0f, "a ricochet none");
+        Close(sim.ModuleHitChance(ship, ship.Sections[BattleSimulation.RudderSection], 40f), 32.0, msg: "the rudder is hit at 0.8 of the chance");
+        foreach (int index in BattleSimulation.EngineSections)
+            Close(sim.ModuleHitChance(ship, ship.Sections[index], 40f), 28.0, msg: $"engine room {index} at the chance times engine protection");
+        foreach (int index in new[] { 0, 2, 6, 9, 11, 14, 24 })
+            Assert(sim.ModuleHitChance(ship, ship.Sections[index], 40f) == 0f, $"section {index} holds no module");
+        Assert(BattleSimulation.RudderSection == 1 && BattleSimulation.EngineSections.SequenceEqual(new[] { 3, 4, 5 }),
+            "the rudder is second from the stern in the lowest row, the engine rooms fourth to sixth");
+
+        // A certain hit knocks the module out; it cannot be knocked out twice.
+        ulong before = sim.Checksum();
+        sim.DamageModule(ship, ship.Sections[BattleSimulation.RudderSection], 1000f);
+        Assert(ship.RudderDamaged && sim.Checksum() != before, "a certain hit jams the rudder, and the checksum sees it");
+        Assert(sim.ModuleHitChance(ship, ship.Sections[BattleSimulation.RudderSection], 40f) == 0f, "a jammed rudder is not hit again");
+        sim.DamageModule(ship, ship.Sections[4], 1000f);
+        Assert(ship.EngineDamaged.SequenceEqual(new[] { false, true, false }), "a hit on the middle engine room knocks out that one");
+        sim.DamageModule(ship, ship.Sections[7], 1000f);
+        Assert(ship.EngineDamage == 1f / 3f && !ship.EngineDamaged[0], "a hit on a section with no module changes nothing");
+
+        // A jammed rudder makes turns build five times slower.
+        float rate = sim.TurnRateLimit(ship);
+        float jammed = sim.TurnChange(ship, rate);
+        ship.RudderDamaged = false;
+        Close(jammed, sim.TurnChange(ship, rate) * 0.2, msg: "a jammed rudder builds turns at a fifth");
+        ship.RudderDamaged = true;
+
+        // Speed: each kind of damage takes its share, capped alone and together.
+        float engines = 1f - 0.6f * 0.5f / 3f;
+        Close(sim.SpeedDamageFactor(ship), engines, msg: "one engine room of three takes a third of the engine slowdown (halved by technology)");
+        Close(sim.SpeedLimitKnots(ship), 30f * engines, msg: "the speed limit is top speed times the share left");
+        ship.Sections[12].AddDamage(1000f);
+        float structureRatio = Math.Clamp(ship.StructureRatio, 0f, 1f);
+        Assert(structureRatio > 0f && structureRatio < 1f, $"fixture: part structure damage ({structureRatio})");
+        float structure = 1f - 1.2f * 0.4f * structureRatio;
+        Close(sim.SpeedDamageFactor(ship), engines * structure, msg: "structure damage takes its share times the stat");
+        for (float water = 0f; ship.FloodingRatio < 0.3f && water < 100f; water += 0.5f)
+            foreach (var section in ship.Sections) section.Water = water;
+        float flood = Math.Clamp(ship.FloodingRatio, 0f, 1f);
+        float flooding = 1f - 0.9f * 0.7f * flood * (1f - 0.5f * 0.5f);
+        Close(sim.SpeedDamageFactor(ship), engines * structure * flooding, msg: "flooding takes its share, less with better bulkheads");
+        foreach (var section in ship.Sections) section.Water = 0f;
+
+        var heavy = new BattleSimulation(RulesWith(("engine_slowdown", "200"), ("slowdown_max_single", "60"), ("structure_slowdown", "200"),
+            ("slowdown_max_all", "70")), 1ul) { AutoOrders = false };
+        var wreck = heavy.AddShip(spec with { EngineSlowdownMod = 1f, StructureSlowdownStat = 1f }, 0f, 0f, 0f, 0f);
+        foreach (int i in Enumerable.Range(0, 3)) wreck.EngineRooms[i] = true;
+        Close(heavy.SpeedDamageFactor(wreck), 0.4, msg: "no single kind of damage takes more than slowdown_max_single");
+        foreach (var section in wreck.Sections) section.AddDamage(10000f);
+        Close(heavy.SpeedDamageFactor(wreck), 0.3, msg: "and all of them together no more than slowdown_max_all");
+        foreach (var (single, all) in new[] { ("150", "150"), ("-20", "-20"), ("NaN", "NaN") })
+        {
+            var odd = new BattleSimulation(RulesWith(("engine_slowdown", "150"), ("slowdown_max_single", single), ("slowdown_max_all", all)), 1ul)
+                { AutoOrders = false };
+            var oddShip = odd.AddShip(spec with { EngineSlowdownMod = 1f }, 0f, 0f, 0f, 0f);
+            foreach (int i in Enumerable.Range(0, 3)) oddShip.EngineRooms[i] = true;
+            float factor = odd.SpeedDamageFactor(oddShip);
+            Assert(factor >= 0f && factor <= 1f, $"caps of {single}/{all} percent keep the share left between 0 and 1 ({factor})");
+        }
+        var bad = heavy.AddShip(spec with { EngineSlowdownMod = float.NaN, StructureSlowdownStat = -1f, FloodingSlowdownStat = float.NaN }, 900f, 0f, 0f, 0f);
+        foreach (int i in Enumerable.Range(0, 3)) bad.EngineRooms[i] = true;
+        foreach (var section in bad.Sections) section.AddDamage(10000f);
+        Close(heavy.SpeedDamageFactor(bad), 1.0, msg: "invalid modifiers slow nothing rather than poisoning the speed");
+
+        // Repairs: every ten seconds each knocked-out module may come back, unless its section is wrecked or flooded.
+        Close(sim.ModuleRepairChance(ship, engine: false), 8.0 * 1.5, msg: "the repair chance times technology and stats");
+        Close(sim.ModuleRepairChance(ship, engine: true), 8.0 * 1.5 * 2.0, msg: "and for engines the engine repair technology too");
+        var rudderSection = ship.Sections[BattleSimulation.RudderSection];
+        Assert(!sim.ModuleBeyondRepair(rudderSection), "an intact section can be repaired");
+        rudderSection.Water = 100f;
+        Assert(sim.ModuleBeyondRepair(rudderSection), "a flooded one cannot");
+        rudderSection.Water = 99f;
+        Assert(!sim.ModuleBeyondRepair(rudderSection), "nor one not quite full");
+        rudderSection.Water = 0f;
+        // An end section has 100 hit points; with the strongest at 1.0 x 100 a wrecked end section is beyond repair.
+        var weak = new BattleSimulation(RulesWith(("section_multiplier_hitpoints_weight_max", "1")), 1ul) { AutoOrders = false };
+        var hulk = weak.AddShip(spec, 0f, 0f, 0f, 0f);
+        var end = hulk.Sections[BattleSimulation.RudderSection];
+        end.AddDamage(99f);
+        Assert(end.MaxHp == 100f && !weak.ModuleBeyondRepair(end), "a section below the strongest section's hit points can be repaired");
+        end.AddDamage(1000f);
+        Assert(end.Damage == 100f && weak.ModuleBeyondRepair(end), "one at them cannot");
+        Assert(!sim.ModuleBeyondRepair(ship.Sections[0]) && ship.Sections[0].MaxHp < 150f,
+            "with the default 1.5 an end section can never be wrecked beyond repair");
+
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        // Gun hits on module sections knock modules out at the table's chance; with no chance they never do.
+        bool Knocked(string chance)
+        {
+            var fight = new BattleSimulation(RulesWith(("module_damage_chance_gun", chance), ("repair_module_chance", "0"), ("ammo_detonation_chance", "0")), 17)
+                { AutoOrders = false };
+            var gun = Gun("fixture", 2f, damageMod: 1f, hitChanceMult: 1f, k: 1f, b: 1f, ammo: 1000, muzzleVelocity: 950f, rangeMeters: 10000f, fireRate: 10f);
+            fight.AddShip(Battleship("shooter", 0, ShipType(), 30000f, new ArmorScheme(), new[] { BattleGun("g", gun, 5f, 0f, 180f, barrels: 96) }), 0f, 0f, 0f, 0f);
+            var target = fight.AddShip(Battleship("target", 1, ShipType(), 30000f, new ArmorScheme(), armed), 0f, 200f, 90f, 0f);
+            var hits = Enumerable.Range(0, 40).SelectMany(_ => fight.NextTick()).Where(e => e.Ship == target && e.Kind == BattleEventKind.Hit
+                && e.Index is 1 or 3 or 4 or 5 && e.Result is HitResult.Penetration or HitResult.OverPenetration or HitResult.Partial or HitResult.Blocked).ToList();
+            Assert(hits.Count > 0, "fixture: shells land on module sections");
+            return target.RudderDamaged || target.EngineDamage > 0f;
+        }
+        bool high = Knocked("100000"), zero = Knocked("0");
+        Assert(high && !zero, $"gun hits knock out modules at module_damage_chance_gun ({high}, {zero})");
+
+        // A torpedo under the rudder jams it at the torpedo table's chance.
+        bool Torpedoed(string chance)
+        {
+            var tube = new TorpedoTubeSpec("t", 0f, 0f, 0f, 180f, 1, 1f, 100000f);
+            var water = new BattleSimulation(RulesWith(("module_damage_chance_torpedo", chance), ("torpedo_evade_range", "0")), 2ul) { AutoOrders = false };
+            var target = water.AddShip(spec with { Guns = armed }, 0f, 0f, 0f, 0f);
+            var from = water.AddShip(Battleship("sub", 1, ShipType(), 20000f, new ArmorScheme(), armed), 0f, 60000f, 180f, 0f);
+            foreach (var x in water.Ships) x.HoldFire = true;
+            float z = target.Sections[BattleSimulation.RudderSection].CenterZ;
+            water.PlaceTorpedo(new TorpedoInWater
+            {
+                From = from, Tube = tube, SpeedMps = 20f, LaunchedAt = 0f, X = -300f, Z = z, TimeLeft = 10000f, Heading = 90f, TargetHeading = 90f,
+            });
+            for (int i = 0; i < 400 && target.Sections[BattleSimulation.RudderSection].Damage == 0f; i++) water.NextTick();
+            Assert(target.Sections[BattleSimulation.RudderSection].Damage > 0f, "fixture: the torpedo strikes under the rudder");
+            return target.RudderDamaged;
+        }
+        Assert(Torpedoed("100000") && !Torpedoed("0"), "torpedo hits knock out modules at module_damage_chance_torpedo");
+
+        // Repairs that cannot happen draw no random numbers.
+        ulong Rolled(string chance, bool damaged)
+        {
+            var quiet = new BattleSimulation(RulesWith(("repair_module_chance", chance)), 9ul) { AutoOrders = false };
+            var a = quiet.AddShip(spec with { Guns = armed }, 0f, 0f, 0f, 0f);
+            quiet.AddShip(Battleship("far", 1, ShipType(), 20000f, new ArmorScheme(), armed), 0f, 60000f, 180f, 0f);
+            foreach (var x in quiet.Ships) x.HoldFire = true;
+            a.RudderDamaged = damaged;
+            for (int i = 0; i < 40; i++) quiet.NextTick();
+            a.RudderDamaged = false;
+            return quiet.Checksum();
+        }
+        Assert(Rolled("0", damaged: true) == Rolled("0", damaged: false), "a repair chance of zero rolls nothing");
+        Assert(Rolled("5", damaged: true) != Rolled("5", damaged: false), "fixture: a real repair chance rolls");
+
+        var sure = new BattleSimulation(RulesWith(("repair_module_chance", "200"), ("pump_water", "0")), 1ul) { AutoOrders = false };
+        var fixer = sure.AddShip(spec with { Guns = armed }, 0f, 0f, 0f, 0f);
+        sure.AddShip(Battleship("far", 1, ShipType(), 20000f, new ArmorScheme(), armed), 0f, 60000f, 180f, 0f);
+        foreach (var s in sure.Ships) s.HoldFire = true;
+        fixer.RudderDamaged = true;
+        fixer.EngineRooms[0] = fixer.EngineRooms[2] = true;
+        fixer.Sections[BattleSimulation.EngineSections[2]].Water = 100f;
+        for (int i = 0; i < 39; i++) sure.NextTick();
+        Assert(fixer.RudderDamaged && fixer.EngineDamaged[0], "nothing is repaired before ten seconds");
+        sure.NextTick();
+        Assert(!fixer.RudderDamaged && !fixer.EngineDamaged[0] && fixer.EngineDamaged[2],
+            "at ten seconds a certain repair restores all but the flooded room");
     }
 
     private static void TestTurning()

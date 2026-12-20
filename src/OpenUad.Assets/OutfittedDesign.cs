@@ -150,6 +150,12 @@ public static class OutfittedDesign
             AccelerationStat = StatEffect("acceleration"),
             AccelerationTopStat = StatEffect("acceleration_top"),
             DecelerationMod = design.Tech.Add("decel") * StatEffect("deceleration"),
+            EngineHitMod = design.Tech.Reduce("engine_d"),
+            EngineSlowdownMod = design.Tech.Reduce("engine_r"),
+            ModuleRepairMod = design.Tech.Add("module_repair") * StatEffect("module_repair"),
+            EngineRepairMod = design.Tech.Add("module_repair_engine"),
+            StructureSlowdownStat = StatEffect("structure_slowdown"),
+            FloodingSlowdownStat = StatEffect("flooding_slowdown"),
         };
         if (!stats.Has("vis")) return spec;
         return spec with

@@ -94,6 +94,18 @@ public sealed record BattleShipSpec(
     public float AccelerationTopStat { get; init; } = 1f;
     /// <summary>Technology's <c>decel</c> "add" multiplier times the <c>deceleration</c> stat effect: scales how fast the ship loses speed.</summary>
     public float DecelerationMod { get; init; } = 1f;
+    /// <summary>Technology's <c>engine_d</c> "reduce" multiplier: scales the chance a hit knocks out an engine room.</summary>
+    public float EngineHitMod { get; init; } = 1f;
+    /// <summary>Technology's <c>engine_r</c> "reduce" multiplier: scales how much knocked-out engines slow the ship.</summary>
+    public float EngineSlowdownMod { get; init; } = 1f;
+    /// <summary>Technology's <c>module_repair</c> "add" multiplier times the <c>module_repair</c> stat effect: scales module repairs.</summary>
+    public float ModuleRepairMod { get; init; } = 1f;
+    /// <summary>Technology's <c>module_repair_engine</c> "add" multiplier: scales engine repairs further.</summary>
+    public float EngineRepairMod { get; init; } = 1f;
+    /// <summary>The <c>structure_slowdown</c> stat effect: scales how much structure damage slows the ship.</summary>
+    public float StructureSlowdownStat { get; init; } = 1f;
+    /// <summary>The <c>flooding_slowdown</c> stat effect: scales how much flooding slows the ship.</summary>
+    public float FloodingSlowdownStat { get; init; } = 1f;
     /// <summary>Cruising speed in knots. Zero (unknown) uses the simulation's standard fraction of top speed.</summary>
     public float CruiseSpeedKnots { get; init; }
 
@@ -240,6 +252,13 @@ public sealed class BattleShip
     internal float AngularVelocity { get; set; }
     public bool ConningTowerDamaged { get; set; }
     public bool FireControlDamaged { get; set; }
+    /// <summary>Whether a hit has jammed the rudder: turns build five times slower until it is repaired.</summary>
+    public bool RudderDamaged { get; set; }
+    /// <summary>Which of the three engine rooms a hit has knocked out, stern first; each slows the ship until repaired.</summary>
+    public IReadOnlyList<bool> EngineDamaged => EngineRooms;
+    internal bool[] EngineRooms { get; } = new bool[3];
+    /// <summary>The share of the engine rooms knocked out, 0 to 1.</summary>
+    public float EngineDamage => EngineRooms.Count(d => d) / (float)EngineRooms.Length;
     /// <summary>Temporary fractional aiming penalty from recent salvos.</summary>
     public float Recoil { get; internal set; }
     public float OrderedHeading { get; set; }
