@@ -39,9 +39,9 @@ public partial class MainShell
         _worldChart = new Button { Text = "Show world", ToggleMode = true };
         key.AddChild(_worldChart);
         _worldChart.Toggled += _ => RefreshCampaignMap();
-        AddLegend(key, "Your fleet", "#80e1d1");
-        AddLegend(key, "Other fleets", "#e59481");
-        AddLegend(key, "Ports", "#e3c281");
+        AddLegend(key, "Your fleet", "#2fb3a0");
+        AddLegend(key, "Other fleets", "#d0624f");
+        AddLegend(key, "Ports", "#c99a45");
         _campaignChart = new CampaignChart
         {
             SizeFlagsVertical = SizeFlags.ExpandFill,

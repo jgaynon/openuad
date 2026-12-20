@@ -10,16 +10,19 @@ namespace OpenUad.Client.Godot;
 /// <summary>Geographic chart. Projection and viewport never affect route timing.</summary>
 public partial class CampaignChart : Control
 {
-    private static readonly Color Water = new("#142638");
-    private static readonly Color Grid = new("#304656");
-    private static readonly Color Land = new("#364d53");
-    private static readonly Color Coast = new("#587077");
-    private static readonly Color RouteColor = new("#7a919b");
-    private static readonly Color SelectedRoute = new("#80e1d1");
-    private static readonly Color Port = new("#e3c281");
-    private static readonly Color Rival = new("#e59481");
-    private static readonly Color Ink = new("#edf6fa");
-    private static readonly Color Border = new(0.1f, 0.14f, 0.16f, 0.55f);
+    // A pale paper chart, as the original's campaign map: grey-green sea, muted earth-toned nations, thin dark borders.
+    private static readonly Color Water = new("#c3cfcb");
+    private static readonly Color Grid = new("#b3c0bc");
+    private static readonly Color Land = new("#c9c2a8");
+    private static readonly Color Coast = new("#5d5a4f");
+    private static readonly Color RouteColor = new("#7d8c90");
+    private static readonly Color SelectedRoute = new("#1f8f80");
+    private static readonly Color Port = new("#9a6a1f");
+    private static readonly Color Rival = new("#b4493a");
+    private static readonly Color Ink = new("#2d2b26");
+    private static readonly Color Border = new(0.22f, 0.2f, 0.16f, 0.6f);
+    // Nation colours are toned down toward the paper so the chart reads like the original's.
+    private static readonly Color Paper = new("#cfc6a8");
     private static readonly Lazy<Vector2[][]> Coastline = new(ReadLand);
     private readonly List<Vector2[]> _visibleLand = new();
     private readonly List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
@@ -94,7 +97,7 @@ public partial class CampaignChart : Control
         foreach (var land in _visibleLand) DrawColoredPolygon(land, Land);
         foreach (var (shape, color) in _visibleTerritory)
         {
-            DrawColoredPolygon(shape, color);
+            DrawColoredPolygon(shape, color.Lerp(Paper, 0.45f));
             DrawPolyline(shape.Append(shape[0]).ToArray(), Border, 0.8f, true);
         }
         foreach (var land in _visibleLand) DrawPolyline(land.Append(land[0]).ToArray(), Coast, 1f, true);

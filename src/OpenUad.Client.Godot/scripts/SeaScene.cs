@@ -97,10 +97,10 @@ public static class SeaScene
             vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
             NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
             ALBEDO = mix(deep_color, crest_color, clamp(crest * 1.6, 0.0, 1.0));
-            ROUGHNESS = clamp(sqrt(0.03 + lost * 2.0), 0.17, 0.3);
+            ROUGHNESS = clamp(sqrt(0.06 + lost * 2.0), 0.24, 0.34);
             METALLIC = 0.0;
             // Far water scatters the sun over a wide area; dim it so the glare does not wash out the view from above.
-            SPECULAR = 0.3 * mix(1.0, 0.35, clamp(lost * 25.0, 0.0, 1.0));
+            SPECULAR = 0.16 * mix(1.0, 0.35, clamp(lost * 25.0, 0.0, 1.0));
         }
         """;
 
@@ -144,14 +144,14 @@ public static class SeaScene
             // The sky lights and reflects in the water too, so a night sky must be dim as well as dark.
             Sky.EnergyMultiplier = 1f - night * 0.85f;
             Environment.FogLightColor = horizon;
-            Environment.FogDensity = 0.00002f * (1f + overcast * 3f + night * 1.5f);
+            Environment.FogDensity = 0.00005f * (1f + overcast * 3f + night * 1.5f);
             Environment.AmbientLightEnergy = 1f - night * 0.6f;
             Sun.RotationDegrees = new Vector3(-Math.Clamp(look.SunElevation, 2f, 89f), 125f, 0f);
             Sun.LightColor = look.SunColor ?? Colors.White;
             // Cloud scatters the direct light; what is left still casts soft shadows.
             Sun.LightEnergy = look.SunEnergy * (1f - overcast * 0.75f);
             // Moonlight glints softly; full-strength highlights read as a second sun.
-            Sun.LightSpecular = 1f - night * 0.75f;
+            Sun.LightSpecular = 0.55f * (1f - night * 0.75f);
             // The procedural sky would draw the moon as a broad sun glow that the waves then mirror.
             Sun.SkyMode = night > 0.5f ? DirectionalLight3D.SkyModeEnum.LightOnly : DirectionalLight3D.SkyModeEnum.LightAndSky;
             Fill.LightEnergy = 0.7f * (1f - night * 0.8f);
@@ -186,7 +186,7 @@ public static class SeaScene
                 // Distant ships and the end of the water fade into the haze at the horizon.
                 FogEnabled = true,
                 FogLightColor = Haze,
-                FogDensity = 0.00002f,
+                FogDensity = 0.00005f,
                 FogAerialPerspective = 1f,
                 FogSkyAffect = 0f,
             },
