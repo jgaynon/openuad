@@ -25,6 +25,7 @@ internal static class FleetBattleTests
         yield return ("Campaign battles roll their weather from the battle seed when the campaign has the table", CampaignBattleWeather);
         yield return ("Computer nations take their personalities from the players table and bring them to battle", NationPersonalities);
         yield return ("Without the historical AI, computer nations take random personalities among those marked random", RandomPersonalities);
+        yield return ("A new campaign may start in any decade as any enabled major power", NewCampaignChoices);
         yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
         yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
         yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
@@ -292,6 +293,26 @@ internal static class FleetBattleTests
         Assert(other.NextTurn().Battles.Count == 0, "an empty type table brings no battles");
         other.BattleTypes = null;
         Assert(other.NextTurn().Battles.Count == 1, "without battle types every meeting is fought");
+    }
+
+    private static void NewCampaignChoices()
+    {
+        // Invented rows: the table's default and start rows, a disabled power, a minor one, and one without a display name.
+        var players = UadCsvParser.ParseVanilla("players",
+            ("@name,nameUi,type,enabled\ndefault,,major,\nstart,,major,\nalpha,Alphaland,major,\ngone,Gone,major,0\n" +
+             "minor,Minor,minor,\nbeta,,major,1\n").Select(c => (byte)c).ToArray(), "players");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["players"] = players },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var nations = CampaignFactory.PlayableNations(data);
+        Assert(nations.SequenceEqual(new[] { ("alpha", "Alphaland"), ("beta", "beta") }),
+            $"the enabled major powers in table order, named or by id: {string.Join(",", nations)}");
+        Assert(CampaignFactory.StartYears.SequenceEqual(new[] { 1890, 1900, 1910, 1920, 1930, 1940 }), "one start per decade");
+        var chosen = CampaignFactory.CreateFromData(data, 1920, "beta", CampaignDifficulty.Hard, new OpenUadRuleset(HistoricalAi: false));
+        Assert(chosen.StartYear == 1920 && chosen.Difficulty == CampaignDifficulty.Hard && !chosen.Ruleset.HistoricalAi &&
+            chosen.Nations.Single(n => n.IsHuman).Id == "beta", "a new campaign takes the chosen year, nation, difficulty and AI");
+        Assert(CampaignFactory.NewCampaignProblem(data, 1920, "beta") is null, "a listed year and power may start");
+        foreach (var (year, id) in new[] { (0, "alpha"), (1905, "alpha"), (1900, "nobody"), (1900, "gone"), (1900, "minor"), (1900, "default") })
+            Assert(CampaignFactory.NewCampaignProblem(data, year, id) is { Length: > 0 }, $"{year} {id} cannot start a campaign");
     }
 
     private static void RandomPersonalities()

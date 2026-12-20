@@ -177,9 +177,8 @@ public partial class MainShell : Control
         if (!_demoCampaign && File.Exists(resPath))
         {
             var gameData = VanillaAssetsDataLoader.LoadFromInstall(installRoot);
-            _sim = CampaignFactory.CreateFromData(gameData, 1900, "britain", CampaignDifficulty.Normal,
-                // --random-ai turns off the historical AI: computer nations take random personalities.
-                new OpenUadRuleset(FleetPositionBlockades: true, HistoricalAi: !OS.GetCmdlineUserArgs().Contains("--random-ai")));
+            var start = NewCampaignFromCli(gameData);
+            _sim = CampaignFactory.CreateFromData(gameData, start.Year, start.Nation, start.Difficulty, NewCampaignRuleset(start.HistoricalAi));
             _gameData = gameData;
             _shipStats = ShipStatTable.FromGameData(gameData);
             _shipCatalog = ShipCatalog.FromGameData(gameData);
@@ -554,6 +553,7 @@ public partial class MainShell : Control
         _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
         _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary || _vanillaTrial;
         if (_newDemoButton is not null) _newDemoButton.Disabled = !_sim.IsAtTurnBoundary;
+        if (_newCampaignButton is not null) _newCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         _loadCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         var activeSpecs = _sim.Nations.SelectMany(n => n.Fleet.Concat(n.Shipyard.Select(order => order.Ship))).Select(s => s.Spec)
             .ToHashSet(ReferenceEqualityComparer.Instance);

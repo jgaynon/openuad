@@ -34,6 +34,7 @@ public partial class MainShell
         row.AddChild(_saveCampaignButton);
         row.AddChild(_loadCampaignButton);
         if (_demoCampaign) BuildDemoScenarioMenu(row);
+        BuildNewCampaignControls(row);
         row.AddChild(_campaignFileStatus);
 
         _campaignFiles = new FileDialog { Access = FileDialog.AccessEnum.Userdata };

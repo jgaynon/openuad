@@ -85,16 +85,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 6544540 | Campaign battle types: each wartime meeting draws a battle or ambush type from `battleTypeEx` by weight (up to 60 draws, as in the original), which decides each side's ship types and counts and the starting range; a meeting no type fits is not fought. Fleets now start exactly the given range apart (they started range × √2 apart on a diagonal) |
 | 61094a4 | Constructor basin: the shipyard water is sheltered (low ripples, no whitecaps), and the quays gain a stone coping, paving joints, rail tracks and storage tanks |
 | f168461 | Random AI personalities: a saved ruleset option (`HistoricalAi`, default on) and a `--random-ai` launch flag; without the historical AI each computer nation takes one of the personalities marked random, all equally likely, drawn from the campaign seed and the nation so reloads keep it |
+| (this commit) | New-campaign screen: a New campaign button asks for the start year (one per decade), the nation (enabled major powers), the difficulty and the historical AI, and starts it with starting squadrons; `--new-campaign 1910:japan[:hard][:random-ai]` does the same at launch |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 192 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 193 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 201 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 202 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -117,6 +118,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `battle-leave.png`: the Leave battle button in a campaign battle.
 - `openuad-status-icons.png` against `vanilla-battle.png`: fire and flooding icons over a damaged ship's bars.
 - `openuad-constructor-basin.png` against `vanilla-constructor3d-small.png`: the calm basin and the detailed quay.
+- `openuad-new-campaign-dialog.png`, `openuad-new-campaign-japan.png`: the new-campaign dialog, and a 1910 Japan campaign started from it.
 - `battle-campaign-type.png`: a campaign battle with its drawn type (battle medium) in the status lines.
 - `battle-whitecaps-light.png`, `battle-whitecaps-average.png`, `battle-whitecaps-very_heavy.png` against `vanilla-battle.png`: whitecaps by sea state.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
@@ -131,7 +133,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Decisions
 
-- AI personalities follow the players table by default (the original's historical AI option); `--random-ai` starts a campaign with the original's other option. There is no new-campaign screen yet to offer the choice.
+- AI personalities follow the players table by default (the original's historical AI option); `--random-ai` starts a campaign with the original's other option. The new-campaign screen offers the choice.
 - Battle types: OpenUAD stages only the battle and ambush kinds without transports (no convoys, port strikes, task-force or submarine battles); it ignores the area, port, tonnage-ratio, fleet-share, HP and ammunition conditions; it tosses a coin for which fleet attacks (the original compares the two players); and it reads the type's ship types as the only ships that take part. Battle types do not yet decide which sides may retreat, because the only no-retreat type (`escape_taskforce`, `inside_zone`) is a meeting, which the original never draws for these battles.
 - General retreat: the power estimate's armour average runs over OpenUAD's 17 armour zones (which zones a saved ship's table holds was not checked); a ship with no known price takes the battle's mean price per ton times its tonnage; crew training comes from an imported ship's saved value, else 0; OpenUAD's torpedo damage modifier stands in for the torpedo damage technology; battle types are not modelled, so no no-retreat lists apply. Retreating ships run until the battle ends, as in the original, which has no escape rule: a battle ends by a win, the leave rule or (in OpenUAD) the stalemate timeout.
 - Campaign battle weather: the sea's wave class equals the rolled wind class, because how the original's ocean follows the wind is not traced. The roll draws from its own stream of the battle seed, so it leaves the battle's other rolls unchanged. The synthetic demo campaign stays calm and clear.
@@ -176,4 +178,4 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 1. More battle types: convoys (merchant ships to protect or sink) and the objectives (`sink_tonnage`, `protect`, `kill`) that decide who wins a typed battle.
 2. Constructor panels: vanilla's constructor keeps a designs list, an overview, a sections view and crew info beside the ship; OpenUAD's has one column of sliders and text.
-3. A new-campaign screen: start year, nation, difficulty and the historical AI choice, instead of the fixed 1900 Britain start.
+3. Starting fleets by year and nation: a new campaign gives every side the same six earliest hulls; vanilla starts each navy with its historical ships for the year.

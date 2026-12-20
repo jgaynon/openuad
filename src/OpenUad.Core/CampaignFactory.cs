@@ -17,6 +17,32 @@ public static class CampaignFactory
 {
     private static readonly int[] DecadeBuckets = { 1890, 1900, 1910, 1920, 1930, 1940 };
 
+    /// <summary>The years a new campaign may start in: one per decade of the players table's controller columns.</summary>
+    public static IReadOnlyList<int> StartYears => DecadeBuckets;
+
+    /// <summary>Why a new campaign cannot start in <paramref name="year"/> as <paramref name="nation"/>, or null when it can.</summary>
+    public static string? NewCampaignProblem(LoadedGameData data, int year, string nation)
+    {
+        if (!DecadeBuckets.Contains(year)) return $"A campaign starts in one of {string.Join(", ", DecadeBuckets)}, not {year}.";
+        return PlayableNations(data).Any(n => n.Id == nation) ? null : $"'{nation}' is not an enabled major power.";
+    }
+
+    /// <summary>The nations a new campaign may be played as: the enabled major powers, in table order, with their names.</summary>
+    public static IReadOnlyList<(string Id, string Name)> PlayableNations(LoadedGameData data)
+    {
+        var result = new List<(string, string)>();
+        if (data.GetTable("players") is not { } players) return result;
+        foreach (string id in players.Order)
+        {
+            if (id is "default" or "start" || !players.Rows.TryGetValue(id, out var row)) continue;
+            if (row.GetValueOrDefault("enabled", "").Trim() is "0" or "-1") continue;
+            if (!row.GetValueOrDefault("type", "major").Trim().Equals("major", StringComparison.OrdinalIgnoreCase)) continue;
+            string name = row.GetValueOrDefault("nameUi", "").Trim();
+            result.Add((id, name.Length > 0 ? name : id));
+        }
+        return result;
+    }
+
     private static readonly string[] Parties = { "NationalistsParty", "RightWingParty", "CentreParty", "LeftWingParty", "CommunistsParty" };
     private static readonly string[] Governments = { "AbsoluteMonarchy", "ConstitutionalMonarchy", "Democracy" };
 
