@@ -57,7 +57,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 8879334 | The player can split a ship off into its own division (X) or join it to the nearest other division (J); the new division keeps the old one's formation and spread (screenshot `division-split.png`) |
 | 3c45edd | Screens and scouts close on the nearest enemy in sight: their station moves toward it by a share of their weapon reach set by the ship type (a tenth for the player's, seven tenths for the computer's) (screenshot `division-guards-close.png`) |
 | 34dd5c1 | Screens and scouts start the battle on their stations, facing the flagship's heading, with their divisions in column behind them (screenshot `division-guards-placed.png`) |
-| (this commit) | A ship split off takes what the original passes on: its old division's smoke screen and screen or scout order, starting in column at normal spread |
+| 1482804 | A ship split off takes what the original passes on: its old division's smoke screen and screen or scout order, starting in column at normal spread |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
