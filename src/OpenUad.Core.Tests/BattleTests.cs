@@ -198,6 +198,7 @@ internal static class BattleTests
         yield return ("Normal volleys use tuned range, flight and reload data", TestTunedVolley);
         yield return ("Battle conditions compose independently and default to neutral", TestBattleConditions);
         yield return ("Battle condition choices come from the accuracy table", TestBattleConditionOptions);
+        yield return ("Unchosen battle weather is rolled by weight, with the wind drawn from the weather", TestBattleWeatherRoll);
         yield return ("Flagship, crew, machinery and module damage compose once", TestShipAccuracyFactors);
         yield return ("BattleRules.Penetration", TestPenetration);
         yield return ("BattleRules.BaseHitChance", TestBaseHitChance);
@@ -521,6 +522,61 @@ internal static class BattleTests
         Close(Chance(new(10f, -20f, -40f, -50f, -25f)), standard * 1.1 * 0.8 * 0.6 * 0.5 * 0.75);
         Assert(Chance(new(WindPercent: -1000f)) == 0f, "penalties cannot make a chance negative");
         Assert(Chance(new(WindPercent: float.NaN)) == standard, "invalid weather falls back to neutral");
+    }
+
+    private static void TestBattleWeatherRoll()
+    {
+        // The table's sub-names, spelled out here rather than taken from the code under test.
+        string[] winds = { "none", "very_light", "light", "average", "strong", "very_strong" };
+        string[] seas = { "none", "very_light", "light", "average", "heavy", "very_heavy" };
+        // Invented weights, unequal, with zero and negative weights that must never roll.
+        var table = UadCsvParser.ParseVanilla("accuracies",
+            ("@name,enabled,type,subName,nameUi,accuracy,detection,weight\n" +
+             "daytime,,daytime,,Time,,,\nd_a,,daytime,a,A,0,0,3\nd_b,,daytime,b,B,0,0,1\nd_z,,daytime,z,Z,0,0,0\nd_n,,daytime,n,N,0,0,-1\n" +
+             "weather,,weather,,Weather,,,\nw_clear,,weather,clear,Clear,0,0,4\nw_fog,,weather,fog,Fog,0,0,0\nw_cloud,,weather,cloud,Cloud,0,0,2\n" +
+             "w_overcast,,weather,overcast,Overcast,0,0,2\nw_haze,,weather,haze,Haze,0,0,-3\nw_rain,,weather,rain,Rain,0,0,1\nw_storm,,weather,storm,Storm,0,0,1\n" +
+             string.Concat(winds.Select(c => $"wind_{c},,wind,{c},{c},0,,-1\n")) +
+             string.Concat(seas.Select(c => $"waves_{c},,waves,{c},{c},0,,-1\n"))).Select(c => (byte)c).ToArray(), "accuracies");
+        var options = BattleConditionOptions.FromGameData(new LoadedGameData(new Dictionary<string, CsvTable> { ["accuracies"] = table },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>()));
+        Assert(options.Find(BattleConditionOptions.Daytime, "a")?.Weight == 3f && options.Find(BattleConditionOptions.Wind, "none")?.Weight == -1f,
+            "weights are read from the table");
+
+        var expectedWinds = new Dictionary<string, int[]>
+        {
+            ["clear"] = new[] { 0, 1 }, ["cloud"] = new[] { 0, 1 }, ["overcast"] = new[] { 1, 2, 3 }, ["rain"] = new[] { 3, 4 }, ["storm"] = new[] { 4, 5 },
+        };
+        var expectedShare = new Dictionary<string, float> { ["clear"] = 0.4f, ["cloud"] = 0.2f, ["overcast"] = 0.2f, ["rain"] = 0.1f, ["storm"] = 0.1f };
+        var seen = expectedWinds.Keys.ToDictionary(k => k, _ => new HashSet<int>());
+        var weatherCount = expectedWinds.Keys.ToDictionary(k => k, _ => 0);
+        int a = 0;
+        const int Rolls = 8000;
+        for (ulong seed = 0; seed < Rolls; seed++)
+        {
+            var w = options.Roll(seed);
+            Assert(w.Daytime is { SubName: "a" or "b" }, $"zero and negative weights never roll: {w.Daytime?.SubName}");
+            Assert(w.Weather is not null && expectedWinds.ContainsKey(w.Weather.SubName), $"zero and negative weather weights never roll: {w.Weather?.SubName}");
+            if (w.Daytime!.SubName == "a") a++;
+            weatherCount[w.Weather!.SubName]++;
+            int wind = Array.IndexOf(winds, w.Wind!.SubName);
+            seen[w.Weather.SubName].Add(wind);
+            Assert(w.Waves?.SubName == seas[wind], $"the sea's class follows the wind's: {w.Wind.SubName} with {w.Waves?.SubName}");
+            Assert(w == options.Roll(seed), "the same seed rolls the same weather");
+        }
+        Assert(Math.Abs(a / (float)Rolls - 0.75f) < 0.03f, $"a three-to-one weight rolls about three times in four: {a}/{Rolls}");
+        foreach (var (weather, share) in expectedShare)
+            Assert(Math.Abs(weatherCount[weather] / (float)Rolls - share) < 0.025f, $"{weather} rolls by its weight: {weatherCount[weather]}/{Rolls}, expected {share:P0}");
+        foreach (var (weather, expected) in expectedWinds)
+            Assert(seen[weather].OrderBy(x => x).SequenceEqual(expected), $"{weather} draws winds {string.Join(",", expected)}, got {string.Join(",", seen[weather].OrderBy(x => x))}");
+        Assert(BattleConditionOptions.WindRange(null) == (0, 2), "unknown weather draws winds as a clear sky");
+
+        var huge = new BattleConditionOptions(new[] { "x", "y" }.Select(id =>
+            new BattleConditionOption(BattleConditionOptions.Weather, id, id, id, 0f) { Weight = 2e38f }));
+        Assert(Enumerable.Range(0, 50).All(seed => huge.Roll((ulong)seed).Weather is not null), "very large weights still roll a row");
+
+        var empty = new BattleConditionOptions(Array.Empty<BattleConditionOption>()).Roll(1);
+        Assert(empty == new BattleWeather(null, null, null, null) && empty.Conditions == new BattleConditions(),
+            "a missing table rolls nothing and the battle stays neutral");
     }
 
     private static void TestBattleConditionOptions()

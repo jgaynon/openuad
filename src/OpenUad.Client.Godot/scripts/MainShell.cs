@@ -323,6 +323,10 @@ public partial class MainShell : Control
     /// <summary>
     /// Gives the player and one rival a small fleet of real outfitted hulls so campaigns can fight battles.
     /// </summary>
+    /// <summary>Real campaigns roll each battle's conditions from the accuracy table; the demo stays calm and clear.</summary>
+    private void ConfigureBattleWeather(CampaignSimulation sim) =>
+        sim.BattleConditionTable = _demoCampaign || _gameData is null ? null : BattleConditionOptions.FromGameData(_gameData);
+
     private void PrepareFleets()
     {
         if (_demoCampaign)
@@ -333,6 +337,7 @@ public partial class MainShell : Control
         if (_gameData is null || _outfitter is null || _hulls.Count == 0) return;
         _battleRules = new BattleRules(_gameData.Params, PenetrationTable.FromGameData(_gameData));
         _sim.BattleRules = _battleRules;
+        ConfigureBattleWeather(_sim);
 
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null) return;

@@ -11,6 +11,16 @@ public sealed record BattleConditionOption(string Group, string Id, string SubNa
 {
     /// <summary>The percentage change this condition makes to detection ranges.</summary>
     public float DetectionPercent { get; init; }
+
+    /// <summary>How often this condition is rolled when the battle does not choose; zero or less never rolls it.</summary>
+    public float Weight { get; init; }
+}
+
+/// <summary>The conditions rolled for a battle; any can be missing when the table lacks that group.</summary>
+public sealed record BattleWeather(BattleConditionOption? Daytime, BattleConditionOption? Weather,
+    BattleConditionOption? Wind, BattleConditionOption? Waves)
+{
+    public BattleConditions Conditions => BattleConditionOptions.Conditions(Daytime, Weather, Wind, Waves);
 }
 
 /// <summary>
@@ -45,10 +55,12 @@ public sealed class BattleConditionOptions
             if (group.Length == 0 || sub.Length == 0) continue;
             float.TryParse(row.GetValueOrDefault("accuracy", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float accuracy);
             float.TryParse(row.GetValueOrDefault("detection", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float detection);
+            float.TryParse(row.GetValueOrDefault("weight", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float weight);
             string label = row.GetValueOrDefault("nameUi", "");
             options.Add(new BattleConditionOption(group, id, sub, label.Length > 0 ? label : sub, float.IsFinite(accuracy) ? accuracy : 0f)
             {
                 DetectionPercent = float.IsFinite(detection) ? detection : 0f,
+                Weight = float.IsFinite(weight) ? weight : 0f,
             });
         }
         return new BattleConditionOptions(options);
@@ -82,4 +94,53 @@ public sealed class BattleConditionOptions
     /// <summary>The wave class of a waves option; calm when none is chosen or the sub-name is unknown.</summary>
     public static int WaveClassOf(BattleConditionOption? waves) =>
         waves is null ? 0 : Math.Max(0, WaveClasses.ToList().FindIndex(c => string.Equals(c, waves.SubName, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>The wind strengths from calm to a strong gale, by the wind rows' sub-names.</summary>
+    public static readonly IReadOnlyList<string> WindClasses = new[] { "none", "very_light", "light", "average", "strong", "very_strong" };
+
+    /// <summary>
+    /// The wind classes a kind of weather draws from, lowest first and highest exclusive. Unknown weather draws as a
+    /// clear sky.
+    /// </summary>
+    public static (int Min, int Max) WindRange(BattleConditionOption? weather) =>
+        weather?.SubName.ToLowerInvariant() switch
+        {
+            "overcast" => (1, 4),
+            "rain" => (3, 5),
+            "storm" => (4, 6),
+            _ => (0, 2),
+        };
+
+    /// <summary>
+    /// Rolls the conditions of a battle that chooses none: daytime and weather by their table weights, then the wind
+    /// from the weather's range. The sea's wave class follows the wind's.
+    /// </summary>
+    public BattleWeather Roll(ulong seed)
+    {
+        var random = new BattleRandom(seed * 6364136223846793005UL + 1442695040888963407UL);
+        var daytime = Weighted(random, In(Daytime));
+        var weather = Weighted(random, In(Weather));
+        var (min, max) = WindRange(weather);
+        int windClass = min + random.Index(max - min);
+        return new BattleWeather(daytime, weather, Find(Wind, WindClasses[windClass]), Find(Waves, WaveClasses[windClass]));
+    }
+
+    private static BattleConditionOption? Weighted(BattleRandom random, IReadOnlyList<BattleConditionOption> options)
+    {
+        // Summed in double precision so large weights cannot overflow.
+        double total = 0d;
+        foreach (var option in options)
+            if (option.Weight > 0f && float.IsFinite(option.Weight)) total += option.Weight;
+        if (!(total > 0d)) return null;
+        double roll = random.NextFloat() * total;
+        BattleConditionOption? last = null;
+        foreach (var option in options)
+        {
+            if (!(option.Weight > 0f) || !float.IsFinite(option.Weight)) continue;
+            last = option;
+            if (roll < option.Weight) return option;
+            roll -= option.Weight;
+        }
+        return last;
+    }
 }

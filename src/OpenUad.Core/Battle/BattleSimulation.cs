@@ -38,6 +38,7 @@ public sealed class BattleSimulation
         _random = new BattleRandom(seed);
         _divisionRandom = new BattleRandom(seed ^ 0x9E3779B97F4A7C15ul);
         _guardRandom = new BattleRandom(seed ^ 0xD1B54A32D192ED03ul);
+        Conditions = conditions;
         _environmentAccuracy = conditions?.Accuracy ?? 1f;
         _detection = conditions?.Detection ?? 1f;
         float rate = WaveRate(conditions?.WavePower ?? 0f);
@@ -46,6 +47,9 @@ public sealed class BattleSimulation
     }
 
     private readonly float _detection;
+
+    /// <summary>The weather and sea the battle is fought in; none is a calm, clear day.</summary>
+    public BattleConditions? Conditions { get; }
 
     /// <summary>
     /// The range at which <paramref name="spotter"/> sees <paramref name="whom"/>: the target's visibility plus the

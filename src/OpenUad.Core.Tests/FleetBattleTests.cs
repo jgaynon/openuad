@@ -22,6 +22,7 @@ internal static class FleetBattleTests
         yield return ("No battle without ships on both sides", NoFleets);
         yield return ("Ships burn fuel in battle by throttle and size, and the campaign keeps what is left", BattleFuel);
         yield return ("A side may leave once no enemy in sight is within its guns' reach, after half an hour", LeaveBattle);
+        yield return ("Campaign battles roll their weather from the battle seed when the campaign has the table", CampaignBattleWeather);
     }
 
     internal static BattleRules Rules() => new(
@@ -163,6 +164,52 @@ internal static class FleetBattleTests
         var result = BattleResolver.Resolve(rules, strong, weak, 3000f, 5, maxSeconds: 1800f);
         Assert(result.Winner == 0, $"the strong fleet should win, got {result.Winner}");
         Assert(result.Sunk.All(s => s.Side == 1), "only the weak side loses ships");
+    }
+
+    private static void CampaignBattleWeather()
+    {
+        var rules = Rules();
+        CampaignSimulation Campaign(out NationState player, out NationState rival)
+        {
+            var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+            player = new NationState("player", "Player", true, 1000, 1000);
+            rival = new NationState("rival", "Rival", false, 1000, 1000);
+            campaign.Nations.AddRange(new[] { player, rival });
+            campaign.Relations.Add(new DiplomaticRelation(rival.Id, player.Id) { AtWar = true });
+            player.Fleet.Add(Ship("Strong", 0, 14f, 2f, 8f));
+            rival.Fleet.Add(Ship("Weak", 1, 2f, 0.05f, 0.2f));
+            return campaign;
+        }
+        var calm = Campaign(out var p0, out var r0);
+        var plain = calm.BeginFleetBattle(p0, r0, rules, 3000f, 7)!;
+        Assert(plain.Weather is null && plain.Simulation.Conditions is null, "without the table a campaign battle is calm and clear");
+        calm.CancelUnstartedFleetBattle(plain);
+
+        // Only storms can be rolled, so the wind must be strong or very strong and the sea must follow it.
+        var table = new BattleConditionOptions(new[]
+        {
+            new BattleConditionOption(BattleConditionOptions.Daytime, "night", "night", "Night", -35f) { Weight = 1f },
+            new BattleConditionOption(BattleConditionOptions.Weather, "storm", "storm", "Stormy", -45f) { Weight = 1f, DetectionPercent = -40f },
+        }.Concat(BattleConditionOptions.WindClasses.Select((c, i) => new BattleConditionOption(BattleConditionOptions.Wind, "wind_" + c, c, c, -i)))
+         .Concat(BattleConditionOptions.WaveClasses.Select((c, i) => new BattleConditionOption(BattleConditionOptions.Waves, "waves_" + c, c, c, -10f * i))));
+        var stormy = Campaign(out var p1, out var r1);
+        stormy.BattleConditionTable = table;
+        var rolled = stormy.BeginFleetBattle(p1, r1, rules, 3000f, 7)!;
+        Assert(rolled.Weather is { Daytime.Id: "night", Weather.Id: "storm", Wind.SubName: "strong" or "very_strong" } w &&
+            w.Waves?.SubName == (w.Wind!.SubName == "strong" ? "heavy" : "very_heavy"), $"a storm brings a gale and a rough sea: {rolled.Weather}");
+        Assert(rolled.Simulation.Conditions == rolled.Weather!.Conditions && rolled.Simulation.Conditions!.WaveClass >= 4,
+            "the battle is fought in the rolled conditions");
+        stormy.CancelUnstartedFleetBattle(rolled);
+        // Each battle seed gets its own roll, and seeds that roll differently must give different battles.
+        var winds = new HashSet<string>();
+        for (ulong seed = 1; seed <= 20; seed++)
+        {
+            var battle = stormy.BeginFleetBattle(p1, r1, rules, 3000f, seed)!;
+            Assert(battle.Weather == table.Roll(seed), $"seed {seed}: the roll follows the battle seed");
+            winds.Add(battle.Weather!.Wind!.SubName);
+            stormy.CancelUnstartedFleetBattle(battle);
+        }
+        Assert(winds.SetEquals(new[] { "strong", "very_strong" }), $"different seeds roll different winds: {string.Join(",", winds)}");
     }
 
     private static void TacticalCampaignHandoff()

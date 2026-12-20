@@ -247,6 +247,29 @@ public sealed partial class BattleView : HSplitContainer
     private BattleConditionOption? Chosen(OptionButton picker, string group) =>
         _conditionOptions.In(group) is { Count: > 0 } options && picker.Selected >= 0 && picker.Selected < options.Count ? options[picker.Selected] : null;
 
+    private int[]? _skirmishConditions;
+
+    private OptionButton[] ConditionPickers() => new[] { _daytime, _weather, _wind, _waves };
+
+    /// <summary>Shows a campaign battle's rolled conditions in the pickers and the scene; none rolled is a clear day.</summary>
+    private void ShowWeather(BattleWeather? weather)
+    {
+        if (weather is null)
+        {
+            ApplyLook(chosen: false);
+            return;
+        }
+        // Keep the skirmish's own choices so leaving the campaign battle gives them back.
+        _skirmishConditions ??= ConditionPickers().Select(p => p.Selected).ToArray();
+        foreach (var (picker, group, option) in new[]
+        {
+            (_daytime, BattleConditionOptions.Daytime, weather.Daytime), (_weather, BattleConditionOptions.Weather, weather.Weather),
+            (_wind, BattleConditionOptions.Wind, weather.Wind), (_waves, BattleConditionOptions.Waves, weather.Waves),
+        })
+            picker.Select(option is null ? -1 : _conditionOptions.In(group).ToList().IndexOf(option));
+        ApplyLook(chosen: true);
+    }
+
     /// <summary>Lighting, cloud and sea for the chosen conditions; with none chosen, a clear day.</summary>
     private void ApplyLook(bool chosen)
     {
@@ -402,7 +425,7 @@ public sealed partial class BattleView : HSplitContainer
         _sim = sim;
         _fleetBattle = encounter;
         _skirmishSetup.Hide();
-        ApplyLook(chosen: false);
+        ShowWeather(encounter.Weather);
         _start.Hide();
         _resolve.Show();
         _resolve.Disabled = false;
@@ -445,6 +468,12 @@ public sealed partial class BattleView : HSplitContainer
     {
         ResetBattle();
         _fleetBattle = null;
+        if (_skirmishConditions is { } kept)
+        {
+            var pickers = ConditionPickers();
+            for (int i = 0; i < pickers.Length; i++) pickers[i].Select(kept[i]);
+            _skirmishConditions = null;
+        }
         _skirmishSetup.Show();
         _start.Show();
         _resolve.Hide();
@@ -1262,6 +1291,9 @@ public sealed partial class BattleView : HSplitContainer
         var opponent = _ships.First(v => v.Ship.Spec.Side == 1);
         string range = Unsighted(_ships.First(v => v.Ship == opponent.Ship)) ? "enemy not in sight" : $"distance {BattleSimulation.Distance(_ships[0].Ship, opponent.Ship):N0} m";
         var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, {range}" };
+        if (_fleetBattle?.Weather is { } weather)
+            lines.Add(string.Join(", ", new[] { ("", weather.Daytime), ("", weather.Weather), ("wind ", weather.Wind), ("sea ", weather.Waves) }
+                .Where(p => p.Item2 is not null).Select(p => p.Item1 + p.Item2!.Label)));
         foreach (int side in new[] { 0, 1 })
         {
             float ends = _sim.SmokeEndsAt(side);

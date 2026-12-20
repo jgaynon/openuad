@@ -81,6 +81,12 @@ public sealed partial class CampaignSimulation
     /// <summary>The battle rules (parameters and penetration table) used to fight fleet battles. Without them, no battles.</summary>
     public BattleRules? BattleRules { get; set; }
 
+    /// <summary>
+    /// The battle conditions table. When set, every fleet battle rolls its daytime, weather, wind and sea from its seed;
+    /// otherwise battles are fought on a calm, clear day.
+    /// </summary>
+    public BattleConditionOptions? BattleConditionTable { get; set; }
+
     /// <summary>How far apart fleets start, in metres.</summary>
     public float BattleRangeMeters { get; set; } = 8000f;
     public IReadOnlyList<SavedTaskForce> ImportedTaskForces { get; internal set; } = Array.Empty<SavedTaskForce>();
@@ -319,7 +325,9 @@ public sealed partial class CampaignSimulation
     private FleetEngagement StartBattle(NationState first, NationState second, IReadOnlyList<FleetShip> a,
         IReadOnlyList<FleetShip> b, BattleRules rules, float rangeMeters, ulong seed, float maxSeconds)
     {
-        var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds);
+        var weather = BattleConditionTable?.Roll(seed);
+        var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds, weather?.Conditions);
+        engagement.Weather = weather;
         _pendingBattle = (engagement, first, second);
         return engagement;
     }

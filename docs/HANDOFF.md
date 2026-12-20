@@ -75,16 +75,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | d73bdb6 | Hits knock out the rudder (turns build five times slower) and the three engine rooms (each slows the ship) at the original's gun and torpedo module chances, and crews repair them every ten seconds unless the section is wrecked or flooded. The speed limit now follows the original's damage rule: engines, structure damage and flooding (eased by bulkheads) each slow the ship, capped alone and together. The battle panel lists knocked-out modules |
 | f239367 | The engine rooms sit around each hull's engine room, midway between the end funnels inside the citadel, as in the original, and a magazine detonation can knock out the module low in its part of the hull |
 | ad70eed | The chosen sea state sets how fast ships' acceleration swings, through the original's wave power (calm 0, then 4 to 12 by wave class), so ships gather speed more slowly in rough seas. Campaign battles have no weather yet and stay calm |
+| (this commit) | Campaign battles roll their weather as the original does when a battle chooses none: time of day and weather by the accuracy table's weights, then the wind from the weather's range (clear 0–1 up to storm 4–5). The sea follows the wind. The battle view shows the rolled conditions in the scene and the status text |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 181 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 183 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 190 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 192 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -97,6 +98,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-campaign-weather.png`: a campaign battle with its rolled conditions in the status text.
 - `battle-module-damage.png`: a campaign battle 15 minutes in, with the damage map showing hit sections.
 - `battle-acceleration.png`: a campaign battle 20 s in, ships at 15 kn after gathering speed.
 - `battle-leave.png`: the Leave battle button in a campaign battle.
@@ -112,6 +114,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Decisions
 
+- Campaign battle weather: the sea's wave class equals the rolled wind class, because how the original's ocean follows the wind is not traced. The roll draws from its own stream of the battle seed, so it leaves the battle's other rolls unchanged. The synthetic demo campaign stays calm and clear.
 - The three engine rooms are centred on the midpoint of the end funnels, clamped into the citadel and kept clear of the rudder and the bow; the original's span of two or three sections from its own funnel measure is not copied. A hull with no funnels keeps the original's default fourth to sixth sections. Module rolls happen on the hit section only; a detonation rolls for the module in the lowest row of its magazine's section.
 - Acceleration and deceleration replace the original's wave, a sine of wall-clock time, with its average at the battle's wave power, so battles stay deterministic. A wave class takes the lower edge of its wave power band (calm takes 0, which the capture needs). With the game's tables, every acceleration in the positions capture falls inside the calm wave's range (0.013 to 4), and one reaches its top, which rules out rougher weather there. The rate is worked out every tick rather than every 3.5 s.
 - Test hulls carry a turning value of 2.5 (real hulls measure 1.2 to 7.7); a separate test keeps neutral turning and gives it longer to close on station. The manual-helm test allows the slow final approach the original's rudder gives.
@@ -151,6 +154,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Weather for campaign battles: campaign battles pass no conditions, so they are always calm and clear; roll or carry the original's battle weather.
-2. The computer's side-wide retreat: the decision rule is now traced (battle formulas §18: own power below `general_retreat_threshold` times the enemy's, scaled by personality over offense); the power estimate's firepower and damage-estimation terms and the offense value still need reading before it can be implemented.
-3. Graphics parity: compare the battle, constructor and campaign map against vanilla screenshots again and fix the biggest remaining difference.
+1. The computer's side-wide retreat: the decision rule is now traced (battle formulas §18: own power below `general_retreat_threshold` times the enemy's, scaled by personality over offense); the power estimate's firepower and damage-estimation terms and the offense value still need reading before it can be implemented.
+2. Graphics parity: compare the battle, constructor and campaign map against vanilla screenshots again and fix the biggest remaining difference.
+3. The sea in rolled weather: trace how the original's ocean parameter follows the wind, and replace the wave-equals-wind decision.

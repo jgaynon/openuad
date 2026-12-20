@@ -130,6 +130,7 @@ public partial class MainShell
             if (loaded.Nations.Count(nation => nation.IsHuman) != 1)
                 throw new InvalidDataException("The saved player is missing from the local game data.");
             _sim = loaded;
+            ConfigureBattleWeather(_sim);
             _vanillaTrial = true;
             _fleetOutfits.Clear();
             _enemyNation = null;
@@ -195,6 +196,7 @@ public partial class MainShell
         }
 
         _sim = loaded;
+        ConfigureBattleWeather(_sim);
         _vanillaTrial = false;
         _fleetOutfits.Clear();
         foreach (var (spec, outfit) in outfits) _fleetOutfits.Add(spec, outfit);

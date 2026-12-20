@@ -55,6 +55,9 @@ public sealed class FleetEngagement
     public BattleSimulation Simulation { get; }
     public FleetBattleResult? Result { get; private set; }
 
+    /// <summary>The conditions rolled for this battle, if any were.</summary>
+    public BattleWeather? Weather { get; internal set; }
+
     internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds)
     {
         Simulation = simulation;
