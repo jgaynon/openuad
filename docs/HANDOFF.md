@@ -80,7 +80,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | d0fca73 | Graphics parity: the campaign map is redrawn as the original's pale paper chart (grey-green sea, nation colours toned toward the paper, thin dark borders, dark labels), and the battle sea is darker and hazier with less sun glare, closer to the original's |
 | 676313e | Graphics parity: each ship's name plate shows its structure (green) and float (blue) bars, and names are green for the player's ships and red for the enemy's, as in the original |
 | a14558a | AI personalities: computer nations take the personality the players table names (the original's historical AI), and campaign battles scale both retreat rules by its defence over offence (division 0.1–3, side-wide 0.01–1.5) |
-| (this commit) | Name plate status icons: a red rudder wheel, a flame and waves over the bars while the rudder is jammed, a section burns or a section floods, left-aligned as in the original (drawn in code, no assets) |
+| 59a814f | Name plate status icons: a red rudder wheel, a flame and waves over the bars while the rudder is jammed, a section burns or a section floods, left-aligned as in the original (drawn in code, no assets) |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
