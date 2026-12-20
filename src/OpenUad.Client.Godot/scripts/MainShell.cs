@@ -657,8 +657,11 @@ public partial class MainShell : Control
         _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
         controls.AddChild(_fleetAdditionStatus);
 
-        _designerStats = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill };
-        controls.AddChild(_designerStats);
+        // The design's figures sit in an Overview panel over the right of the view, as in the original's constructor.
+        _designerStats = new RichTextLabel { BbcodeEnabled = true, FitContent = true, ScrollActive = false,
+            CustomMinimumSize = new Vector2(330, 0) };
+        _designerStats.AddThemeFontSizeOverride("normal_font_size", 14);
+        _designerStats.AddThemeFontSizeOverride("bold_font_size", 14);
 
         // Right: 3D SubViewport
         var vpContainer = new SubViewportContainer
@@ -704,6 +707,25 @@ public partial class MainShell : Control
         vpContainer.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         viewStack.AddChild(vpContainer);
         viewStack.AddChild(_designHeader);
+        var overview = new PanelContainer
+        {
+            AnchorLeft = 1f, AnchorRight = 1f, OffsetLeft = -350f, OffsetRight = -8f, OffsetTop = 8f,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        overview.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.09f, 0.11f, 0.13f, 0.82f), ContentMarginLeft = 10, ContentMarginRight = 10,
+            ContentMarginTop = 6, ContentMarginBottom = 8, CornerRadiusTopLeft = 4, CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4,
+        });
+        var overviewBox = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        var overviewTitle = new Label { Text = "Overview" };
+        overviewTitle.AddThemeFontSizeOverride("font_size", 18);
+        overviewBox.AddChild(overviewTitle);
+        overviewBox.AddChild(new HSeparator());
+        overviewBox.AddChild(_designerStats);
+        overview.AddChild(overviewBox);
+        viewStack.AddChild(overview);
         split.AddChild(viewStack);
 
         // The shipyard basin is sheltered: low ripples and no whitecaps, as in the original's dock.
@@ -918,25 +940,32 @@ public partial class MainShell : Control
             else if (res.TotalCost > player!.Cash) _fleetAdditionStatus.Text = "Insufficient cash for construction.";
             else _fleetAdditionStatus.Text = $"Construction takes {TravelTime(CampaignSimulation.ConstructionMonths(bp.TargetDisplacementTons))} once the yard is available.";
         }
+        // Names in white, values in the original's light blue; an overweight design shows its weight in red.
+        static string Value(string text) => $"[color=#8fc4ff]{text}[/color]";
+        string weight = $"{res.TotalWeightTons:N0} / {bp.TargetDisplacementTons:N0} t";
         var lines = new List<string>
         {
-            $"{bp.Name} ({(res.IsValid ? "VALID" : "INVALID")})",
-            $"Target Displacement: {bp.TargetDisplacementTons:N0} t",
-            $"Total Weight: {res.TotalWeightTons:N1} t (Remaining: {res.RemainingTonnage:+#,##0.0;-#,##0.0;0.0} t)",
-            $"  Hull: {res.HullWeightTons:N1} t | Armor: {res.ArmorWeightTons:N1} t",
-            $"  Propulsion: {res.PropulsionWeightTons:N1} t ({res.RequiredHorsepower:N0} HP @ {bp.DesignSpeedKnots:F1} kn)",
-            $"  Parts: {res.PartsWeightTons:N1} t | Mines and depth charges: {res.ComponentsWeightTons:N1} t | Crew: {res.CrewWeightTons:N1} t ({res.TotalCrew})",
-            $"Estimated Cost: ${res.TotalCost:N0}",
-            $"Armor (in): belt {bp.Armor.BeltInches:F1}, deck {bp.Armor.DeckInches:F1}, turrets {bp.Armor.TurretInches:F1}, barbettes {bp.Armor.BarbetteInches:F1}",
+            $"[color=#8fc4ff]{bp.Name}[/color]" + (res.IsValid ? "" : " [color=#ff6a5a](invalid)[/color]"),
+            "Displacement: " + (res.RemainingTonnage < 0f ? $"[color=#ff6a5a]{weight}[/color]" : Value(weight)),
+            "Cost: " + Value($"${res.TotalCost:N0}"),
+            "Build time: " + Value(TravelTime(CampaignSimulation.ConstructionMonths(bp.TargetDisplacementTons))),
+            "Top speed: " + Value($"{bp.DesignSpeedKnots:F1} kn"),
+            "Engine: " + Value($"{res.RequiredHorsepower:N0} hp"),
+            "Armor: " + Value($"belt {bp.Armor.BeltInches:F1}\", deck {bp.Armor.DeckInches:F1}\", turrets {bp.Armor.TurretInches:F1}\", barbettes {bp.Armor.BarbetteInches:F1}\""),
+            "Crew: " + Value($"{res.TotalCrew:N0}"),
+            "",
+            "[b]Weights[/b]",
+            $"Hull {Value($"{res.HullWeightTons:N0} t")} · Armor {Value($"{res.ArmorWeightTons:N0} t")}",
+            $"Engines {Value($"{res.PropulsionWeightTons:N0} t")} · Parts {Value($"{res.PartsWeightTons:N0} t")}",
+            $"Mines and charges {Value($"{res.ComponentsWeightTons:N0} t")} · Crew {Value($"{res.CrewWeightTons:N0} t")}",
+            "Remaining: " + Value($"{res.RemainingTonnage:+#,##0;-#,##0;0} t"),
         };
         if (res.Issues.Count > 0)
         {
             lines.Add("");
-            lines.Add("Validation Issues:");
+            lines.Add("[color=#ff6a5a]Design issues:[/color]");
             foreach (var issue in res.Issues)
-            {
-                lines.Add($"  ! [{issue.Code}] {issue.Message}");
-            }
+                lines.Add($"[color=#ff6a5a]• {issue.Message}[/color]");
         }
         _designerStats.Text = string.Join("\n", lines);
         float used = bp.TargetDisplacementTons > 0f ? res.TotalWeightTons / bp.TargetDisplacementTons : 0f;

@@ -86,6 +86,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 61094a4 | Constructor basin: the shipyard water is sheltered (low ripples, no whitecaps), and the quays gain a stone coping, paving joints, rail tracks and storage tanks |
 | f168461 | Random AI personalities: a saved ruleset option (`HistoricalAi`, default on) and a `--random-ai` launch flag; without the historical AI each computer nation takes one of the personalities marked random, all equally likely, drawn from the campaign seed and the nation so reloads keep it |
 | 15d1224 | New-campaign screen: a New campaign button asks for the start year (one per decade), the nation (enabled major powers), the difficulty and the historical AI, and starts it with starting squadrons; `--new-campaign 1910:japan[:hard][:random-ai]` does the same at launch |
+| (this commit) | Constructor Overview panel: the design's figures (displacement, cost, build time, speed, engine, armour, crew, weights, design issues) move from the left column into a panel over the right of the view, names in white and values in light blue as in the original |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -119,6 +120,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-status-icons.png` against `vanilla-battle.png`: fire and flooding icons over a damaged ship's bars.
 - `openuad-constructor-basin.png` against `vanilla-constructor3d-small.png`: the calm basin and the detailed quay.
 - `openuad-new-campaign-dialog.png`, `openuad-new-campaign-japan.png`: the new-campaign dialog, and a 1910 Japan campaign started from it.
+- `openuad-constructor-overview.png` against `vanilla-constructor3d-small.png`: the Overview panel.
 - `battle-campaign-type.png`: a campaign battle with its drawn type (battle medium) in the status lines.
 - `battle-whitecaps-light.png`, `battle-whitecaps-average.png`, `battle-whitecaps-very_heavy.png` against `vanilla-battle.png`: whitecaps by sea state.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
@@ -177,5 +179,5 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Recommended next three tasks
 
 1. More battle types: convoys (merchant ships to protect or sink) and the objectives (`sink_tonnage`, `protect`, `kill`) that decide who wins a typed battle.
-2. Constructor panels: vanilla's constructor keeps a designs list, an overview, a sections view and crew info beside the ship; OpenUAD's has one column of sliders and text.
+2. Constructor panels, continued: vanilla also keeps a designs list (with a new-design button), a sections view (side and top profiles) and crew info beside the ship.
 3. Starting fleets by year and nation: a new campaign gives every side the same six earliest hulls; vanilla starts each navy with its historical ships for the year.
