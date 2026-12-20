@@ -65,7 +65,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 9b0e26a | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
 | c568195 | A Retreat order (button and R key) sends a division directly away from the enemy it fights; follow and guard orders end it and a split ship keeps it |
 | b7dca61 | The computer's divisions retreat on their own when the median of their afloat ships' health (structure damage times flooding) falls below `division_retreat_threshold`, checked at the start and every 30 s |
-| (this commit) | Ships and torpedoes move along the battle speed curve (`speed_threshold_n`, `speed_mult_n`), as the original's do: about twice their rated speed with the game's values. Guns and torpedoes aim at the moving speed, fuel throttle is rated over moving top speed, and capture replays convert recorded speeds back. With local captures the Repulse replay comparison, which failed before, now passes |
+| e758b6d | Ships and torpedoes move along the battle speed curve (`speed_threshold_n`, `speed_mult_n`), as the original's do: about twice their rated speed with the game's values. Guns and torpedoes aim at the moving speed, fuel throttle is rated over moving top speed, and capture replays convert recorded speeds back. With local captures the Repulse replay comparison, which failed before, now passes |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
