@@ -60,7 +60,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | 1482804 | A ship split off takes what the original passes on: its old division's smoke screen and screen or scout order, starting in column at normal spread |
 | bc961df | A light division that rolls "follow the flagship" falls in astern of the flagship division's last ship on a free bearing, and keeps re-taking the nearest one; a split ship keeps its division's follow order |
 | 6283856 | Ships burn fuel in battle by throttle and size every three seconds, and the campaign takes it off their fuel (saved fuel and range for imported ships) |
-| (this commit) | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
+| a29b25b | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
