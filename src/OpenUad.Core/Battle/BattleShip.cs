@@ -246,6 +246,11 @@ public sealed class BattleShip
     public void LoseCrew(float amount) => Crew = MathF.Max(0f, Crew - amount);
     public bool IsSunk => SinkReason is not null;
     public string? SinkReason { get; internal set; }
+    /// <summary>
+    /// Fuel burned so far, in full loads times kilometres of range: a ship with range R km has used 100 × this / (R + 1)
+    /// percent of its fuel.
+    /// </summary>
+    public float FuelBurned { get; internal set; }
     public float SunkAt { get; internal set; }
 
     // The ship is lost when any of these three reaches 1.

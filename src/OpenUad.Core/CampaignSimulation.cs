@@ -345,7 +345,17 @@ public sealed partial class CampaignSimulation
             int index = fleet.FindIndex(ship => ReferenceEquals(ship, original));
             if (index < 0) continue;
             if (outcome.Sunk) fleet.RemoveAt(index);
-            else fleet[index] = original with { Condition = Math.Clamp(original.Condition * (1f - outcome.DamageShare), 0f, 1f) };
+            else
+            {
+                var after = original with { Condition = Math.Clamp(original.Condition * (1f - outcome.DamageShare), 0f, 1f) };
+                // Ships burn fuel in battle as they do under way: imported ships from their saved state, OpenUAD's own
+                // from their design's range.
+                if (original.ImportedState is { Fuel: float fuel, RangeKm: int range } state && range > 0)
+                    after = after with { ImportedState = state with { Fuel = ShipBattleResult.FuelAfter(fuel, outcome.FuelBurned, range) } };
+                else if (original.ImportedState is null && original.RangeKm is int own && own > 0)
+                    after = after with { Fuel = ShipBattleResult.FuelAfter(original.Fuel, outcome.FuelBurned, own) };
+                fleet[index] = after;
+            }
         }
         // Losses can empty room in a port.
         UpdateOwnFleetsAtSea();

@@ -31,8 +31,12 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
 
 /// <summary>What one ship came through with.</summary>
 public sealed record ShipBattleResult(string Name, int Side, bool Sunk, string? SinkReason, float SunkAt,
-    float StructureRatio, float FloodingRatio, float DamageTaken)
+    float StructureRatio, float FloodingRatio, float DamageTaken, float FuelBurned = 0f)
 {
+    /// <summary>The fuel left, 0 to 100, after burning <see cref="FuelBurned"/> from <paramref name="fuel"/> with a range of <paramref name="rangeKm"/> km.</summary>
+    public static float FuelAfter(float fuel, float burned, int rangeKm) =>
+        rangeKm > 0 ? Math.Clamp(fuel - 100f * burned / (rangeKm + 1f), 0f, 100f) : fuel;
+
     /// <summary>0 to 1: the sum of section damage over the ship's sections, spread over its hit points.</summary>
     public float DamageShare => Math.Clamp(StructureRatio, 0f, 1f);
 }
@@ -79,7 +83,7 @@ public sealed class FleetEngagement
 
         var outcomes = Simulation.Ships.Select((ship, index) => new ShipBattleResult(
             Fleet[index].Name, ship.Spec.Side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
-            ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage))).ToArray();
+            ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage), ship.FuelBurned)).ToArray();
         Result = new FleetBattleResult(Simulation.Winner ?? BattleResolver.Decide(Simulation),
             Simulation.Time, Array.AsReadOnly(outcomes));
     }

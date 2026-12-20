@@ -201,6 +201,20 @@ public sealed class BattleSimulation
         }
     }
 
+    private const float FuelSeconds = 3f;
+    private const int TicksPerFuel = (int)(FuelSeconds / TickSeconds);
+
+    // Every three seconds a ship afloat burns fuel at a rate rising with its ordered share of full speed, up to a
+    // maximum that grows slowly with displacement: (tonnage + 5000) / 25000 to the quarter power, times the full-throttle
+    // modifier.
+    private float BattleFuelRate(BattleShip ship)
+    {
+        float sizeRatio = (ship.Spec.Tonnage + 5000f) / 25000f;
+        float full = MathF.Pow(sizeRatio, 0.25f) * _rules.Param("fuel_battle_max_throttle_mod", 0.5f);
+        float throttle = ship.Spec.MaxSpeedKnots > 0f ? ship.OrderedSpeedKnots / ship.Spec.MaxSpeedKnots : 0f;
+        return float.IsFinite(throttle) ? Lerp(0f, full, throttle) : 0f;
+    }
+
     private void UpdateSmoke()
     {
         foreach (var d in _divisions)
@@ -306,6 +320,9 @@ public sealed class BattleSimulation
                 if (!ship.IsSunk) recordedMotion(ship, Time);
         }
         UpdateSmoke();
+        if (_tick % TicksPerFuel == 0)
+            foreach (var ship in _ships)
+                if (!ship.IsSunk) ship.FuelBurned += BattleFuelRate(ship) * FuelSeconds;
         // Orders on sunk ships end even once the battle is decided, so the final state holds none.
         ReleaseLostGuards();
         if (Winner is not null)

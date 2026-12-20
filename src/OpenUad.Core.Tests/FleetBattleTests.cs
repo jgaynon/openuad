@@ -20,6 +20,7 @@ internal static class FleetBattleTests
         yield return ("A fleet engagement can be cancelled before it starts and resolves at its time limit", TacticalTimeoutAndCancel);
         yield return ("A strong fleet beats a weak one", Lopsided);
         yield return ("No battle without ships on both sides", NoFleets);
+        yield return ("Ships burn fuel in battle by throttle and size, and the campaign keeps what is left", BattleFuel);
     }
 
     internal static BattleRules Rules() => new(
@@ -234,6 +235,61 @@ internal static class FleetBattleTests
             "a timed-out battle can be collected");
     }
 
+    private static void BattleFuel()
+    {
+        // The rate: every three seconds, Lerp(0, ((tonnage + 5000) / 25000)^0.25 × 0.5, ordered / full speed) × 3 s.
+        var sim = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
+        var full = sim.AddShip(Ship("Full", 0, 12f, 1f, 2f).Spec, 0f, 0f, 0f, 0f);
+        var half = sim.AddShip(Ship("Half", 0, 12f, 1f, 2f).Spec, 1000f, 0f, 0f, 0f);
+        var stopped = sim.AddShip(Ship("Stop", 1, 12f, 1f, 2f).Spec, 0f, 30000f, 0f, 0f);
+        full.OrderedSpeedKnots = full.Spec.MaxSpeedKnots;
+        half.OrderedSpeedKnots = full.Spec.MaxSpeedKnots / 2f;
+        stopped.OrderedSpeedKnots = 0f;
+        for (int i = 0; i < 12 * 4 - 1; i++) sim.NextTick();
+        float perInterval = MathF.Pow((30000f + 5000f) / 25000f, 0.25f) * 0.5f * 3f;
+        Close(full.FuelBurned, 3 * perInterval, 1e-4, "three intervals burned at full throttle");
+        sim.NextTick();
+        Close(full.FuelBurned, 4 * perInterval, 1e-4, "a fourth interval every twelve seconds");
+        Close(half.FuelBurned, 2 * perInterval, 1e-4, "half throttle burns half as fast");
+        Assert(stopped.FuelBurned == 0f, "a stopped ship burns none");
+
+        Close(ShipBattleResult.FuelAfter(80f, 10f, 999), 79f, 1e-4, "100 × burned / (range + 1) percent comes off");
+        Assert(ShipBattleResult.FuelAfter(1f, 1000f, 99) == 0f && ShipBattleResult.FuelAfter(50f, 10f, 0) == 50f,
+            "fuel never goes below empty, and a ship with no range burns none");
+        Assert(ShipBattleResult.FuelAfter(50f, 1e12f, int.MaxValue) < 50f, "the longest range still burns");
+        var odd = new BattleSimulation(Rules(), 1ul) { AutoOrders = false };
+        var nan = odd.AddShip(Ship("N", 0, 12f, 1f, 2f).Spec, 0f, 0f, 0f, 0f);
+        odd.AddShip(Ship("M", 1, 12f, 1f, 2f).Spec, 0f, 30000f, 0f, 0f);
+        nan.OrderedSpeedKnots = float.NaN;
+        for (int i = 0; i < 12; i++) odd.NextTick();
+        Assert(nan.FuelBurned == 0f, "an unset order burns none");
+
+        // The campaign takes the burn off the ships that fought, by their own or their saved range.
+        var campaign = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
+        var player = new NationState("a", "A", true, 0, 0);
+        var rival = new NationState("b", "B", false, 0, 0);
+        var own = Ship("A", 0, 12f, 1f, 2f) with { Fuel = 80f, RangeKm = 50 };
+        var imported = Ship("B", 1, 12f, 1f, 2f) with
+        {
+            ImportedState = new SavedVesselState(SavedVesselStatus.AtSea, null, null, null, null, null, null) { Fuel = 60f, RangeKm = 40 },
+        };
+        player.Fleet.Add(own);
+        rival.Fleet.Add(imported);
+        var engagement = campaign.BeginFleetBattle(player, rival, Rules(), 40000f, 1, maxSeconds: 60f)!;
+        var result = campaign.CompleteFleetBattle(engagement) ?? campaign.CompleteFleetBattle(Finish(engagement))!;
+        Assert(result.Ships.Count == 2 && result.Ships.All(s => s.FuelBurned > 0f), "both ships fought and burned fuel");
+        Close(player.Fleet[0].Fuel, ShipBattleResult.FuelAfter(80f, result.Ships[0].FuelBurned, 50), 1e-4, "own ship's fuel");
+        Close(rival.Fleet[0].ImportedState!.Fuel!.Value, ShipBattleResult.FuelAfter(60f, result.Ships[1].FuelBurned, 40), 1e-4,
+            "imported ship's saved fuel");
+        Assert(player.Fleet[0].Fuel < 80f && rival.Fleet[0].ImportedState!.Fuel < 60f, "both have less than before");
+
+        static FleetEngagement Finish(FleetEngagement e)
+        {
+            e.Resolve();
+            return e;
+        }
+    }
+
     private static void NoFleets()
     {
         var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()));
@@ -271,6 +327,9 @@ internal static class FleetBattleTests
         Assert(engagement is not null && campaign.ReplaceShipSpec(nation, replaced!, seen) is null,
             "not while a battle holds the ship");
     }
+
+    private static void Close(double actual, double expected, double tolerance, string message) =>
+        Assert(Math.Abs(actual - expected) <= tolerance, $"{message}: expected {expected}, got {actual}");
 
     private static void Assert(bool condition, string message)
     {
