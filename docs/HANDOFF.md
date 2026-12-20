@@ -68,7 +68,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | e758b6d | Ships and torpedoes move along the battle speed curve (`speed_threshold_n`, `speed_mult_n`), as the original's do: about twice their rated speed with the game's values. Guns and torpedoes aim at the moving speed, fuel throttle is rated over moving top speed, and capture replays convert recorded speeds back. With local captures the Repulse replay comparison, which failed before, now passes |
 | 7e5b9cb | The damage map draws each ship's sections on its own outline, measured from its meshes: the side profile with superstructure above the waterline and the hull below, and its plan from above |
 | 455fff6 | Ships get a cruising speed from their best cruising technology and cruise-speed stat effect (0.3 to 0.9 of top speed); at or below it battle fuel burns at the original's square-root rate, and the hit-chance cruise factor uses it instead of a fixed share. Loaded campaigns rework it |
-| (this commit) | Ships turn by the original's model: a turn rate falling with size and raised by turning technology and stats, a rudder that asks for less as the heading closes, a turn that builds at the ship's turn change, and a turn scaled by speed for size. Checked against a capture's opening turn |
+| a04716d | Ships turn by the original's model: a turn rate falling with size and raised by turning technology and stats, a rudder that asks for less as the heading closes, a turn that builds at the ship's turn change, and a turn scaled by speed for size. Checked against a capture's opening turn |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
