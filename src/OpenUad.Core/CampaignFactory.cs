@@ -365,7 +365,7 @@ public static class CampaignFactory
             }
         }
 
-        AiPersonality.Assign(sim.Nations, data);
+        sim.AssignPersonalities(data);
         return sim;
     }
 

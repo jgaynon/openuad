@@ -97,6 +97,9 @@ public sealed partial class CampaignSimulation
     /// </summary>
     public IReadOnlyList<CampaignBattleType>? BattleTypes { get; set; }
 
+    /// <summary>Gives the computer nations their personalities by the ruleset's historical AI choice.</summary>
+    public void AssignPersonalities(LoadedGameData data) => AiPersonality.Assign(Nations, data, Ruleset.HistoricalAi, RandomSeed);
+
     /// <summary>How far apart fleets start, in metres, when no battle type decides it.</summary>
     public float BattleRangeMeters { get; set; } = 8000f;
     public IReadOnlyList<SavedTaskForce> ImportedTaskForces { get; internal set; } = Array.Empty<SavedTaskForce>();

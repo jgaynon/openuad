@@ -16,7 +16,10 @@ public sealed record OpenUadRuleset(
     bool FixTechPrereqNumericMax = true,
     bool FixPeaceCooldownMinOne = true,
     bool PeaceAfterFleetDefeat = false,
-    bool FleetPositionBlockades = false);
+    bool FleetPositionBlockades = false,
+    // The original's historical AI option: computer nations take the personality the players table names; without
+    // it, each takes a random one among those marked random.
+    bool HistoricalAi = true);
 
 public sealed class TechState
 {

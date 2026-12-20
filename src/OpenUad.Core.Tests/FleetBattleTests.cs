@@ -24,6 +24,7 @@ internal static class FleetBattleTests
         yield return ("A side may leave once no enemy in sight is within its guns' reach, after half an hour", LeaveBattle);
         yield return ("Campaign battles roll their weather from the battle seed when the campaign has the table", CampaignBattleWeather);
         yield return ("Computer nations take their personalities from the players table and bring them to battle", NationPersonalities);
+        yield return ("Without the historical AI, computer nations take random personalities among those marked random", RandomPersonalities);
         yield return ("Campaign battle types come from the table, leaving out kinds OpenUAD cannot stage", BattleTypeTable);
         yield return ("A campaign battle draws a type that decides each side's ships and the starting range", BattleTypePlans);
         yield return ("A campaign turn fights the drawn battle type's ships at its range", BattleTypeCampaign);
@@ -291,6 +292,74 @@ internal static class FleetBattleTests
         Assert(other.NextTurn().Battles.Count == 0, "an empty type table brings no battles");
         other.BattleTypes = null;
         Assert(other.NextTurn().Battles.Count == 1, "without battle types every meeting is fought");
+    }
+
+    private static void RandomPersonalities()
+    {
+        // Invented rows: two marked random, one not, and a players table that names the unmarked one for everyone.
+        var personalities = UadCsvParser.ParseVanilla("aiPersonalities",
+            "@name,random,aiOffense,aiDefense\ncalm,,1,3\nbold,TRUE,3,0.5\nwild,1,2,1\n".Select(c => (byte)c).ToArray(), "personalities");
+        var players = UadCsvParser.ParseVanilla("players",
+            ("@name,aiPersonality\n" + string.Concat(Enumerable.Range(0, 24).Select(i => $"n{i},calm\n"))).Select(c => (byte)c).ToArray(), "players");
+        var data = new LoadedGameData(new Dictionary<string, CsvTable> { ["aiPersonalities"] = personalities, ["players"] = players },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        CampaignSimulation Campaign(bool historical, int seed)
+        {
+            var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()),
+                new OpenUadRuleset(HistoricalAi: historical), seed);
+            sim.Nations.Add(new NationState("n0", "N0", true, 1000, 1000));
+            sim.Nations.AddRange(Enumerable.Range(1, 23).Select(i => new NationState($"n{i}", $"N{i}", false, 1000, 1000)));
+            sim.AssignPersonalities(data);
+            return sim;
+        }
+        var historical = Campaign(true, 5);
+        Assert(historical.Nations.Skip(1).All(n => n.Personality?.Id == "calm") && historical.Nations[0].Personality is null,
+            "the historical AI follows the players table");
+        var random = Campaign(false, 5);
+        var drawn = random.Nations.Skip(1).Select(n => n.Personality?.Id).ToArray();
+        Assert(random.Nations[0].Personality is null && drawn.All(id => id is "bold" or "wild") && drawn.Distinct().Count() == 2,
+            $"random personalities come only from those marked random, and both turn up: {string.Join(",", drawn)}");
+        Assert(Campaign(false, 5).Nations.Select(n => n.Personality?.Id).SequenceEqual(random.Nations.Select(n => n.Personality?.Id)),
+            "the same campaign gives each nation the same personality");
+        Assert(Enumerable.Range(6, 10).Any(seed => !Campaign(false, seed).Nations.Select(n => n.Personality?.Id).SequenceEqual(random.Nations.Select(n => n.Personality?.Id))),
+            "other campaigns draw differently");
+        // A nation's draw depends on its id, not on where it stands in the list.
+        var reversed = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()),
+            new OpenUadRuleset(HistoricalAi: false), 5);
+        reversed.Nations.AddRange(random.Nations.AsEnumerable().Reverse().Select(n => new NationState(n.Id, n.Id, n.IsHuman, 1000, 1000)));
+        reversed.AssignPersonalities(data);
+        Assert(random.Nations.All(n => reversed.Nations.Single(r => r.Id == n.Id).Personality == n.Personality),
+            "the same nations in another order draw the same personalities");
+        // With no personality marked random, nobody gets one.
+        var none = new LoadedGameData(new Dictionary<string, CsvTable>
+        {
+            ["aiPersonalities"] = UadCsvParser.ParseVanilla("aiPersonalities", "@name,random,aiOffense,aiDefense\ncalm,,1,3\n".Select(c => (byte)c).ToArray(), "p"),
+            ["players"] = players,
+        }, new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var empty = Campaign(false, 5);
+        empty.AssignPersonalities(none);
+        Assert(empty.Nations.All(n => n.Personality is null), "an empty random pool gives no personalities");
+
+        var folder = System.IO.Directory.CreateTempSubdirectory("openuad-personality-");
+        try
+        {
+            string path = System.IO.Path.Combine(folder.FullName, "random.openuad");
+            OpenUadCampaignSave.Write(path, random);
+            var loaded = OpenUadCampaignSave.Read(path, random.Params, null);
+            loaded.AssignPersonalities(data);
+            Assert(!loaded.Ruleset.HistoricalAi && loaded.Nations.Select(n => n.Personality?.Id).SequenceEqual(random.Nations.Select(n => n.Personality?.Id)),
+                "a saved campaign keeps its AI choice and gives the same personalities again");
+            // A save from before the option existed has no historicalAi field and loads with the historical AI.
+            var json = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(path))!;
+            var ruleset = json["ruleset"]!.AsObject();
+            Assert(ruleset.Remove("historicalAi"), "the save records the AI choice");
+            System.IO.File.WriteAllText(path, json.ToJsonString());
+            var older = OpenUadCampaignSave.Read(path, random.Params, null);
+            older.AssignPersonalities(data);
+            Assert(older.Ruleset.HistoricalAi && older.Nations.Skip(1).All(n => n.Personality?.Id == "calm"),
+                "an older save loads with the historical AI");
+        }
+        finally { folder.Delete(true); }
     }
 
     private static void NationPersonalities()

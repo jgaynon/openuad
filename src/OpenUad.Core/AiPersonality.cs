@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using OpenUad.Core.Battle;
 using OpenUad.Data;
 
 namespace OpenUad.Core;
@@ -30,10 +31,13 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
     /// The personalities in the game's <c>aiPersonalities</c> table. A blank offence or defence takes the table's
     /// <c>default</c> row's value, then 1.
     /// </summary>
-    public static IReadOnlyDictionary<string, AiPersonality> FromGameData(LoadedGameData data)
+    public static IReadOnlyDictionary<string, AiPersonality> FromGameData(LoadedGameData data) => Read(data).Personalities;
+
+    private static (Dictionary<string, AiPersonality> Personalities, List<AiPersonality> Random) Read(LoadedGameData data)
     {
         var result = new Dictionary<string, AiPersonality>(StringComparer.Ordinal);
-        if (data.GetTable("aiPersonalities") is not { } table) return result;
+        var random = new List<AiPersonality>();
+        if (data.GetTable("aiPersonalities") is not { } table) return (result, random);
         table.Rows.TryGetValue("default", out var defaults);
         float Value(IReadOnlyDictionary<string, string> row, string column)
         {
@@ -43,23 +47,52 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
                     return v;
             return 1f;
         }
-        foreach (var (id, row) in table.Rows)
-            result[id] = new AiPersonality(id, Value(row, "aiOffense"), Value(row, "aiDefense"));
-        return result;
+        foreach (string id in table.Order)
+        {
+            if (!table.Rows.TryGetValue(id, out var row)) continue;
+            var personality = result[id] = new AiPersonality(id, Value(row, "aiOffense"), Value(row, "aiDefense"));
+            string flag = row.GetValueOrDefault("random", "").Trim();
+            if (flag == "1" || flag.Equals("true", StringComparison.OrdinalIgnoreCase)) random.Add(personality);
+        }
+        return (result, random);
     }
 
     /// <summary>
     /// Gives each computer nation the personality the players table names for it (the original's historical AI); a
     /// nation the table names none for, or names a missing one, keeps none. The player's nation keeps none.
     /// </summary>
-    public static void Assign(IEnumerable<NationState> nations, LoadedGameData data)
+    /// <remarks>
+    /// Without <paramref name="historical"/>, each computer nation instead takes one of the personalities marked
+    /// random, all equally likely (as in the original), drawn from <paramref name="seed"/> and the nation's id so the
+    /// same campaign always gives a nation the same one.
+    /// </remarks>
+    public static void Assign(IEnumerable<NationState> nations, LoadedGameData data, bool historical = true, int seed = 0)
     {
-        var personalities = FromGameData(data);
+        var (personalities, random) = Read(data);
         var players = data.GetTable("players");
         foreach (var nation in nations)
         {
-            string id = nation.IsHuman ? "" : players?.GetCell(nation.Id, "aiPersonality")?.Trim() ?? "";
+            if (nation.IsHuman)
+            {
+                nation.Personality = null;
+                continue;
+            }
+            if (!historical)
+            {
+                nation.Personality = random.Count == 0 ? null
+                    : random[new BattleRandom(Mix(nation.Id, seed)).Index(random.Count)];
+                continue;
+            }
+            string id = players?.GetCell(nation.Id, "aiPersonality")?.Trim() ?? "";
             nation.Personality = id.Length > 0 && personalities.TryGetValue(id, out var personality) ? personality : null;
         }
+    }
+
+    // FNV-1a over the id, mixed with the seed: stable across runs, unlike string.GetHashCode.
+    private static ulong Mix(string id, int seed)
+    {
+        ulong hash = 14695981039346656037UL ^ (uint)seed;
+        foreach (char c in id) hash = (hash ^ c) * 1099511628211UL;
+        return hash * 6364136223846793005UL + 1442695040888963407UL;
     }
 }

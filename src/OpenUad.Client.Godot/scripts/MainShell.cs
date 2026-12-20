@@ -178,7 +178,8 @@ public partial class MainShell : Control
         {
             var gameData = VanillaAssetsDataLoader.LoadFromInstall(installRoot);
             _sim = CampaignFactory.CreateFromData(gameData, 1900, "britain", CampaignDifficulty.Normal,
-                new OpenUadRuleset(FleetPositionBlockades: true));
+                // --random-ai turns off the historical AI: computer nations take random personalities.
+                new OpenUadRuleset(FleetPositionBlockades: true, HistoricalAi: !OS.GetCmdlineUserArgs().Contains("--random-ai")));
             _gameData = gameData;
             _shipStats = ShipStatTable.FromGameData(gameData);
             _shipCatalog = ShipCatalog.FromGameData(gameData);
@@ -329,7 +330,7 @@ public partial class MainShell : Control
         sim.BattleConditionTable = _demoCampaign || _gameData is null ? null : BattleConditionOptions.FromGameData(_gameData);
         sim.BattleTypes = _demoCampaign || _gameData is null ? null : CampaignBattleType.FromGameData(_gameData);
         // Personalities come from the game data, so a loaded campaign takes them again.
-        if (!_demoCampaign && _gameData is not null) AiPersonality.Assign(sim.Nations, _gameData);
+        if (!_demoCampaign && _gameData is not null) sim.AssignPersonalities(_gameData);
     }
 
     private void PrepareFleets()
