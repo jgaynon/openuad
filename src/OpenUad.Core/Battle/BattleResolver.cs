@@ -77,9 +77,20 @@ public sealed class FleetEngagement
         return Result!;
     }
 
-    private void FinishIfReady()
+    /// <summary>
+    /// Leaves the battle for <paramref name="side"/> when it may (<see cref="BattleSimulation.CanLeave"/>): the battle ends
+    /// where it stands and is decided by the harm each side has taken. False, changing nothing, when it may not.
+    /// </summary>
+    public bool Leave(int side)
     {
-        if (Simulation.Winner is null && Simulation.Time < _maxSeconds) return;
+        if (Result is not null || !Simulation.CanLeave(side)) return false;
+        FinishIfReady(force: true);
+        return true;
+    }
+
+    private void FinishIfReady(bool force = false)
+    {
+        if (!force && Simulation.Winner is null && Simulation.Time < _maxSeconds) return;
 
         var outcomes = Simulation.Ships.Select((ship, index) => new ShipBattleResult(
             Fleet[index].Name, ship.Spec.Side, ship.IsSunk, ship.SinkReason, ship.SunkAt,

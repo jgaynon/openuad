@@ -33,7 +33,7 @@ public sealed partial class BattleView : HSplitContainer
     private OptionButton _first = null!, _second = null!, _speed = null!, _follow = null!;
     private SpinBox _range = null!, _seed = null!;
     private Control _skirmishSetup = null!;
-    private Button _start = null!, _pause = null!, _resolve = null!, _returnToFleet = null!;
+    private Button _start = null!, _pause = null!, _resolve = null!, _leave = null!, _returnToFleet = null!;
     private RichTextLabel _status = null!, _log = null!;
     private SectionMap _sectionMap = null!;
     private GunCards _gunCards = null!;
@@ -182,6 +182,22 @@ public sealed partial class BattleView : HSplitContainer
                     (ship.ManualHelm, ship.HoldFire, ship.HoldTorpedoes, ship.OrderedTarget) = (false, false, false, null);
         };
         left.AddChild(_resolve);
+        // As in the original, the player may leave once no enemy in sight is within reach of their guns, after half an hour.
+        _leave = new Button { Text = "Leave battle", Visible = false, Disabled = true, TooltipText = "Available after 30 minutes when no enemy in sight is within gun range" };
+        _leave.Pressed += () =>
+        {
+            if (_fleetBattle is not { } encounter || !encounter.Leave(0))
+            {
+                UpdateStatus();
+                return;
+            }
+            _resolving = false;
+            _resolve.Disabled = true;
+            _leave.Disabled = true;
+            _returnToFleet.Disabled = false;
+            UpdateStatus();
+        };
+        left.AddChild(_leave);
         _returnToFleet = new Button { Text = "Return to fleet", Visible = false, Disabled = true };
         _returnToFleet.Pressed += () =>
         {
@@ -390,6 +406,8 @@ public sealed partial class BattleView : HSplitContainer
         _start.Hide();
         _resolve.Show();
         _resolve.Disabled = false;
+        _leave.Show();
+        _leave.Disabled = true;
         _returnToFleet.Show();
         _returnToFleet.Disabled = true;
         _pause.SetPressedNoSignal(false);
@@ -430,6 +448,7 @@ public sealed partial class BattleView : HSplitContainer
         _skirmishSetup.Show();
         _start.Show();
         _resolve.Hide();
+        _leave.Hide();
         _returnToFleet.Hide();
         SetSkirmishFollowChoices();
         UpdateStatus();
@@ -573,6 +592,8 @@ public sealed partial class BattleView : HSplitContainer
         }
         bool settled = _resolving || _fleetBattle?.Result is not null || (_fleetBattle is null && _sim.Winner is not null);
         DrawBattle(settled ? 1f : _pending / BattleSimulation.TickSeconds);
+        // Resolve can run minutes of battle a frame, so the leave rule is checked every frame, not with the status text.
+        RefreshLeave();
         _statusAge += delta;
         if (_statusAge > 0.25)
         {
@@ -1223,9 +1244,13 @@ public sealed partial class BattleView : HSplitContainer
         _targetOrder.Select(Math.Max(0, chosen));
     }
 
+    private void RefreshLeave() =>
+        _leave.Disabled = _fleetBattle is not { Result: null } open || !open.Simulation.CanLeave(0);
+
     private void UpdateStatus()
     {
         SyncOrders();
+        RefreshLeave();
         var mapped = Commanded() ?? _sim?.Ships.FirstOrDefault(s => s.Spec.Side == 0);
         _sectionMap.Show(mapped, _ships.FirstOrDefault(v => v.Ship == mapped)?.Profile);
         _gunCards.Ship = Commanded();

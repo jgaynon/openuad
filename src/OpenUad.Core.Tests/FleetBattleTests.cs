@@ -21,6 +21,7 @@ internal static class FleetBattleTests
         yield return ("A strong fleet beats a weak one", Lopsided);
         yield return ("No battle without ships on both sides", NoFleets);
         yield return ("Ships burn fuel in battle by throttle and size, and the campaign keeps what is left", BattleFuel);
+        yield return ("A side may leave once no enemy in sight is within its guns' reach, after half an hour", LeaveBattle);
     }
 
     internal static BattleRules Rules() => new(
@@ -233,6 +234,49 @@ internal static class FleetBattleTests
             "the time limit freezes the result and simulation");
         Assert(campaign.CompleteFleetBattle(next) is not null && !campaign.HasPendingFleetBattle,
             "a timed-out battle can be collected");
+    }
+
+    private static void LeaveBattle()
+    {
+        FleetEngagement Quiet(float range)
+        {
+            var engagement = BattleResolver.Start(Rules(), new[] { Ship("A", 0, 12f, 1f, 2f) }, new[] { Ship("B", 1, 12f, 1f, 2f) }, range, 7ul);
+            engagement.Simulation.AutoOrders = false;
+            foreach (var ship in engagement.Simulation.Ships) (ship.HoldFire, ship.HoldTorpedoes, ship.OrderedSpeedKnots, ship.SpeedKnots) = (true, true, 0f, 0f);
+            return engagement;
+        }
+        var apart = Quiet(60000f);
+        var (a, b) = (apart.Simulation.Ships[0], apart.Simulation.Ships[1]);
+        Assert(BattleSimulation.Distance(a, b) > a.GunRangeMeters && b.Spotted, "fixture: the enemy is in sight but beyond gun range");
+        while (apart.Simulation.Time < BattleSimulation.LeaveAfterSeconds - 1f) apart.Step();
+        Assert(!apart.Simulation.CanLeave(0) && !apart.Leave(0) && apart.Result is null, "no one leaves in the first half hour");
+        while (apart.Simulation.Time < BattleSimulation.LeaveAfterSeconds) apart.Step();
+        Assert(!apart.Simulation.CanLeave(2) && !apart.Leave(2) && apart.Result is null, "a side with no ships cannot leave");
+        a.Sections[0].AddDamage(1000f);
+        float leftAt = apart.Simulation.Time;
+        Assert(apart.Simulation.CanLeave(0) && apart.Leave(0), "after half an hour with the enemy out of reach the side may leave");
+        Assert(apart.Result is { Winner: 1 } && apart.Result.Duration == leftAt && !apart.Leave(0) && !apart.Leave(1),
+            "leaving ends the battle where it stands, decided by harm taken (the leaver's, here: the enemy wins)");
+
+        var close = Quiet(8000f);
+        var (c, d) = (close.Simulation.Ships[0], close.Simulation.Ships[1]);
+        Assert(BattleSimulation.Distance(c, d) <= c.GunRangeMeters, "fixture: the enemy is within gun range");
+        while (close.Simulation.Time < BattleSimulation.LeaveAfterSeconds) close.Step();
+        Assert(!close.Simulation.CanLeave(0) && !close.Leave(0) && close.Result is null, "an enemy in sight and in reach keeps the side in the battle");
+        Assert(!close.Simulation.CanLeave(1), "nor may the enemy, who sees and reaches the side");
+        d.Spotted = false;
+        Assert(close.Simulation.CanLeave(0) && !close.Simulation.CanLeave(1), "an enemy within reach but out of sight does not");
+        c.Spotted = false;
+        Assert(close.Simulation.CanLeave(1), "and the enemy may leave once the side is out of its sight");
+        c.Spotted = true;
+        d.Spotted = true;
+        foreach (var gun in c.Guns) gun.Ammo = 0;
+        (d.X, d.Z) = (c.X, c.Z);
+        Assert(close.Simulation.CanLeave(0), "a ship with no usable gun reaches nothing, even alongside");
+        foreach (var gun in c.Guns) gun.Ammo = 10;
+        Assert(!close.Simulation.CanLeave(0), "fixture: with ammunition the enemy alongside is in reach");
+        d.SinkReason = "test";
+        Assert(close.Simulation.CanLeave(0), "nor does a sunk one");
     }
 
     private static void BattleFuel()

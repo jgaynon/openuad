@@ -70,16 +70,17 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 455fff6 | Ships get a cruising speed from their best cruising technology and cruise-speed stat effect (0.3 to 0.9 of top speed); at or below it battle fuel burns at the original's square-root rate, and the hit-chance cruise factor uses it instead of a fixed share. Loaded campaigns rework it |
 | a04716d | Ships turn by the original's model: a turn rate falling with size and raised by turning technology and stats, a rudder that asks for less as the heading closes, a turn that builds at the ship's turn change, and a turn scaled by speed for size. Checked against a capture's opening turn |
 
+| (this commit) | A **Leave battle** button lets the player leave a campaign battle after 30 minutes when no enemy afloat that they can see is within gun range of one of their ships (ships with no usable gun reach nothing); the battle ends where it stands and is decided by harm taken |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 178 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 179 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 187 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 188 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -92,6 +93,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-leave.png`: the Leave battle button in a campaign battle.
 - `battle-turning.png`: divisions forming line abreast under the new turning model.
 - `battle-damage-profile.png`: the damage map on the ship's own side profile and plan.
 - `battle-speed-curve.png`: a campaign battle with ships moving along the speed curve.
@@ -143,4 +145,4 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 1. Acceleration and deceleration (traced in the research repo, battle formulas §16): the technology and stat plumbing is now in place (cruising speed and turning use it). It needs a decision about the original's wave term, which follows wall-clock time.
 2. Module damage: the original damages modules (rudder, engines and others) in hit sections, and a damaged rudder makes turns build five times slower. OpenUAD only models the conning tower and fire control.
-3. The leave-battle rule: the original lets the player leave once no living enemy is both visible and in gun range, after 30 minutes unless the player has already won (partly read; battle formulas §15). OpenUAD ends a battle after a stalemate instead.
+3. The computer's side-wide retreat: it compares fleet strength estimates and AI personality values that are not yet recovered (see Blockers).

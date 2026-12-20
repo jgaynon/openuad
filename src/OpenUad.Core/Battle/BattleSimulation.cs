@@ -522,6 +522,18 @@ public sealed class BattleSimulation
         ship.AimProgress = 0f;
     }
 
+    /// <summary>How long a battle runs before a side may leave it, in seconds.</summary>
+    public const float LeaveAfterSeconds = 1800f;
+
+    /// <summary>
+    /// Whether <paramref name="side"/> may leave the battle: half an hour has passed, and no enemy afloat is both in its
+    /// sight and within reach of a gun on one of its ships afloat.
+    /// </summary>
+    public bool CanLeave(int side) =>
+        Winner is null && Time >= LeaveAfterSeconds && _ships.Any(own => own.Spec.Side == side) &&
+        !_ships.Any(enemy => enemy.Spec.Side != side && !enemy.IsSunk && enemy.Spotted &&
+            _ships.Any(own => own.Spec.Side == side && !own.IsSunk && own.GunRangeMeters > 0f && Distance(own, enemy) <= own.GunRangeMeters));
+
     public static float Distance(BattleShip a, BattleShip b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z));
 
     /// <summary>Closes to a good fighting range, then keeps the target abeam so every turret bears.</summary>
