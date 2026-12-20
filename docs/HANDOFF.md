@@ -68,6 +68,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | e758b6d | Ships and torpedoes move along the battle speed curve (`speed_threshold_n`, `speed_mult_n`), as the original's do: about twice their rated speed with the game's values. Guns and torpedoes aim at the moving speed, fuel throttle is rated over moving top speed, and capture replays convert recorded speeds back. With local captures the Repulse replay comparison, which failed before, now passes |
 | 7e5b9cb | The damage map draws each ship's sections on its own outline, measured from its meshes: the side profile with superstructure above the waterline and the hull below, and its plan from above |
 | 455fff6 | Ships get a cruising speed from their best cruising technology and cruise-speed stat effect (0.3 to 0.9 of top speed); at or below it battle fuel burns at the original's square-root rate, and the hit-chance cruise factor uses it instead of a fixed share. Loaded campaigns rework it |
+| (this commit) | Ships turn by the original's model: a turn rate falling with size and raised by turning technology and stats, a rudder that asks for less as the heading closes, a turn that builds at the ship's turn change, and a turn scaled by speed for size. Checked against a capture's opening turn |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -75,10 +76,10 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 177 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 178 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 186 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 187 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -91,6 +92,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `battle-turning.png`: divisions forming line abreast under the new turning model.
 - `battle-damage-profile.png`: the damage map on the ship's own side profile and plan.
 - `battle-speed-curve.png`: a campaign battle with ships moving along the speed curve.
 - `division-retreat.png`: a division retreating from the start of a campaign battle.
@@ -102,6 +104,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Decisions
 
+- Test hulls carry a turning value of 2.5 (real hulls measure 1.2 to 7.7); a separate test keeps neutral turning and gives it longer to close on station. The manual-helm test allows the slow final approach the original's rudder gives.
 - Ships keep their rated speed for turning, acceleration and hit chance; only motion and aiming use the moving speed, as the original converts back for those. A curve pair with a non-positive multiplier is ignored so the curve can always be undone.
 - Radar has no detection effect. The evidence shows it only drives the UI radar ring and campaign mission weighting.
 - Starting squadrons fall back to any nation's hull when a nation has none of a type. This was kept deliberately.
@@ -138,6 +141,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Carry the remaining technology "add" multipliers and stat effects into battle (cruising speed now does it for one rule). Next come acceleration and deceleration, and turning (`turning`, `turning_change`, `rotation_speed` and related), both traced in the research repo's battle formulas §16. The turning step still needs its wanted-turn scaling read, and acceleration needs a decision about the original's wave term, which follows wall-clock time.
+1. Acceleration and deceleration (traced in the research repo, battle formulas §16): the technology and stat plumbing is now in place (cruising speed and turning use it). It needs a decision about the original's wave term, which follows wall-clock time.
 2. Module damage: the original damages modules (rudder, engines and others) in hit sections, and a damaged rudder makes turns build five times slower. OpenUAD only models the conning tower and fire control.
 3. The leave-battle rule: the original lets the player leave once no living enemy is both visible and in gun range, after 30 minutes unless the player has already won (partly read; battle formulas §15). OpenUAD ends a battle after a stalemate instead.

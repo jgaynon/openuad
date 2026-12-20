@@ -138,10 +138,14 @@ public static class OutfittedDesign
     {
         var parts = new List<IReadOnlyDictionary<string, float>>(ship.Fittings.Count + 1) { ship.Hull.Stats };
         foreach (var fitting in ship.Fittings) parts.Add(fitting.Part.Stats);
+        float StatEffect(string effect) => stats.Effect(effect, stat => stats.Total(stat, parts, design.Tech.StatPercents), HullShape.Neutral(ship.Hull));
         spec = spec with
         {
             CruiseSpeedKnots = BattleShipSpec.CruiseKnots(spec.MaxSpeedKnots, design.Tech.Maxima.GetValueOrDefault("cruising_speed"),
-                stats.Effect("cruise_speed_stat", stat => stats.Total(stat, parts, design.Tech.StatPercents), HullShape.Neutral(ship.Hull))),
+                StatEffect("cruise_speed_stat")),
+            TurningMod = design.Tech.Add("turning") * StatEffect("rotation_speed"),
+            RudderMod = design.Tech.Add("rudder_max"),
+            TurnChangeMod = design.Tech.Add("turning_change") * StatEffect("rotation_speed_change"),
         };
         if (!stats.Has("vis")) return spec;
         return spec with

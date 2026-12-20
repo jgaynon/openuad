@@ -64,6 +64,8 @@ internal static class ShipAssemblyTests
             True(spec.CruiseSpeedKnots >= 0.3f * spec.MaxSpeedKnots - 1e-3f && spec.CruiseSpeedKnots <= 0.9f * spec.MaxSpeedKnots + 1e-3f,
                 $"{hull.Name}: cruising speed {spec.CruiseSpeedKnots} kn lies outside 0.3..0.9 of {spec.MaxSpeedKnots} kn");
             True(campaignSpec.CruiseSpeedKnots == spec.CruiseSpeedKnots, $"{hull.Name}: a battle spec built with the stat table carries the cruising speed");
+            True(spec.TurningMod > 0.2f && spec.TurningMod < 20f && spec.TurnChangeMod > 0.1f && spec.TurnChangeMod < 20f && spec.RudderMod > 0f,
+                $"{hull.Name}: turning {spec.TurningMod}, turn change {spec.TurnChangeMod} and rudder {spec.RudderMod} are implausible");
             seen[hull.Name] = spec;
         }
         // Controlled tables: technology's best cruising percentage times the stat effect, and no visibility stat at all.
@@ -78,11 +80,18 @@ internal static class ShipAssemblyTests
             { new ShipStatDefinition("no_part_has_this", "sum", new[] { new ShipStatEffect("cruise_speed_stat", 10f, 50f) }) }));
         True(Math.Abs(boosted.CruiseSpeedKnots - 0.66f * bare.MaxSpeedKnots) < 1e-3f,
             $"a +10% cruise speed stat effect lifts it to 0.66 of top speed ({boosted.CruiseSpeedKnots} kn)");
+        var turnTech = sampleDesign with { Tech = sampleDesign.Tech with { Effects = new Dictionary<string, float> { ["turning"] = 50f, ["rudder_max"] = 20f, ["turning_change"] = 10f } } };
+        var turning = OutfittedDesign.WithDetection(bare, sample, turnTech, new ShipStatTable(new[]
+        {
+            new ShipStatDefinition("no_part_has_this", "sum", new[] { new ShipStatEffect("rotation_speed", 100f, 0f), new ShipStatEffect("rotation_speed_change", -50f, 0f) }),
+        }));
+        True(Math.Abs(turning.TurningMod - 1.5f * 2f) < 1e-4f && Math.Abs(turning.RudderMod - 1.2f) < 1e-4f && Math.Abs(turning.TurnChangeMod - 1.1f * 0.5f) < 1e-4f,
+            $"turning takes technology's add multipliers times the stat effects: {turning.TurningMod}, {turning.RudderMod}, {turning.TurnChangeMod}");
 
         // A battleship stands out further than a destroyer.
         True(seen["bb_7_bismarck"].VisibilityMeters > seen["dd_4_japan"].VisibilityMeters,
             $"battleship visibility {seen["bb_7_bismarck"].VisibilityMeters} m should exceed destroyer {seen["dd_4_japan"].VisibilityMeters} m");
-        Console.WriteLine(string.Join(", ", seen.Select(p => $"{p.Key} vis {p.Value.VisibilityMeters:F0} spot {p.Value.SpottingMeters:F0}")));
+        Console.WriteLine(string.Join(", ", seen.Select(p => $"{p.Key} vis {p.Value.VisibilityMeters:F0} spot {p.Value.SpottingMeters:F0} turn {p.Value.TurningMod:F2}/{p.Value.TurnChangeMod:F2}")));
     }
 
     private static float Tonnage(PartSpec hull) => (hull.TonnageMin + hull.TonnageMax) * 0.5f;

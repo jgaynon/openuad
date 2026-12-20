@@ -911,6 +911,36 @@ public sealed class BattleSimulation
         }
     }
 
+    private static float SizeRatio(BattleShip ship) => (ship.Spec.Tonnage + 5000f) / 25000f;
+
+    /// <summary>The fastest the ship turns, in degrees per second: smaller for bigger ships, raised by technology and stats.</summary>
+    internal float TurnRateLimit(BattleShip ship)
+    {
+        float rate = _rules.Param("rotation_speed_mod", 1f) * MathF.Pow(SizeRatio(ship), -0.63f) * Positive(ship.Spec.TurningMod);
+        return float.IsFinite(rate) && rate > 0f ? rate : 0f;
+    }
+
+    // A modifier that cannot be used (not a number, or not positive) counts as no turning at all.
+    private static float Positive(float mod) => float.IsFinite(mod) && mod > 0f ? mod : 0f;
+
+    /// <summary>The turn rate the rudder asks for at a heading error, easing off as the error closes.</summary>
+    internal static float WantedTurn(BattleShip ship, float error, float rate) =>
+        Positive(ship.Spec.RudderMod) * Math.Clamp(error, -MathF.Max(0f, rate), MathF.Max(0f, rate)) * (0.05f + 0.95f * MathF.Min(MathF.Abs(error), 90f) / 90f);
+
+    /// <summary>How fast a turn builds, in degrees per second per second.</summary>
+    internal float TurnChange(BattleShip ship, float rate)
+    {
+        float size = SizeRatio(ship);
+        float baseline = 1f / (MathF.Pow(size, -0.25f) * _rules.Param("rotation_speed_change", 0.05f));
+        float drag = baseline * MathF.Sqrt(size) * (0.5f + 2f * ship.SpeedMps / 35f);
+        float steering = Positive(ship.Spec.TurnChangeMod) > 0f ? baseline / ship.Spec.TurnChangeMod : float.PositiveInfinity;
+        float change = rate / (steering + drag);
+        return float.IsFinite(change) && change > 0f ? change : 0f;
+    }
+
+    /// <summary>The share of the rudder's rate the ship turns at: full once it moves at 10.8 m/s for each unit of size ratio.</summary>
+    internal float TurnSpeedFactor(BattleShip ship) => Math.Clamp(MovingMps(ship) / (10.8033f * SizeRatio(ship)), -1f, 1f);
+
     /// <summary>How fast the ship actually moves, in m/s: its speed through the battle speed curve.</summary>
     internal float MovingMps(BattleShip ship) => _rules.MovingSpeed(ship.SpeedMps);
 
@@ -918,10 +948,12 @@ public sealed class BattleSimulation
     {
         float limit = SpeedLimitKnots(ship);
         ship.SpeedKnots = Angles.Approach(ship.SpeedKnots, Math.Clamp(ship.OrderedSpeedKnots, 0f, limit), 0.08f * TickSeconds);
-        // A turning circle of seven ship lengths at any speed, and a rudder that takes a few seconds to bite.
-        float maxRate = ship.SpeedMps / (3.5f * ship.Spec.Length) * 180f / MathF.PI;
-        float wanted = Math.Clamp(Angles.Delta(ship.OrderedHeading - ship.Heading) * 0.2f, -maxRate, maxRate);
-        ship.TurnRate = Angles.Approach(ship.TurnRate, wanted, 0.15f * TickSeconds);
+        // The rudder asks for a turn rate that grows with the heading error up to the ship's turn rate; the turn builds
+        // toward it at the ship's turn change, and the ship turns at that rate scaled by how fast it moves for its size.
+        float error = Angles.Delta(ship.OrderedHeading - ship.Heading);
+        float rate = TurnRateLimit(ship);
+        ship.AngularVelocity = Angles.Approach(ship.AngularVelocity, WantedTurn(ship, error, rate), TurnChange(ship, rate) * TickSeconds);
+        ship.TurnRate = ship.AngularVelocity * TurnSpeedFactor(ship);
         ship.Heading = Angles.Wrap360(ship.Heading + ship.TurnRate * TickSeconds);
         var (fx, fz) = Angles.Forward(ship.Heading);
         float moving = MovingMps(ship);
@@ -1525,6 +1557,7 @@ public sealed class BattleSimulation
         ship.SunkAt = Time;
         ship.SpeedKnots = 0f;
         ship.TurnRate = 0f;
+        ship.AngularVelocity = 0f;
         ship.Target = null;
         _events.Add(new BattleEvent(BattleEventKind.Sunk, Time, ship, ship.X, 0f, ship.Z));
     }
@@ -1608,7 +1641,7 @@ public sealed class BattleSimulation
         Add((ulong)_ships.Count);
         foreach (var s in _ships)
         {
-            foreach (float v in new[] { s.X, s.Z, s.Heading, s.SpeedKnots, s.TurnRate, s.AimProgress, s.OrderedHeading, s.OrderedSpeedKnots }) AddFloat(v);
+            foreach (float v in new[] { s.X, s.Z, s.Heading, s.SpeedKnots, s.TurnRate, s.AngularVelocity, s.AimProgress, s.OrderedHeading, s.OrderedSpeedKnots }) AddFloat(v);
             Add((ulong)((s.Target?.Id ?? -1) + 1));
             Add(s.ManualHelm ? 1UL : 0UL);
             Add((s.HoldFire ? 1UL : 0UL) | (s.HoldTorpedoes ? 2UL : 0UL));

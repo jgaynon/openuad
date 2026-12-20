@@ -153,6 +153,8 @@ internal static class BattleTests
         {
             Torpedoes = Array.Empty<TorpedoTubeSpec>(),
             Survivability = 0.5f,
+            // Real ships' turning technology and stats multiply their turn rate by about 2 to 7.
+            TurningMod = 2.5f,
         };
     }
 
@@ -231,6 +233,7 @@ internal static class BattleTests
         yield return ("A retreating division's leader sails directly away from the enemy it fights", TestDivisionRetreat);
         yield return ("The computer's divisions retreat once their ships are broken and flooded", TestComputerRetreat);
         yield return ("Ships and torpedoes move along the battle speed curve", TestBattleSpeedCurve);
+        yield return ("Ships turn by the original's rudder, turn rate and turn change", TestTurning);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -786,6 +789,9 @@ internal static class BattleTests
         sim.NextTick();
         Assert(a.Target == c, "The ordered target should be engaged even though another enemy is closer.");
         for (int i = 0; i < 2400; i++) sim.NextTick(); // ten minutes: a slow ship turns gently
+        // The rudder eases off as the heading closes, so a slow ship creeps the last few degrees, as in the original.
+        Assert(MathF.Abs(Angles.Delta(a.Heading - 90f)) < 10f && a.TurnRate > 0f, $"Manual helm should come round to 90 degrees, got {a.Heading}");
+        for (int i = 0; i < 4800; i++) sim.NextTick();
         Assert(MathF.Abs(Angles.Delta(a.Heading - 90f)) < 1f, $"Manual helm should hold 90 degrees, got {a.Heading}");
         Assert(MathF.Abs(a.SpeedKnots - 5f) < 0.5f, $"Manual helm should hold 5 knots, got {a.SpeedKnots}");
         // Automatic steering still runs for the other ships.
@@ -1359,6 +1365,48 @@ internal static class BattleTests
         Close(fuelSim.BattleFuelRate(full), top * 20f / 55f, msg: "full rated speed is 20/55 of the moving top speed's burn");
     }
 
+    private static void TestTurning()
+    {
+        var none = Array.Empty<BattleGunSpec>();
+        var rules = RulesWith(("rotation_speed_mod", "1.2"), ("rotation_speed_change", "0.1"));
+        var sim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var spec = Battleship("turner", 0, ShipType(), 20000f, new ArmorScheme(), none) with { TurningMod = 2f, RudderMod = 1.5f, TurnChangeMod = 1.6f };
+        var ship = sim.AddShip(spec, 0f, 0f, 0f, 20f);
+        ship.OrderedSpeedKnots = 20f;
+        sim.AddShip(Battleship("far", 1, ShipType(), 20000f, new ArmorScheme(), none), 0f, 60000f, 180f, 0f);
+        float size = 25000f / 25000f;
+        Close(sim.TurnRateLimit(ship), 1.2 * MathF.Pow(size, -0.63f) * 2f, msg: "turn rate: mod x size^-0.63 x technology and stats");
+        float baseline = 1f / (MathF.Pow(size, -0.25f) * 0.1f);
+        float drag = baseline * MathF.Sqrt(size) * (0.5f + 2f * 20f * Angles.KnotsToMps / 35f);
+        Close(sim.TurnChange(ship, sim.TurnRateLimit(ship)), sim.TurnRateLimit(ship) / (baseline / 1.6f + drag), msg: "turn change: rate over steering plus drag");
+        Close(sim.TurnSpeedFactor(ship), 20f * Angles.KnotsToMps / 10.8033f, msg: "a ship at 10.3 m/s for size ratio 1 turns at that share of its rate");
+
+        // A first tick toward a 60 degree turn: the rudder asks for 1.5 x rate x (0.05 + 0.95 x 60/90), reached at the turn change.
+        ship.OrderedHeading = 60f;
+        float change = sim.TurnChange(ship, sim.TurnRateLimit(ship));
+        sim.NextTick();
+        float wanted = BattleSimulation.WantedTurn(ship, 60f, sim.TurnRateLimit(ship));
+        Close(wanted, 1.5f * sim.TurnRateLimit(ship) * (0.05f + 0.95f * 60f / 90f), msg: "the rudder asks for its multiplier x rate x (0.05 + 0.95 x 60/90)");
+        Close(BattleSimulation.WantedTurn(ship, -0.5f, 2f), 1.5f * -0.5f * (0.05f + 0.95f * 0.5f / 90f), msg: "a small error asks for a turn in proportion");
+        Close(ship.AngularVelocity, MathF.Min(wanted, change * BattleSimulation.TickSeconds), msg: "the turn builds at the turn change");
+        Close(ship.TurnRate, ship.AngularVelocity * sim.TurnSpeedFactor(ship), msg: "the ship turns at the rudder's rate times its speed share");
+        for (int i = 0; i < 4 * 600; i++) sim.NextTick();
+        Assert(MathF.Abs(Angles.Delta(ship.Heading - 60f)) < 1f, $"ten minutes on, the ship has come round, at {ship.Heading:F1}");
+        var heavy = sim.AddShip(spec with { Name = "heavy", Tonnage = 70000f }, 2000f, 0f, 0f, 20f);
+        Close(sim.TurnRateLimit(heavy), 1.2 * MathF.Pow(3f, -0.63f) * 2f, msg: "size ratio 3 cuts the rate to 3^-0.63");
+        var odd = sim.AddShip(spec with { Name = "odd", RudderMod = float.NaN, TurningMod = -1f }, 4000f, 0f, 0f, 20f);
+        odd.OrderedHeading = 90f;
+        var reversed = new BattleSimulation(RulesWith(("rotation_speed_mod", "-1")), 1ul) { AutoOrders = false };
+        var backwards = reversed.AddShip(spec, 0f, 0f, 0f, 20f);
+        backwards.OrderedHeading = 90f;
+        reversed.AddShip(Battleship("far", 1, ShipType(), 20000f, new ArmorScheme(), none), 0f, 60000f, 180f, 0f);
+        for (int i = 0; i < 40; i++) { sim.NextTick(); reversed.NextTick(); }
+        Assert(odd.Heading == 0f && float.IsFinite(odd.X) && backwards.Heading == 0f && float.IsFinite(backwards.Z),
+            "unusable turning values or a negative rate setting leave the ship holding its course");
+        Assert(sim.TurnRateLimit(heavy) < sim.TurnRateLimit(ship) && sim.TurnSpeedFactor(heavy) < sim.TurnSpeedFactor(ship),
+            "a heavier ship turns more slowly and needs more speed to turn at its full rate");
+    }
+
     private static void TestComputerRetreat()
     {
         var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
@@ -1849,6 +1897,18 @@ internal static class BattleTests
         Assert(Off() < near, $"the follower closes on its station behind a stopped leader ({Off():0} m off)");
         while (sim.Time < 2400f) { sim.NextTick(); Assert(Off() < near, $"the follower stays near its station ({Off():0} m off at {sim.Time:0} s)"); }
         Assert(follower.SpeedKnots < 0.5f, "and stops there rather than circling");
+
+        // With no turning technology or stats a ship turns about a third as fast; it still closes, given longer.
+        var plain = new BattleSimulation(Rules(), 4ul);
+        var plainLeader = plain.AddShip(SmokeShip("L", 0, false) with { Guns = armed, TurningMod = 1f }, 0f, 0f, 0f, 0f);
+        var plainFollower = plain.AddShip(SmokeShip("M", 0, false) with { Guns = armed, TurningMod = 1f }, 3000f, -gap, 0f, 0f);
+        plain.AddShip(SmokeShip("F", 1, false) with { Guns = armed, TurningMod = 1f }, 0f, 90000f, 180f, 0f);
+        foreach (var x in plain.Ships) x.HoldFire = true;
+        plainLeader.ManualHelm = true;
+        plainLeader.OrderedSpeedKnots = 0f;
+        while (plain.Time < 2400f) plain.NextTick();
+        float plainOff = MathF.Sqrt(plainFollower.X * plainFollower.X + (plainFollower.Z + gap) * (plainFollower.Z + gap));
+        Assert(plainOff < near, $"a follower with neutral turning closes on its station within forty minutes ({plainOff:0} m off)");
 
         // Starting well ahead of its station, it turns back to it.
         var ahead = new BattleSimulation(Rules(), 4ul);

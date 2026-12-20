@@ -80,6 +80,12 @@ public sealed record BattleShipSpec(
     public float SmokeDurationMod { get; init; } = 1f;
     /// <summary>Technology's multiplier on how long the side waits after this ship's smoke screen before laying another.</summary>
     public float SmokeCooldownMod { get; init; } = 1f;
+    /// <summary>Technology's <c>turning</c> "add" multiplier times the <c>rotation_speed</c> stat effect: scales the turn rate.</summary>
+    public float TurningMod { get; init; } = 1f;
+    /// <summary>Technology's <c>rudder_max</c> "add" multiplier: scales the rate the rudder asks for.</summary>
+    public float RudderMod { get; init; } = 1f;
+    /// <summary>Technology's <c>turning_change</c> "add" multiplier times the <c>rotation_speed_change</c> stat effect: how fast a turn builds.</summary>
+    public float TurnChangeMod { get; init; } = 1f;
     /// <summary>Cruising speed in knots. Zero (unknown) uses the simulation's standard fraction of top speed.</summary>
     public float CruiseSpeedKnots { get; init; }
 
@@ -222,6 +228,8 @@ public sealed class BattleShip
     public float SpeedKnots { get; internal set; }
     /// <summary>Degrees per second, positive to starboard.</summary>
     public float TurnRate { get; internal set; }
+    /// <summary>The rudder's angular velocity in degrees per second, before it is scaled by how fast the ship moves.</summary>
+    internal float AngularVelocity { get; set; }
     public bool ConningTowerDamaged { get; set; }
     public bool FireControlDamaged { get; set; }
     /// <summary>Temporary fractional aiming penalty from recent salvos.</summary>
