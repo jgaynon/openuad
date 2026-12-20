@@ -83,7 +83,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 59a814f | Name plate status icons: a red rudder wheel, a flame and waves over the bars while the rudder is jammed, a section burns or a section floods, left-aligned as in the original (drawn in code, no assets) |
 | f63f18b | Whitecaps on the battle sea: wind-aligned foam streaks where the longer waves' crests meet, none on a calm sea, scattered in a moderate one and widespread in heavy weather; foam finer than a pixel fades to a faint sheen |
 | 6544540 | Campaign battle types: each wartime meeting draws a battle or ambush type from `battleTypeEx` by weight (up to 60 draws, as in the original), which decides each side's ship types and counts and the starting range; a meeting no type fits is not fought. Fleets now start exactly the given range apart (they started range × √2 apart on a diagonal) |
-| (this commit) | Constructor basin: the shipyard water is sheltered (low ripples, no whitecaps), and the quays gain a stone coping, paving joints, rail tracks and storage tanks |
+| 61094a4 | Constructor basin: the shipyard water is sheltered (low ripples, no whitecaps), and the quays gain a stone coping, paving joints, rail tracks and storage tanks |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
