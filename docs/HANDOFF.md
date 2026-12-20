@@ -199,12 +199,13 @@ Design parity against 400 imported China designs (ours / original, by material w
 - Ammunition replenishment: not needed for save parity. Vanilla saves store no per-ship ammunition (0 of 4,114 ship rows in three saves), so a loaded vanilla campaign starts every battle with full magazines, as OpenUAD does. The runtime refill rule is recorded in the audit.
 - The sea in rolled weather: the original's wave scale is weather-preset asset data per weather type and time of day (battle formulas §19), not code, so OpenUAD keeps its own rule (the sea follows the wind class).
 - Starting fleets: vanilla has no historical table. It simulates `fleet_generation_years` of AI shipbuilding before turn 0 (battle formulas §21), which needs an AI ship designer and per-personality build ratios that OpenUAD lacks. Every side still starts with six of the earliest hulls.
+- Gun aim model: partly traced (§22). The original keeps aim per gun group, ranges by the guns table's `aimProgress` per salvo scaled by distance, then runs a locked phase on a scale up to 100,000 with decay and bearing and range penalties. A trial of the ranging rule alone moved two of the three tracked capture replays further from the captures (Repulse hits 154 to 311 against 101 recorded) and flipped the Repulse duel, so it was not landed. The locked phase and how hit chance reads it are needed first.
 - Convoy battles: their objectives work, but OpenUAD has no transport ships, so a convoy fleet holds only warships.
 - Imported ships whose design inputs were not saved have no complement, so their crew share is not applied. Ships OpenUAD builds itself always sail fully manned (they have no saved crew share).
 - Route recalculation needs the original's navigation mesh, which is not imported; saved routes are followed as they are.
 
 ## Recommended next three tasks
 
-1. Gun aim model: replace OpenUAD's per-ship ranging increment with the original's per-gun-group, per-salvo accumulator (§22: aim speed, `aim` technology and stat, close and far modifiers), keeping the crew factor.
-2. Per-station crew: split the crew pool into the four stations, with hits spread by each section's station weights and the stations' damage multipliers (§11), so station penalties follow where a ship is hit.
+1. Gun aim model: trace the hit-chance side of aim (the hidden `Lerp` arguments in the research repo's battle formulas §22) and the locked phase's progress update, then land per-group ranging and the locked phase together. Ranging alone, tried and shelved, made the capture replays worse.
+2. Per-station crew: give battle specs each station's crew (the hull, towers and funnels for control; guns with their barbettes; torpedoes) and spread hits by each section's station weights (§11). First trace whether the stations add up to the total crew.
 3. Convoy battles: add transport ships to convoy fleets so convoy objectives protect real cargo.
