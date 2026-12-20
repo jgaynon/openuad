@@ -48,6 +48,10 @@ public sealed partial class ShipStatTable
 
     public bool Has(string stat) => _stats.ContainsKey(stat);
 
+    /// <summary>The effects a stat drives; empty for an unknown stat.</summary>
+    public IReadOnlyList<ShipStatEffect> EffectsOf(string stat) =>
+        _stats.TryGetValue(stat, out var definition) ? definition.Effects : Array.Empty<ShipStatEffect>();
+
     /// <summary>
     /// The ship's total for a stat over its parts: the largest value for a "max" stat, otherwise the sum. With
     /// <paramref name="techPercent"/>, technology then adds its percentage of that total for each stat it names.
@@ -75,6 +79,16 @@ public sealed partial class ShipStatTable
         return total;
     }
 
+    /// <summary>One stat's factor on an effect for a total, clamped to 0..200 and mapped from 0..100 onto its percentages.</summary>
+    public static float Factor(ShipStatEffect effect, float total) =>
+        FactorAt(effect, Math.Clamp(total, 0f, 200f) / 100f);
+
+    private static float FactorAt(ShipStatEffect effect, float fraction)
+    {
+        float percent = Math.Clamp(effect.AtZero + (effect.AtHundred - effect.AtZero) * fraction, -99.99f, 3000f);
+        return 1f + percent / 100f;
+    }
+
     /// <summary>
     /// The multiplier for an effect: each stat that drives it maps its total from 0..100 onto the effect's two
     /// percentages (the total clamped to 0..200 first), and the resulting factors multiply. 1 when nothing drives it.
@@ -98,9 +112,7 @@ public sealed partial class ShipStatTable
             foreach (var e in stat.Effects)
             {
                 if (e.Effect != effect) continue;
-                float fraction = position ?? Math.Clamp(total(stat.Name), 0f, 200f) / 100f;
-                float percent = Math.Clamp(e.AtZero + (e.AtHundred - e.AtZero) * fraction, -99.99f, 3000f);
-                product *= 1f + percent / 100f;
+                product *= position is float p ? FactorAt(e, p) : Factor(e, total(stat.Name));
             }
         }
         return product;

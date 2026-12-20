@@ -95,16 +95,18 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 7062293 | Battle experience: after a campaign battle each surviving crew gains training for the damage it did to enemies and loses it for damage taken and crew lost, within the battle limits (half in the limited role). Ships are credited with every hit's damage, turrets and magazine detonations included. OpenUAD-built ships now keep their training beside their spec (`FleetShip.CrewTraining`), which fixes a crash in the next tactical battle after monthly training replaced a spec |
 | 9e1dc50 | Imported crews in battle: an imported ship whose design the evaluator can price now carries its design's complement, so it takes casualties, can surrender and learns less for crew lost, as built ships do |
 | 55b1407 | Crew aboard: imported ships fight with their saved share of crew and keep what is left; ships in port below `min_crew_threshold` are laid up short of crew, ships at sea keep sailing but are not sent to battle, and each month ships in port, under repair or laid up are refilled from the crew pool with its training |
+| 1d208fe | Replenishment keeps the game's rounded crew share, so a fractional shortfall costs one more man the next month |
+| (this commit) | Damage control: pumps and fire fighting take technology and the `pump` and `fire_stop` stat effects, and campaign crews scale the damage-control stat (`fire_ex`) by their skill, which rescales pumps, fire fighting and module repair |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 199 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 200 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 208 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 209 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
@@ -195,5 +197,5 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Recommended next three tasks
 
 1. Battle objectives: trace `CheckKill`, `CheckProtect` and `CheckSinkTonnage` (§23), then end typed battles when a side meets its objectives.
-2. Crew damage control: add the `fire_ex` stat (pumps, fire fighting, module repair) and scale it by the crew's damage-control level (§22).
-3. Crew aiming: apply the crews' aiming skill to torpedo accuracy, as vanilla does (§22).
+2. Torpedo aiming: trace the launch threshold of the per-tube aim accumulator (§22), add it to OpenUAD's torpedo launches, then apply the crews' aiming skill to it.
+3. Crew training technology: apply the `training_efficiency` and `max_crew_training` technology effects to monthly training (§22).

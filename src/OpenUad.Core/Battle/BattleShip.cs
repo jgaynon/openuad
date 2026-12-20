@@ -100,6 +100,20 @@ public sealed record BattleShipSpec(
     public float EngineSlowdownMod { get; init; } = 1f;
     /// <summary>Technology's <c>module_repair</c> "add" multiplier times the <c>module_repair</c> stat effect: scales module repairs.</summary>
     public float ModuleRepairMod { get; init; } = 1f;
+    /// <summary>Technology's <c>pump</c> "add" multiplier times the <c>pump</c> stat effect: scales how fast water is pumped out.</summary>
+    public float PumpMod { get; init; } = 1f;
+    /// <summary>Technology's <c>fire_stop</c> "add" multiplier times the <c>fire_stop</c> stat effect: scales the chance a fire goes out.</summary>
+    public float FireStopMod { get; init; } = 1f;
+    /// <summary>
+    /// The ship's damage-control stat total (<c>fire_ex</c>) and the effects it drives. Crews scale this total by their
+    /// damage-control skill, which rescales <see cref="PumpMod"/>, <see cref="FireStopMod"/> and <see cref="ModuleRepairMod"/>.
+    /// </summary>
+    public float DamageControlTotal { get; init; }
+    /// <summary>The damage-control skill the mods above already include (1 for a design's own values).</summary>
+    public float DamageControlSkill { get; init; } = 1f;
+    /// <summary>The stat a crew's damage-control skill scales.</summary>
+    public const string DamageControlStat = "fire_ex";
+    public IReadOnlyList<ShipStatEffect> DamageControlEffects { get; init; } = Array.Empty<ShipStatEffect>();
     /// <summary>Technology's <c>module_repair_engine</c> "add" multiplier: scales engine repairs further.</summary>
     public float EngineRepairMod { get; init; } = 1f;
     /// <summary>The <c>structure_slowdown</c> stat effect: scales how much structure damage slows the ship.</summary>

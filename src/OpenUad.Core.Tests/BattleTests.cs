@@ -190,6 +190,66 @@ internal static class BattleTests
         Assert(a.CrewLost + b.CrewLost > 0f && a.CrewLost == 900f - a.Crew && b.CrewLost == 900f - b.Crew, "crew losses are counted");
     }
 
+    private static void TestCrewDamageControl()
+    {
+        static bool Near(float a, float b) => MathF.Abs(a - b) < 1e-4f;
+        // Invented effects: the damage-control stat drives pumps, fire fighting and repairs, and something else.
+        var effects = new[]
+        {
+            new ShipStatEffect("pump", 0f, 100f), new ShipStatEffect("fire_stop", 0f, 200f),
+            new ShipStatEffect("module_repair", 50f, 50f), new ShipStatEffect("smoke", 0f, 100f),
+        };
+        var spec = SimShip("a", 0) with
+        {
+            DamageControlTotal = 50f, DamageControlEffects = effects, PumpMod = 3f, FireStopMod = 1.5f, ModuleRepairMod = 2f,
+        };
+        var halved = BattleSimulation.WithDamageControl(spec, 0.5f);
+        Assert(Near(halved.PumpMod, 3f * 1.25f / 1.5f) && Near(halved.FireStopMod, 1.5f * 1.5f / 2f) && Near(halved.ModuleRepairMod, 2f),
+            $"a crew's skill scales the stat total, and each effect takes the scaled factor: {halved.PumpMod} {halved.FireStopMod} {halved.ModuleRepairMod}");
+        var doubled = BattleSimulation.WithDamageControl(spec with { DamageControlTotal = 150f }, 2f);
+        Assert(Near(doubled.PumpMod, 3f * 3f / 2.5f), $"the scaled total is clamped to 200: {doubled.PumpMod}");
+        Assert(halved.DamageControlSkill == 0.5f && Near(BattleSimulation.WithDamageControl(halved, 0.5f).PumpMod, halved.PumpMod) &&
+            Near(BattleSimulation.WithDamageControl(halved, 1f).PumpMod, 3f) && Near(BattleSimulation.WithDamageControl(halved, 2f).PumpMod,
+                BattleSimulation.WithDamageControl(spec, 2f).PumpMod),
+            "a spec that carries a skill is rescaled from it, not compounded");
+        Assert(BattleSimulation.WithDamageControl(spec, 1f) == spec && BattleSimulation.WithDamageControl(spec, float.NaN) == spec &&
+            BattleSimulation.WithDamageControl(spec with { DamageControlEffects = Array.Empty<ShipStatEffect>() }, 0.5f).PumpMod == 3f,
+            "a neutral skill, or a ship without the stat, is unchanged");
+
+        var levels = new[] { new CrewTrainingLevel("Cadets", 1f, 1f, 1f, 0.5f) };
+        var crewed = new BattleSimulation(new BattleRules(Params(), Table()) { CrewLevels = levels }, 5) { AutoOrders = false }
+            .AddShip(spec, 0f, 0f, 0f, 0f);
+        Assert(Near(crewed.Spec.PumpMod, halved.PumpMod), $"campaign crews apply their damage control: {crewed.Spec.PumpMod}");
+        Assert(new BattleSimulation(Rules(), 5).AddShip(spec, 0f, 0f, 0f, 0f).Spec.PumpMod == 3f, "custom battles keep neutral crews");
+        var again = new BattleSimulation(new BattleRules(Params(), Table()) { CrewLevels = levels }, 5).AddShip(crewed.Spec, 0f, 0f, 0f, 0f);
+        var custom = new BattleSimulation(Rules(), 5).AddShip(crewed.Spec, 0f, 0f, 0f, 0f);
+        Assert(Near(again.Spec.PumpMod, halved.PumpMod) && Near(custom.Spec.PumpMod, 3f) && custom.Spec.DamageControlSkill == 1f,
+            $"a ship from an earlier battle is not crewed twice: {again.Spec.PumpMod} {custom.Spec.PumpMod}");
+        var table = new ShipStatTable(new[] { new ShipStatDefinition("s", "sum", new[] { effects[0] }) });
+        foreach (var (odd, expected) in new[] { (float.PositiveInfinity, 3f), (250f, 3f), (-5f, 1f), (50f, 1.5f), (float.NaN, float.NaN) })
+            Assert(table.Effect("pump", _ => odd).Equals(expected) && ShipStatTable.Factor(effects[0], odd).Equals(expected),
+                $"a total of {odd} is clamped to 0..200 as before: {table.Effect("pump", _ => odd)}");
+
+        // Pumps clear water in proportion; fire fighting decides whether a fire goes out.
+        var sim = new BattleSimulation(Rules(), 5) { AutoOrders = false };
+        var slow = sim.AddShip(SimShip("slow", 0), 0f, 0f, 0f, 0f);
+        var fast = sim.AddShip(SimShip("fast", 0) with { PumpMod = 2f }, 0f, 500f, 0f, 0f);
+        slow.Sections[2].Water = fast.Sections[2].Water = 50f;
+        sim.Upkeep(slow);
+        sim.Upkeep(fast);
+        Assert(slow.Sections[2].Water < 50f && Near(50f - fast.Sections[2].Water, 2f * (50f - slow.Sections[2].Water)),
+            $"pumps clear water by the pump effect: {slow.Sections[2].Water} {fast.Sections[2].Water}");
+        var none = sim.AddShip(SimShip("none", 0) with { FireStopMod = 0f }, 0f, 1000f, 0f, 0f);
+        var sure = sim.AddShip(SimShip("sure", 0) with { FireStopMod = 100f }, 0f, 1500f, 0f, 0f);
+        foreach (var ship in new[] { none, sure })
+        {
+            ship.Sections[2].OnFire = true;
+            ship.Sections[2].FireStart = -20f;
+            sim.Upkeep(ship);
+        }
+        Assert(none.Sections[2].OnFire && !sure.Sections[2].OnFire, "the fire-stop effect scales the chance a fire goes out");
+    }
+
     private static void TestCrewTrainingInBattle()
     {
         // Invented levels; Seasoned is missing and counts as neutral.
@@ -326,6 +386,7 @@ internal static class BattleTests
         yield return ("Smoke lowers accuracy and detection", TestSmokeEffects);
         yield return ("The hit chance breakdown lists the factors that make up the hit chance", TestHitChanceBreakdown);
         yield return ("Crew training scales hit chance and gun reload by the crew's level", TestCrewTrainingInBattle);
+        yield return ("Crew damage control scales the damage-control stat, and its effects drive pumps and fire fighting", TestCrewDamageControl);
         yield return ("Each ship is credited with the damage its hits do to enemies, and crews lost are counted", TestDamageCredit);
         yield return ("Ship types with the smoke param can lay smoke", TestSmokeShipTypes);
         yield return ("The computer lays smoke when both sides are in sight, but not for the player", TestAiSmoke);

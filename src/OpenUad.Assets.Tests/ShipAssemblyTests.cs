@@ -129,6 +129,19 @@ internal static class ShipAssemblyTests
             $"module damage takes engine technology's reduce multipliers, repair's add multipliers and the slowdown stats: {modules.EngineHitMod}, "
             + $"{modules.EngineSlowdownMod}, {modules.ModuleRepairMod}, {modules.EngineRepairMod}, {modules.StructureSlowdownStat}, {modules.FloodingSlowdownStat}");
 
+        var dcTech = sampleDesign with { Tech = sampleDesign.Tech with { Effects = new Dictionary<string, float> { ["pump"] = 50f, ["fire_stop"] = 100f } } };
+        var dcEffects = new[] { new ShipStatEffect("pump", 10f, 10f), new ShipStatEffect("fire_stop", -20f, -20f) };
+        var dcStats = new ShipStatTable(new[] { new ShipStatDefinition(BattleShipSpec.DamageControlStat, "sum", dcEffects) });
+        var dc = OutfittedDesign.WithDetection(bare, sample, dcTech, dcStats);
+        var dcParts = new List<IReadOnlyDictionary<string, float>> { sample.Hull.Stats };
+        dcParts.AddRange(sample.Fittings.Select(f => f.Part.Stats));
+        True(Math.Abs(dc.PumpMod - 1.5f * 1.1f) < 1e-4f && Math.Abs(dc.FireStopMod - 2f * 0.8f) < 1e-4f &&
+                dc.DamageControlEffects.SequenceEqual(dcEffects) &&
+                dc.DamageControlTotal == dcStats.Total(BattleShipSpec.DamageControlStat, dcParts, dcTech.Tech.StatPercents),
+            $"pumps and fire fighting take technology's add multipliers and the stat effects, and the damage-control stat is carried: "
+            + $"{dc.PumpMod} {dc.FireStopMod} {dc.DamageControlTotal}");
+        True(bare.PumpMod == 1f && bare.FireStopMod == 1f && bare.DamageControlEffects.Count == 0, "a bare battle ship has neutral damage control");
+
         // A battleship stands out further than a destroyer.
         True(seen["bb_7_bismarck"].VisibilityMeters > seen["dd_4_japan"].VisibilityMeters,
             $"battleship visibility {seen["bb_7_bismarck"].VisibilityMeters} m should exceed destroyer {seen["dd_4_japan"].VisibilityMeters} m");

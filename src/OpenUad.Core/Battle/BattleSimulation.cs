@@ -517,11 +517,13 @@ public sealed class BattleSimulation
 
     public BattleShip AddShip(BattleShipSpec spec, float x, float z, float heading, float speedKnots)
     {
-        if (_rules.CrewLevels.Count > 0)
+        if (_rules.CrewLevels.Count == 0) spec = WithDamageControl(spec, 1f);
+        else
         {
             float training = float.IsFinite(spec.CrewTrainingAmount) ? Math.Clamp(spec.CrewTrainingAmount, 0f, 100f) : 0f;
             var crew = CrewTrainingLevel.At(_rules.CrewLevels, training);
-            spec = spec with { CrewTrainingAmount = training, CrewTraining = crew.Accuracy, CrewReload = crew.Reload };
+            spec = WithDamageControl(spec with { CrewTrainingAmount = training, CrewTraining = crew.Accuracy, CrewReload = crew.Reload },
+                crew.DamageControl);
         }
         var ship = new BattleShip(_rules, spec, x, z, heading, Math.Clamp(speedKnots, 0f, spec.MaxSpeedKnots)) { Id = _ships.Count };
         _ships.Add(ship);
@@ -1753,6 +1755,36 @@ public sealed class BattleSimulation
         DamageModule(ship, section, _rules.Param("module_damage_chance_torpedo", 50f));
     }
 
+    /// <summary>
+    /// A crew's damage-control skill scales the ship's damage-control stat total, so each effect that stat drives
+    /// (pumps, fire fighting, module repair) takes the factor of the scaled total in place of the one it had. A spec
+    /// that already carries a skill (a ship from an earlier battle) is rescaled from that skill, not compounded.
+    /// </summary>
+    internal static BattleShipSpec WithDamageControl(BattleShipSpec spec, float skill)
+    {
+        if (!float.IsFinite(skill) || skill < 0f) skill = 1f;
+        float applied = float.IsFinite(spec.DamageControlSkill) && spec.DamageControlSkill >= 0f ? spec.DamageControlSkill : 1f;
+        if (skill == applied || spec.DamageControlEffects.Count == 0 || !float.IsFinite(spec.DamageControlTotal)) return spec;
+        float pump = 1f, fireStop = 1f, repair = 1f;
+        foreach (var effect in spec.DamageControlEffects)
+        {
+            float before = ShipStatTable.Factor(effect, spec.DamageControlTotal * applied);
+            if (before <= 0f) continue;
+            float ratio = ShipStatTable.Factor(effect, spec.DamageControlTotal * skill) / before;
+            switch (effect.Effect)
+            {
+                case "pump": pump *= ratio; break;
+                case "fire_stop": fireStop *= ratio; break;
+                case "module_repair": repair *= ratio; break;
+            }
+        }
+        return spec with
+        {
+            PumpMod = spec.PumpMod * pump, FireStopMod = spec.FireStopMod * fireStop, ModuleRepairMod = spec.ModuleRepairMod * repair,
+            DamageControlSkill = skill,
+        };
+    }
+
     internal void Upkeep(BattleShip ship)
     {
         float tonnage = ship.Spec.Tonnage, surv = ship.Spec.Survivability, structure = ship.StructureRatio;
@@ -1761,7 +1793,7 @@ public sealed class BattleSimulation
             if (section.OnFire) Burn(ship, section);
             if (section.Flooding) LetInWater(ship, section, structure);
             if (section.Water > 0f && section.Damage < section.MaxHp)
-                section.Water = MathF.Max(0f, section.Water - _rules.PumpedWater(tonnage, surv));
+                section.Water = MathF.Max(0f, section.Water - _rules.PumpedWater(tonnage, surv) * Positive(ship.Spec.PumpMod));
         }
 
         // Fire and water spread from the state above, all at once, so the order of the sections does not matter.
@@ -1779,7 +1811,8 @@ public sealed class BattleSimulation
         section.AddDamage(_rules.FireDamage(ship.Spec.Tonnage, ship.Spec.Survivability));
         // Deep water puts a fire out at once.
         if (Time - section.FireStart >= _rules.Param("fire_min_dur", 15f) &&
-            (section.Water >= _rules.Param("water_stop_fire", 80f) || Due(section.FireStart, 10f) && _random.Chance(_rules.Param("fire_stop_chance", 10f))))
+            (section.Water >= _rules.Param("water_stop_fire", 80f) || Due(section.FireStart, 10f) &&
+             _random.Chance(_rules.Param("fire_stop_chance", 10f) * Positive(ship.Spec.FireStopMod))))
             section.OnFire = false;
     }
 
