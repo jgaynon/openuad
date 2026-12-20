@@ -96,6 +96,7 @@ public sealed class BattleSimulation
         if (laying && division.SmokeActive) division.SmokeLayers.Add(ship);
         if (old.FollowTarget is { } followed) FollowShip(division, followed);
         else if (old.Guards is { } guarded) Guard(division, guarded, old.Scouting);
+        else if (old.Retreating) division.Retreating = true;
         return division;
     }
 
@@ -220,6 +221,29 @@ public sealed class BattleSimulation
     // avoiding torpedoes, looks for a torpedo within the evade range whose track passes within it: one of its own side,
     // or the enemy's (OpenUAD has no torpedo spotting, so these count as seen). It then makes for a point the evade range
     // away, 85 degrees off its heading, turning away from the side the torpedo is on.
+    /// <summary>
+    /// Orders <paramref name="division"/> to retreat, ending any follow, screen or scout order, or ends the retreat so it
+    /// sails on its own. Returns false for a division of another battle.
+    /// </summary>
+    public bool Retreat(BattleDivision division, bool retreat = true)
+    {
+        if (!_divisions.Contains(division)) return false;
+        Guard(division, null);
+        StopFollowing(division);
+        division.Retreating = retreat;
+        return true;
+    }
+
+    // A retreating leader turns directly away from the enemy it is shooting at, or else the nearest enemy in sight;
+    // with none in sight it holds its course.
+    private void SteerAway(BattleShip ship)
+    {
+        var enemy = ship.Target is { IsSunk: false } target && target.Spec.Side != ship.Spec.Side ? target
+            : _ships.Where(s => s.Spec.Side != ship.Spec.Side && !s.IsSunk && s.Spotted).MinBy(s => Distance(ship, s));
+        if (enemy is null) return;
+        ship.OrderedHeading = Angles.Wrap360(Angles.Bearing(ship.X - enemy.X, ship.Z - enemy.Z));
+    }
+
     // Ships the computer steers evade; the player's only in a division avoiding torpedoes, and not its leader.
     private bool Evades(BattleShip ship) =>
         PlayerSide is not { } player || ship.Spec.Side != player || (ship.Division.AvoidTorpedoes && ship.Division.Leader != ship);
@@ -408,6 +432,7 @@ public sealed class BattleSimulation
                 {
                     if (ship.EvadeTo is { } evade && Evades(ship)) ship.OrderedHeading = Angles.Wrap360(Angles.Bearing(evade.X - ship.X, evade.Z - ship.Z));
                     else if (ship.Division.Ahead(ship) is { } ahead) Follow(ship, ahead);
+                    else if (ship.Division.Retreating) SteerAway(ship);
                     else if (GuardStation(ship.Division) is { } station) KeepGuardStation(ship, station);
                     else if (FollowStation(ship.Division, NearestTo(ship)) is { } place) KeepGuardStation(ship, place);
                     else
@@ -581,7 +606,8 @@ public sealed class BattleSimulation
     {
         foreach (var division in _divisions)
         {
-            if (division.Type is "bb" or "bc" || division.Guards is not null) continue;
+            // A division already guarding, or already ordered to retreat, keeps its order.
+            if (division.Type is "bb" or "bc" || division.Guards is not null || division.Retreating) continue;
             var flagship = _divisions.FirstOrDefault(d => d.Side == division.Side && d.Ships.Any(s => s.Spec.IsFlagship && !s.IsSunk));
             if (flagship is null || flagship == division) continue;
             if (_guardRandom.Chance(_rules.Param("initial_follow", 25f)))
@@ -637,11 +663,15 @@ public sealed class BattleSimulation
     {
         if (guarded is not null && _divisions.Contains(division) && _divisions.Contains(guarded) && guarded != division &&
             guarded.Side == division.Side)
+        {
             StopFollowing(division);
+            division.Retreating = false;
+        }
         if (division.Guards is { } old)
         {
             old.TakenGuardSlots.Remove(division.GuardSlot);
             division.Guards = null;
+            division.Scouting = false;
             division.GuardSlot = -1;
             division.GuardTarget = null;
             division.GuardTargetCheckAt = 0f;
@@ -668,6 +698,8 @@ public sealed class BattleSimulation
             if (division.Guards is { } guarded && (division.Leader is null || guarded.Leader is null)) Guard(division, null);
             if (division.FollowTarget is { } target && (division.Leader is null || target.IsSunk || FollowsItself(division)))
                 StopFollowing(division);
+            // A division with no ship afloat keeps no orders a later ship could take on.
+            if (division.Leader is null) division.Retreating = division.AvoidTorpedoes = false;
         }
     }
 
@@ -689,6 +721,7 @@ public sealed class BattleSimulation
         for (var d = target.Division; d.FollowTarget is { } next && seen.Add(d); d = next.Division)
             if (next.Division == division) return false;
         Guard(division, null);
+        division.Retreating = false;
         division.FollowTarget = target;
         division.FollowAngle = null;
         return true;
@@ -1525,6 +1558,7 @@ public sealed class BattleSimulation
                 AddFloat(d.GuardTargetCheckAt);
             }
             if (d.AvoidTorpedoes) Add(0xA701DUL);
+            if (d.Retreating) Add(0x2E7EA7UL);
             if (d.FollowTarget is { } followed)
             {
                 Add(0xF011UL + (ulong)followed.Id);

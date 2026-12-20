@@ -63,6 +63,7 @@ Latest sessions: overnight 18–19 December 2026, then a follow-up on 19 Decembe
 | a29b25b | Graphical gun cards in the battle panel: a card per gun group and for the torpedo tubes, with a mount icon, calibre, rounds left and a loaded mark per mount |
 | 8c91f6b | The damage map draws its sections on the ship's outline: a side view split at the waterline and a top view of the deck |
 | 9b0e26a | Ships turn 85 degrees away from a torpedo whose track passes within the evade range: always for the computer, and for the player's followers in a division set to avoid torpedoes (button and V key) |
+| (this commit) | A Retreat order (button and R key) sends a division directly away from the enemy it fights; follow and guard orders end it and a split ship keeps it |
 
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
@@ -70,7 +71,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Test results (last full run)
 
-- `dotnet run --project src/OpenUad.Core.Tests`: 174 passed, 0 failed, 9 skipped (skips need a local install or captures).
+- `dotnet run --project src/OpenUad.Core.Tests`: 175 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
@@ -85,6 +86,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `openuad-constructor-characteristics.png`: range, bulkheads and quarters sliders with the weight and price header.
 - `openuad-campaign-cash.png`: a new 1900 campaign's nations, cash and budgets.
 - `openuad-battle-divisions.png`: a campaign battle with ships following in column.
+- `division-retreat.png`: a division retreating from the start of a campaign battle.
 - `battle-avoid-torpedoes.png`: the Avoid torpedoes button.
 - `battle-damage-silhouette.png`: the damage map on side and top hull outlines.
 - `battle-gun-cards.png` against `vanilla-battle.png`: the new gun cards under the damage map.
@@ -127,6 +129,6 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-1. Division retreat: a player order that sends a division directly away from its nearest enemy (traced), then the computer's retreat rules (median health against `division_retreat_threshold`, side power against `general_retreat_threshold`) and how retreating ships end a battle.
+1. The computer's retreat decisions (median health against `division_retreat_threshold`, side power against `general_retreat_threshold`, both in `Ship.AILogic`) and how retreating ships end a battle (`BattleManager.MaybeFinishCombat`).
 2. Trace the below-cruising branch of battle fuel (`ModifySpeedShip`'s speed curve) so slow ships burn as the original's do.
 3. Draw the damage map over the ship's own rendered profile (the original paints damage onto side and top images of the actual ship; OpenUAD uses a generic hull outline).

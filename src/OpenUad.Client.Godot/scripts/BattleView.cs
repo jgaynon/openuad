@@ -198,7 +198,7 @@ public sealed partial class BattleView : HSplitContainer
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
         left.AddChild(_log);
-        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division, V avoid torpedoes.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division, V avoid torpedoes, R retreat.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
 
         var container = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         container.GuiInput += OnViewInput;
@@ -1065,9 +1065,21 @@ public sealed partial class BattleView : HSplitContainer
             SyncOrders();
         };
         divisionRow.AddChild(_avoidTorpedoes);
+        _retreat = new Button { Text = "Retreat", ToggleMode = true,
+            TooltipText = "The selected ship's division sails directly away from the enemy (R)." };
+        _retreat.Toggled += on =>
+        {
+            if (_sim is { Winner: null } && _fleetBattle?.Result is null && Commanded() is { } ship && _sim.Retreat(ship.Division, on))
+                Log($"{ship.Spec.Name}'s division {(on ? "retreats" : "stops retreating")}.");
+            SyncOrders();
+        };
+        divisionRow.AddChild(_retreat);
     }
 
-    private Button _splitOff = null!, _joinNearest = null!, _avoidTorpedoes = null!;
+    private Button _splitOff = null!, _joinNearest = null!, _avoidTorpedoes = null!, _retreat = null!;
+
+    /// <summary>Orders the commanded ship's division to retreat, as the Retreat button does.</summary>
+    public void OrderRetreat() => _retreat.ButtonPressed = true;
 
     /// <summary>Splits the commanded ship off into a division of its own, as the Split off button does.</summary>
     public void OrderSplitOff() => SplitOff();
@@ -1171,6 +1183,7 @@ public sealed partial class BattleView : HSplitContainer
             case Key.X: SplitOff(); break;
             case Key.J: JoinNearest(); break;
             case Key.V: if (!_avoidTorpedoes.Disabled) _avoidTorpedoes.ButtonPressed = !_avoidTorpedoes.ButtonPressed; break;
+            case Key.R: if (!_retreat.Disabled) _retreat.ButtonPressed = !_retreat.ButtonPressed; break;
             default: return;
         }
         GetViewport().SetInputAsHandled();
@@ -1189,6 +1202,8 @@ public sealed partial class BattleView : HSplitContainer
         _joinNearest.Disabled = !commandable || NearestOtherDivision(ship!) is null;
         _avoidTorpedoes.Disabled = !commandable || ship!.Division.Ships.Count(s => !s.IsSunk) < 2;
         _avoidTorpedoes.SetPressedNoSignal(ship?.Division.AvoidTorpedoes ?? false);
+        _retreat.Disabled = !commandable || _sim!.Winner is not null;
+        _retreat.SetPressedNoSignal(ship?.Division.Retreating ?? false);
         _lineFormation.SetPressedNoSignal(_sim?.Divisions.Any(d => d.Side == 0 && d.Formation == DivisionFormation.Line) ?? false);
         if (ship is not null) _speedOrder.Select(NearestSpeedOrder(ship));
         // Only ships in sight can be named as targets; an existing order stands until it is changed.

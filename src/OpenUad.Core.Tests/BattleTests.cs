@@ -228,6 +228,7 @@ internal static class BattleTests
         yield return ("A screen's station moves toward a near enemy by a share of its weapon reach", TestGuardsCloseOnEnemy);
         yield return ("A light division that follows the flagship's division falls in astern of its last ship", TestDivisionFollow);
         yield return ("Ships turn 85 degrees away from a torpedo whose track passes near them", TestTorpedoEvasion);
+        yield return ("A retreating division's leader sails directly away from the enemy it fights", TestDivisionRetreat);
         yield return ("Each division lays its own smoke with its leader's technology", TestDivisionSmoke);
         yield return ("The computer lays smoke only in a division that sees the enemy itself", TestDivisionAiSmoke);
         yield return ("A follower abeam of a stopped leader still closes to its station", TestFollowerClosesSideways);
@@ -1237,6 +1238,55 @@ internal static class BattleTests
         foreach (var ship in screened.Ships[0].Division.Ships) ship.SinkReason = "structure";
         screened.NextTick();
         Assert(guards.All(d => d.Guards is null) && flag.TakenGuardSlots.Count == 0, "guards are released when the guarded division is lost");
+    }
+
+    private static void TestDivisionRetreat()
+    {
+        var armed = new[] { BattleGun("g", Gun("g", 2f), 0f, 0f, 180f) };
+        var sim = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "100")), 3ul) { PlayerSide = 0 };
+        var flag = sim.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true, Guns = armed, SpottingMeters = 30000f }, 0f, 0f, 0f, 0f);
+        var lead = sim.AddShip(SmokeShip("L", 0, false) with { Type = ShipType("dd"), Guns = armed, SpottingMeters = 30000f }, 3000f, 0f, 0f, 0f);
+        var second = sim.AddShip(SmokeShip("S", 0, false) with { Type = ShipType("dd"), Guns = armed, SpottingMeters = 30000f }, 3000f, -400f, 0f, 0f);
+        var enemy = sim.AddShip(SmokeShip("E", 1, false) with { Guns = armed, SpottingMeters = 30000f }, 8000f, 12000f, 0f, 0f);
+        foreach (var ship in sim.Ships) ship.HoldFire = true;
+        sim.NextTick();
+        var division = lead.Division;
+        Assert(division == second.Division && division.Guards == flag.Division, "fixture: a screen of two");
+        Assert(sim.Retreat(division) && division.Retreating && division.Guards is null, "a retreat ends the screen order");
+        for (int i = 0; i < 4; i++) sim.NextTick();
+        float away = Angles.Wrap360(Angles.Bearing(lead.X - enemy.X, lead.Z - enemy.Z));
+        Assert(Math.Abs(Angles.Delta(lead.OrderedHeading - away)) < 0.5f, "the leader sails directly away from the enemy");
+        Assert(second.Division.Ahead(second) == lead, "the rest follow it");
+        ulong before = sim.Checksum();
+        var split = sim.SplitOff(second)!;
+        Assert(split.Retreating, "a ship split off a retreating division retreats too");
+        Assert(sim.FollowShip(split, flag) && !split.Retreating, "a follow order ends the retreat");
+        Assert(sim.Retreat(division, false) && !division.Retreating && sim.Checksum() != before, "the retreat can be called off");
+        Assert(!sim.Retreat(new BattleSimulation(Rules(), 1ul).AddShip(SmokeShip("X", 0, false), 0f, 0f, 0f, 0f).Division),
+            "a division of another battle is ignored");
+
+        // Ordered before the battle opens, the retreat stands against the opening screen order.
+        var early = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "100")), 3ul) { PlayerSide = 0 };
+        var earlyFlag = early.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true, Guns = armed }, 0f, 0f, 0f, 0f);
+        var earlyDd = early.AddShip(SmokeShip("D", 0, false) with { Type = ShipType("dd"), Guns = armed }, 3000f, 0f, 0f, 0f);
+        early.AddShip(SmokeShip("E", 1, false) with { Guns = armed }, 8000f, 12000f, 0f, 0f);
+        foreach (var ship in early.Ships) ship.HoldFire = true;
+        Assert(early.Retreat(earlyDd.Division), "fixture: the order is given before the first tick");
+        early.NextTick();
+        Assert(earlyDd.Division.Retreating && earlyDd.Division.Guards is null, "the opening orders leave a retreating division alone");
+        ulong retreating = early.Checksum();
+        early.Retreat(earlyDd.Division, false);
+        Assert(early.Checksum() != retreating, "the retreat is part of the checksum");
+
+        // A screen order replaced by a retreat leaves no scouting behind; an emptied division keeps no retreat.
+        var scout = new BattleSimulation(RulesWith(("initial_follow", "0"), ("initial_screen", "0"), ("initial_scout", "100")), 3ul) { PlayerSide = 0 };
+        scout.AddShip(SmokeShip("Flag", 0, false) with { Type = ShipType("bb"), IsFlagship = true, Guns = armed }, 0f, 0f, 0f, 0f);
+        var scoutDd = scout.AddShip(SmokeShip("D", 0, false) with { Type = ShipType("dd"), Guns = armed }, 3000f, 0f, 0f, 0f);
+        scout.AddShip(SmokeShip("E", 1, false) with { Guns = armed }, 8000f, 12000f, 0f, 0f);
+        scout.NextTick();
+        var scouts = scoutDd.Division;
+        Assert(scouts.Scouting && scout.Retreat(scouts) && !scouts.Scouting, "the retreat ends scouting");
+        Assert(scout.Join(scoutDd, scout.Ships[0].Division) && !scouts.Retreating, "an emptied division keeps no retreat");
     }
 
     private static void TestTorpedoEvasion()

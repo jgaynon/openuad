@@ -150,6 +150,8 @@ public partial class MainShell
         if (OS.GetCmdlineUserArgs().Contains("--line-formation")) _battle.OrderLineFormation();
         // --split-off splits the commanded ship off into a division of its own as the battle opens.
         if (OS.GetCmdlineUserArgs().Contains("--split-off")) _battle.OrderSplitOff();
+        // --retreat orders the commanded ship's division to retreat as the battle opens.
+        if (OS.GetCmdlineUserArgs().Contains("--retreat")) _battle.OrderRetreat();
         _battle.AdvanceFleetBattle(seconds);
         if (!OS.GetCmdlineUserArgs().Contains("--campaign-battle-finish")) return;
         _battle.FinishFleetBattle();

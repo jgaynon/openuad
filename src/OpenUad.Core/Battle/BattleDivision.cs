@@ -52,6 +52,8 @@ public sealed class BattleDivision
     public float? FollowAngle { get; internal set; }
     /// <summary>Whether the player's ships of this division, other than its leader, turn away from torpedoes.</summary>
     public bool AvoidTorpedoes { get; internal set; }
+    /// <summary>Whether the division is retreating: its leader sails directly away from the enemy it would fight.</summary>
+    public bool Retreating { get; internal set; }
     public IReadOnlyList<BattleShip> Ships => _ships;
     public BattleShip? Leader => _ships.FirstOrDefault(s => !s.IsSunk);
     internal bool IsFull => _ships.Count >= Size;
