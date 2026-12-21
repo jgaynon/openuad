@@ -18,6 +18,7 @@ internal static class FleetBattleTests
         yield return ("A campaign turn fights and applies fleet battles", CampaignTurnFightsBattles);
         yield return ("A tactical engagement commits once to the exact ships and awards wartime points", TacticalCampaignHandoff);
         yield return ("A fleet engagement can be cancelled before it starts and resolves at its time limit", TacticalTimeoutAndCancel);
+        yield return ("FleetEngagement.Resolve bounds non-finite maxSeconds", ResolveBounded);
         yield return ("A strong fleet beats a weak one", Lopsided);
         yield return ("No battle without ships on both sides", NoFleets);
         yield return ("Ships burn fuel in battle by throttle and size, and the campaign keeps what is left", BattleFuel);
@@ -1033,6 +1034,19 @@ internal static class FleetBattleTests
             "the time limit freezes the result and simulation");
         Assert(campaign.CompleteFleetBattle(next) is not null && !campaign.HasPendingFleetBattle,
             "a timed-out battle can be collected");
+    }
+
+    private static void ResolveBounded()
+    {
+        var rules = Rules();
+        var sim = new BattleSimulation(rules, 1ul) { AutoOrders = false };
+        var a = Ship("A", 0, 12f, 1f, 2f);
+        var b = Ship("B", 1, 12f, 1f, 2f);
+        sim.AddShip(a.Spec, 0f, 0f, 0f, 0f);
+        sim.AddShip(b.Spec, 0f, 60000f, 180f, 0f);
+        var engagement = new FleetEngagement(sim, new[] { a, b }, float.PositiveInfinity);
+        var result = engagement.Resolve();
+        Assert(result is not null && engagement.Result is not null, "Resolve terminates and sets Result even with non-finite maxSeconds");
     }
 
     private static void LeaveBattle()

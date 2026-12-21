@@ -633,13 +633,13 @@ public sealed class BattleSimulation
         if (ship.Target is { Spotted: false })
         {
             ship.Target = null;
-            ship.AimProgress = 0f;
+            ResetAim(ship);
         }
         if (ship.OrderedTarget is { IsSunk: false, Spotted: true } ordered && ordered.Spec.Side != ship.Spec.Side && _ships.Contains(ordered))
         {
             if (ship.Target == ordered) return;
             ship.Target = ordered;
-            ship.AimProgress = 0f;
+            ResetAim(ship);
             return;
         }
         if (ship.Target is { IsSunk: false } && _tick % 40 != 0) return;
@@ -648,7 +648,29 @@ public sealed class BattleSimulation
         if (best is not null && ship.Target is { IsSunk: false } current && Distance(ship, best) > 0.7f * Distance(ship, current)) return;
         if (best == ship.Target) return;
         ship.Target = best;
+        ResetAim(ship);
+    }
+
+    private static void ResetAim(BattleShip ship)
+    {
         ship.AimProgress = 0f;
+        foreach (var gun in ship.Guns)
+        {
+            gun.AimProgress = 0f;
+            gun.LastAimBearing = null;
+            gun.LastAimRange = null;
+            gun.LastSalvoHit = false;
+            gun.LastAimDelta = 0f;
+        }
+    }
+
+    private static bool SameAimGroup(BattleGunSpec a, BattleGunSpec b) =>
+        a.Gun.CaliberInch == b.Gun.CaliberInch && a.IsCasemate == b.IsCasemate;
+
+    private static float Remap(float value, float inMin, float inMax, float outMin, float outMax)
+    {
+        float t = inMax == inMin ? 0f : (value - inMin) / (inMax - inMin);
+        return outMin + (outMax - outMin) * t;
     }
 
     /// <summary>How long a battle runs before a side may leave it, in seconds.</summary>
@@ -1248,6 +1270,7 @@ public sealed class BattleSimulation
         var target = ship.Target;
         float distance = target is null ? 0f : Distance(ship, target);
         int barrelsFired = 0;
+        List<BattleGunState>? firedGuns = null;
         ship.Recoil = _rules.AdvanceRecoil(ship.Recoil, 0, TickSeconds);
         foreach (var gun in ship.Guns)
         {
@@ -1271,17 +1294,98 @@ public sealed class BattleSimulation
             if (ship.HoldFire || !bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
             if (!(gun.ReloadInterval > 0f && float.IsFinite(gun.ReloadInterval))) continue;
             barrelsFired += Fire(ship, gun, target!, distance);
+            (firedGuns ??= new List<BattleGunState>()).Add(gun);
         }
         if (barrelsFired > 0) ship.Recoil = _rules.AdvanceRecoil(ship.Recoil, barrelsFired, 0f);
-        if (target is not null) ship.AimProgress = MathF.Min(1f, ship.AimProgress +
-            ((TickSeconds / 300f) * ship.Spec.Aim + (barrelsFired > 0 ? 0.03f : 0f)) * Positive(ship.Spec.CrewAiming) *
-            _rules.CrewStationFactor(ship, "crew_control_penalty_aiming"));
+        if (target is not null && firedGuns is not null)
+        {
+            // Group fired guns by (CaliberInch, IsCasemate), matching Ship.CommonProgressForSameCaliber (1f32750).
+            var done = new List<BattleGunSpec>();
+            foreach (var fired in firedGuns)
+            {
+                if (done.Any(d => SameAimGroup(d, fired.Spec))) continue;
+                done.Add(fired.Spec);
+                UpdateAimGroup(ship, fired, target, distance);
+            }
+            float maxProgress = 0f;
+            foreach (var gun in ship.Guns)
+                if (!gun.IsDestroyed && gun.AimProgress > maxProgress)
+                    maxProgress = gun.AimProgress;
+            ship.AimProgress = Math.Clamp(maxProgress, 0f, 1f);
+        }
+    }
+
+    private void UpdateAimGroup(BattleShip ship, BattleGunState representative, BattleShip target, float distance)
+    {
+        float old = 0f;
+        bool anyHit = false;
+        float? lastBearing = null;
+        float? lastRange = null;
+        foreach (var g in ship.Guns)
+        {
+            if (g.IsDestroyed || !SameAimGroup(g.Spec, representative.Spec)) continue;
+            if (g.AimProgress > old) old = g.AimProgress;
+            if (g.LastSalvoHit) anyHit = true;
+            if (g.LastAimBearing is { } b) lastBearing = b;
+            if (g.LastAimRange is { } r) lastRange = r;
+        }
+
+        const float MaxLockProgress = 100000f;
+        float updated;
+        float? nextBearing = lastBearing;
+        float? nextRange = lastRange;
+
+        if (old < 1f)
+        {
+            // Ranging phase (Ship.AimAndShoot 1f18c90.asm:5957-6060).
+            float closeMod = _rules.Param("aim_close_modifier", 3f);
+            float farMod = _rules.Param("aim_far_modifier", 0.3f);
+            float weaponRange = MathF.Max(1f, representative.FiringSpec.Gun.Mark(representative.Spec.Mark).RangeMeters);
+            float distMod = Lerp(closeMod, farMod, (distance + 1f) / (weaponRange + 1f));
+            float crewMod = Positive(ship.Spec.CrewAiming) * _rules.CrewStationFactor(ship, "crew_control_penalty_aiming");
+            float delta = representative.FiringSpec.Gun.AimProgress * Positive(ship.Spec.Aim) * distMod * crewMod;
+            updated = Math.Clamp(old + delta, 0f, MaxLockProgress);
+        }
+        else
+        {
+            // Locked phase (Ship.AimAndShoot 1f18c90.asm:5635-5940).
+            float relBearing = Angles.Delta(Angles.Bearing(target.X - ship.X, target.Z - ship.Z) - ship.Heading);
+            float bearingPenalty = lastBearing is { } lb
+                ? Lerp(1f, _rules.Param("aim_bearing_penalty_max", 0.2f),
+                    MathF.Abs(Angles.Delta(relBearing - lb)) / MathF.Max(0.001f, _rules.Param("aim_bearing_change_convert", 90f)))
+                : 1f;
+            float rangePenalty = lastRange is { } lr
+                ? Lerp(1f, _rules.Param("aim_range_penalty_max", 0.5f),
+                    MathF.Abs(distance - lr) / MathF.Max(0.001f, _rules.Param("aim_range_change_convert", 200f)))
+                : 1f;
+            float decreaseScale = Remap(old, 0f, MaxLockProgress, 1f, _rules.Param("aim_decrease_factor", 1e18f));
+            float decrease = Math.Clamp(_rules.Param("aim_decrease_base", 1000f) * decreaseScale * bearingPenalty * rangePenalty, 1f, MaxLockProgress);
+            float conv = anyHit
+                ? _rules.Param("aim_convertion_lock", 1000f)
+                : _rules.Param("aim_convertion_lock_to_unlocked", 1000f);
+            float delta = Math.Clamp((conv - decrease) * representative.FiringSpec.Gun.LockedProgress, -MaxLockProgress, MaxLockProgress);
+            // Vanilla literally computes Clamp(old + (old + delta), 0, 100000) (1f18c90.asm:5923-5934).
+            updated = Math.Clamp(old + (old + delta), 0f, MaxLockProgress);
+            nextBearing = relBearing;
+            nextRange = distance;
+        }
+
+        float stepDelta = updated - old;
+        foreach (var g in ship.Guns)
+        {
+            if (g.IsDestroyed || !SameAimGroup(g.Spec, representative.Spec)) continue;
+            g.AimProgress = updated;
+            g.LastAimDelta = stepDelta;
+            g.LastSalvoHit = false;
+            g.LastAimBearing = nextBearing;
+            g.LastAimRange = nextRange;
+        }
     }
 
     private int Fire(BattleShip ship, BattleGunState gun, BattleShip target, float distance)
     {
         var spec = gun.FiringSpec;
-        float chance = 100f * HitChanceForFiring(ship, spec, target, distance);
+        float chance = 100f * HitChanceForFiring(ship, spec, target, distance, aimProgress: gun.AimProgress, lastAimDelta: gun.LastAimDelta);
         var (gx, gz) = ToWorld(ship, gun.Spec.X, gun.Spec.Z);
         var (tx, tz) = Angles.Forward(target.Heading);
         var (dx, dz) = Angles.Forward(Angles.Bearing(target.X - ship.X, target.Z - ship.Z));
@@ -1335,8 +1439,11 @@ public sealed class BattleSimulation
     }
 
     /// <summary>The chance, 0 to 1, that one shell hits for this gun setup.</summary>
-    public float HitChance(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance) =>
-        HitChanceForFiring(ship, _rules.TuneBarrel(gun), target, distance);
+    public float HitChance(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance)
+    {
+        var (aimProgress, lastDelta) = FindAimState(ship, gun);
+        return HitChanceForFiring(ship, _rules.TuneBarrel(gun), target, distance, aimProgress: aimProgress, lastAimDelta: lastDelta);
+    }
 
     /// <summary>
     /// Why <see cref="HitChance"/> comes out as it does: the base chance at this range, then each multiplier that is not 1,
@@ -1345,11 +1452,24 @@ public sealed class BattleSimulation
     public IReadOnlyList<HitChanceFactor> HitChanceBreakdown(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance)
     {
         var factors = new List<HitChanceFactor>();
-        HitChanceForFiring(ship, _rules.TuneBarrel(gun), target, distance, factors);
+        var (aimProgress, lastDelta) = FindAimState(ship, gun);
+        HitChanceForFiring(ship, _rules.TuneBarrel(gun), target, distance, factors, aimProgress, lastDelta);
         return factors;
     }
 
-    private float HitChanceForFiring(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance, List<HitChanceFactor>? factors = null)
+    private static (float AimProgress, float LastAimDelta) FindAimState(BattleShip ship, BattleGunSpec gun)
+    {
+        foreach (var state in ship.Guns)
+            if (ReferenceEquals(state.Spec, gun) || ReferenceEquals(state.FiringSpec, gun))
+                return (state.AimProgress, state.LastAimDelta);
+        foreach (var state in ship.Guns)
+            if (!state.IsDestroyed && SameAimGroup(state.Spec, gun))
+                return (state.AimProgress, state.LastAimDelta);
+        return (ship.AimProgress, 0f);
+    }
+
+    private float HitChanceForFiring(BattleShip ship, BattleGunSpec gun, BattleShip target, float distance,
+        List<HitChanceFactor>? factors = null, float aimProgress = 0f, float lastAimDelta = 0f)
     {
         float chance = _rules.BaseHitChance(gun.Gun, gun.Mark, distance);
         factors?.Add(new HitChanceFactor(HitChanceFactor.BaseLabel, chance));
@@ -1365,11 +1485,25 @@ public sealed class BattleSimulation
             gun.Gun.Mark(gun.Mark).Accuracy * ship.Spec.Accuracy * ship.Spec.CrewTraining * BattleRules.TargetSizeFactor(target.Spec.Tonnage));
         if (target.Spec.HitSize > 0f)
             Apply("Target's hit size", 1f + 0.2f * Math.Clamp(target.Spec.HitSize / 3f, 0f, 1f));
-        // Aim: "Range finding" penalty while converging, "Range Found" (target-locked) bonus once locked.
-        float lowest = _rules.Param("accuracy_aim_lowest", 0.4f);
-        Apply(ship.AimProgress >= 1f ? "Range found" : "Range finding", ship.AimProgress >= 1f
-            ? _rules.Param("target_locked_bonus", 2.4f)                 // observed ≈2.4× (target_locked_base/exp)
-            : lowest + (1f - lowest) * ship.AimProgress);
+        // Aim multiplier (Ship.HitChance 1f5d770.asm:2800-3200).
+        float confidence = Lerp(0f, _rules.Param("max_targeting_confidence", 0.5f), Math.Max(0f, lastAimDelta) * 0.01f);
+        if (aimProgress < 1f)
+        {
+            float distFactor = Lerp(2f, 1f, distance / 2500f);
+            float lowest = _rules.Param("accuracy_aim_lowest", 0.2f);
+            Apply("Range finding", Remap(aimProgress, 0f, 1f, (1f + confidence) * distFactor * lowest, 1f));
+        }
+        else
+        {
+            float t = aimProgress * 1e-5f;
+            float lockScale = Lerp(0.95f, 6.0f, t);
+            float r = distance / 30000f;
+            float dist1 = Lerp(15.0f, 0.025f, r);
+            float dist2 = Lerp(1.0f, 0.02f, r);
+            float smooth = _rules.Param("targeting_confidence_smoothen", 0.5f);
+            float aimMult = Math.Clamp(lockScale * Positive(ship.Spec.Aim) * (1f + confidence * smooth) * dist1 * dist2 * 0.04f, 1.01f, 50.0f);
+            Apply("Range found", aimMult);
+        }
         float speed = target.SpeedMps;
         Apply("Target's high speed", 1f + _rules.Param("acc_speed_target_fast_mod", -0.3f)
             * InverseLerp(_rules.Param("acc_speed_target_fast_from", 15f), _rules.Param("acc_speed_target_fast_to", 35f), speed));
@@ -1471,6 +1605,12 @@ public sealed class BattleSimulation
             damage += Detonate(ship, section, torpedo: false, raw);
         // The shooter is credited with everything the hit did, including what a struck turret takes.
         if (shell.From.Spec.Side != ship.Spec.Side) shell.From.DamageDealt += damage;
+        if (shell.From.Target == ship)
+        {
+            foreach (var g in shell.From.Guns)
+                if (!g.IsDestroyed && SameAimGroup(g.Spec, shell.Gun))
+                    g.LastSalvoHit = true;
+        }
         if (turret is not null) damage = DamageGun(ship, turret, damage);
         else if (!section.IsLower && damage > 0f && result is (HitResult.Penetration or HitResult.OverPenetration))
         {
@@ -2027,6 +2167,11 @@ public sealed class BattleSimulation
                 AddFloat(g.ReloadLeft);
                 AddFloat(g.Damage);
                 Add((ulong)g.Ammo);
+                AddFloat(g.AimProgress);
+                AddFloat(g.LastAimDelta);
+                Add(g.LastSalvoHit ? 1UL : 0UL);
+                AddFloat(g.LastAimBearing ?? float.NaN);
+                AddFloat(g.LastAimRange ?? float.NaN);
             }
             foreach (var t in s.Torpedoes)
             {

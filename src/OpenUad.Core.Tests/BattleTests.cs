@@ -403,8 +403,16 @@ internal static class BattleTests
         float Ranged(BattleRules rules, float training)
         {
             var sim = new BattleSimulation(rules, 5) { AutoOrders = false };
-            var shooter = sim.AddShip(SimShip("a", 0) with { CrewTrainingAmount = training }, 0f, 0f, 0f, 0f);
-            sim.AddShip(SimShip("b", 1), 3000f, 0f, 0f, 0f);
+            var baseShip = SimShip("a", 0);
+            var rangingGun = baseShip.Guns[0].Gun with { AimProgress = 0.005f };
+            var shipSpec = baseShip with
+            {
+                CrewTrainingAmount = training,
+                Guns = baseShip.Guns.Select(g => g with { Gun = rangingGun }).ToArray(),
+            };
+            var shooter = sim.AddShip(shipSpec, 0f, 0f, 0f, 0f);
+            // Place target dead ahead so guns on restBearing 0 fire on tick 1.
+            sim.AddShip(SimShip("b", 1), 0f, 3000f, 180f, 0f);
             for (int i = 0; i < 4; i++) sim.NextTick();
             return shooter.AimProgress;
         }
@@ -552,6 +560,7 @@ internal static class BattleTests
         yield return ("BattleSimulation out-of-range no fire", TestSimOutOfRange);
         yield return ("BattleSimulation structure sink", TestSimStructureSink);
         yield return ("A ship is burning or flooding while any section is", TestShipStatus);
+        yield return ("Gun aim groups range per caliber, double-add while locked, and decay on maneuver", TestGunAimModel);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -3682,5 +3691,94 @@ internal static class BattleTests
         sim.NextTick();
         Assert(ship.IsSunk, "ship with all sections full must be sunk");
         Assert(ship.SinkReason == "structure", $"SinkReason must be 'structure', got '{ship.SinkReason}'");
+    }
+
+    private static void TestGunAimModel()
+    {
+        var p = ParamValues();
+        p["accuracy_aim_lowest"] = "0.4";
+        p["aim_close_modifier"] = "10";
+        p["aim_far_modifier"] = "5";
+        p["aim_bearing_change_convert"] = "700";
+        p["aim_bearing_penalty_max"] = "1000";
+        p["aim_range_change_convert"] = "450";
+        p["aim_range_penalty_max"] = "1000";
+        p["aim_decrease_base"] = "7.35";
+        p["aim_decrease_factor"] = "21";
+        p["aim_convertion_lock"] = "9900000";
+        p["aim_convertion_lock_to_unlocked"] = "15800";
+        p["max_targeting_confidence"] = "0.15";
+        p["targeting_confidence_smoothen"] = "0.01";
+        var rules = new BattleRules(new ParamStore(p), Table());
+
+        var mainGun = Gun("main12", caliberInch: 12f, damageMod: 1f, hitChanceMult: 1f, k: 0.0001f, b: 1f,
+            ammo: 100, muzzleVelocity: 800f, rangeMeters: 20000f, penetration: 1f, fireRate: 6f)
+            with { AimProgress = 0.08f, LockedProgress = 50f };
+        var secGun = Gun("sec6", caliberInch: 6f, damageMod: 1f, hitChanceMult: 1f, k: 0.01f, b: 1f,
+            ammo: 100, muzzleVelocity: 800f, rangeMeters: 12000f, penetration: 1f, fireRate: 6f)
+            with { AimProgress = 0.25f, LockedProgress = 200f };
+        var type = ShipType("bb", gunDamage: 1f, torpedoDamage: 1f);
+        var armor = new ArmorScheme(BeltInches: 10f, DeckInches: 2f);
+        var shooterSpec = Battleship("shooter", 0, type, 30000f, armor, new[]
+        {
+            BattleGun("m1", mainGun, z: 10f, restBearing: 0f, arcHalfAngle: 180f),
+            BattleGun("m2", mainGun, z: -10f, restBearing: 0f, arcHalfAngle: 180f),
+            BattleGun("s1", secGun, z: 0f, restBearing: 0f, arcHalfAngle: 180f) with { IsMain = false },
+        });
+        var targetSpec = Battleship("target", 1, type, 30000f, armor, Array.Empty<BattleGunSpec>());
+
+        var sim = new BattleSimulation(rules, 11ul) { AutoOrders = false };
+        var shooter = sim.AddShip(shooterSpec, 0f, 0f, 0f, 0f);
+        var target = sim.AddShip(targetSpec, 0f, 8000f, 180f, 0f);
+        shooter.Target = target;
+
+        // Baseline ranging multiplier at 8 km (>2500m -> distFactor=1.0) with progress=0 is accuracy_aim_lowest (0.4).
+        float before = sim.HitChance(shooter, shooter.Guns[0].Spec, target, 8000f);
+        var beforeFactors = sim.HitChanceBreakdown(shooter, shooter.Guns[0].Spec, target, 8000f);
+        var rfBefore = beforeFactors.Single(f => f.Label == "Range finding");
+        Close(rfBefore.Multiplier, 0.4, 1e-4, "ranging starts at accuracy_aim_lowest beyond 2500 m");
+
+        // First salvo advances main group by aimProgress * Lerp(10, 5, 8001/20001) = 0.08 * 7.999875 = 0.63999,
+        // synced across m1 and m2 while keeping the 6-inch group separate.
+        sim.NextTick();
+        float m1 = shooter.Guns[0].AimProgress, m2 = shooter.Guns[1].AimProgress, s1 = shooter.Guns[2].AimProgress;
+        Close(m1, m2, 1e-6, "same-caliber non-casemate guns share aim progress");
+        Close(m1, 0.08 * (10.0 + (5.0 - 10.0) * (8001.0 / 20001.0)), 1e-3, "ranging delta matches distance-scaled aimProgress");
+        Assert(s1 > 1f, $"6-inch group locked in one salvo at 8 km: {s1}");
+        Assert(shooter.AimProgress == 1f, "ship-level AimProgress is clamped to 0..1 for display");
+
+        // Locked hit-chance multiplier at 8 km scales smoothly from 1.01x up to ~1.95x (never a flat 2.4x).
+        shooter.Guns[0].AimProgress = 1f;
+        shooter.Guns[0].LastAimDelta = 0f;
+        var lockLow = sim.HitChanceBreakdown(shooter, shooter.Guns[0].Spec, target, 8000f).Single(f => f.Label == "Range found");
+        Close(lockLow.Multiplier, 1.01, 1e-4, "initial lock at 8 km clamps to 1.01x");
+
+        shooter.Guns[0].AimProgress = 100000f;
+        var lockHigh = sim.HitChanceBreakdown(shooter, shooter.Guns[0].Spec, target, 8000f).Single(f => f.Label == "Range found");
+        Assert(lockHigh.Multiplier > lockLow.Multiplier && lockHigh.Multiplier < 2.2f,
+            $"full lock at 8 km climbs smoothly (~1.95x): {lockHigh.Multiplier}");
+        float after = sim.HitChance(shooter, shooter.Guns[0].Spec, target, 8000f);
+        Assert(after > before, $"locked hit chance exceeds ranging: before={before} after={after} lockLow={lockLow.Multiplier} lockHigh={lockHigh.Multiplier}");
+
+        // Verify double-add exponential growth capped at 100,000 when steady, and decay on large bearing+range jump.
+        shooter.Guns[0].AimProgress = 1000f;
+        shooter.Guns[1].AimProgress = 1000f;
+        shooter.Guns[0].LastAimBearing = 0f;
+        shooter.Guns[0].LastAimRange = 8000f;
+        shooter.Guns[0].ReloadLeft = 0f;
+        shooter.Guns[1].ReloadLeft = 0f;
+        sim.NextTick();
+        Close(shooter.Guns[0].AimProgress, 100000.0, 1e-4, "steady locked salvo double-adds and caps at 100,000");
+
+        shooter.Guns[0].AimProgress = 50000f;
+        shooter.Guns[1].AimProgress = 50000f;
+        shooter.Guns[0].LastAimBearing = 40f;
+        shooter.Guns[1].LastAimBearing = 40f;
+        shooter.Guns[0].LastAimRange = 7500f;
+        shooter.Guns[1].LastAimRange = 7500f;
+        shooter.Guns[0].ReloadLeft = 0f;
+        shooter.Guns[1].ReloadLeft = 0f;
+        sim.NextTick();
+        Assert(shooter.Guns[0].AimProgress < 50000f, $"large bearing+range change decays locked progress: {shooter.Guns[0].AimProgress}");
     }
 }

@@ -75,6 +75,10 @@ public sealed record GunSpec(
     public float HitChanceCurver { get; init; } = 1f;
     /// <summary>Scales the air drag on the gun's shells.</summary>
     public float DragX { get; init; } = 1f;
+    /// <summary>Ladder-aiming progress added per double-shot salvo while ranging (&lt; 1).</summary>
+    public float AimProgress { get; init; } = 0.05f;
+    /// <summary>Multiplier for target-locked aim progress updates (&gt;= 1).</summary>
+    public float LockedProgress { get; init; } = 50f;
     /// <summary>One column per gun mark, 1 to 5.</summary>
     public IReadOnlyList<GunMark> Marks { get; init; } = Array.Empty<GunMark>();
 
@@ -325,6 +329,8 @@ public sealed class ShipCatalog
                     HitChanceMaxRange = ParseFloat(r.GetValueOrDefault("hitChanceMaxRange", ""), 0.01f),
                     HitChanceCurver = ParseFloat(r.GetValueOrDefault("hitChanceCurver", ""), 1f),
                     DragX = ParseFloat(r.GetValueOrDefault("dragX", ""), 1f),
+                    AimProgress = ParseFloat(r.GetValueOrDefault("aimProgress", ""), 0.05f),
+                    LockedProgress = ParseFloat(r.GetValueOrDefault("lockedProgress", ""), 50f),
                     Marks = Enumerable.Range(1, 5).Select(g => new GunMark(
                         ParseFloat(r.GetValueOrDefault($"barrelW_{g}", ""), 0f),
                         ParseFloat(r.GetValueOrDefault($"firerate_{g}", ""), 0f),

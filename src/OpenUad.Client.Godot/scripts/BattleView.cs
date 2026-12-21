@@ -551,8 +551,10 @@ public sealed partial class BattleView : HSplitContainer
     public void AdvanceFleetBattle(float seconds)
     {
         if (_sim is null || _fleetBattle is null) return;
+        float target = float.IsFinite(seconds) ? Math.Min(seconds, MaxSkipSeconds) : MaxSkipSeconds;
+        int maxSteps = Math.Max(1, (int)MathF.Ceiling(Math.Max(0f, target - _sim.Time) / BattleSimulation.TickSeconds)) + 16;
         _skipEffects = true;
-        while (_fleetBattle.Result is null && _sim.Time < Math.Min(seconds, MaxSkipSeconds)) Step();
+        for (int i = 0; _fleetBattle.Result is null && _sim.Time < target && i < maxSteps; i++) Step();
         _skipEffects = false;
         UpdateStatus();
     }
@@ -561,8 +563,10 @@ public sealed partial class BattleView : HSplitContainer
     public void FinishFleetBattle()
     {
         if (_fleetBattle is not { } encounter) return;
+        int maxSteps = Math.Max(1, (int)MathF.Ceiling(MaxSkipSeconds / BattleSimulation.TickSeconds)) + 16;
         _skipEffects = true;
-        while (encounter.Result is null) Step();
+        for (int i = 0; encounter.Result is null && i < maxSteps; i++) Step();
+        if (encounter.Result is null) encounter.Resolve();
         _skipEffects = false;
         FleetBattleFinished?.Invoke(encounter);
     }

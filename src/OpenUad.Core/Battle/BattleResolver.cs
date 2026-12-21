@@ -104,7 +104,10 @@ public sealed class FleetEngagement
 
     public FleetBattleResult Resolve()
     {
-        while (Result is null) Step();
+        float capSeconds = float.IsFinite(_maxSeconds) && _maxSeconds > 0f ? _maxSeconds : BattleResolver.DefaultMaxSeconds;
+        int maxSteps = Math.Max(1, (int)MathF.Ceiling(capSeconds / BattleSimulation.TickSeconds)) + 16;
+        for (int i = 0; Result is null && i < maxSteps; i++) Step();
+        if (Result is null) FinishIfReady(force: true);
         return Result!;
     }
 

@@ -264,6 +264,12 @@ public sealed class BattleGunState
     // The game's hit points for parts were not traced; this scale is OpenUAD's.
     public float MaxHp => 60f * Spec.Gun.CaliberInch;
     public bool IsDestroyed { get; internal set; }
+    /// <summary>Per-group aim progress: 0 to 1 while ranging, 1 to 100,000 once target-locked.</summary>
+    public float AimProgress { get; internal set; }
+    internal float? LastAimBearing { get; set; }
+    internal float? LastAimRange { get; set; }
+    internal bool LastSalvoHit { get; set; }
+    internal float LastAimDelta { get; set; }
 }
 
 public sealed class TorpedoTubeState
@@ -357,7 +363,7 @@ public sealed class BattleShip
     public bool Spotted { get; internal set; } = true;
     /// <summary>Battle time in seconds until which firing has given the ship's position away.</summary>
     public float RevealedUntil { get; internal set; }
-    /// <summary>0 to 1: how well the guns have found the target's range.</summary>
+    /// <summary>0 to 1: how well the guns have found the target's range (clamped max across active gun groups).</summary>
     public float AimProgress { get; internal set; }
     public IReadOnlyList<BattleSection> Sections { get; }
     public IReadOnlyList<BattleGunState> Guns { get; }
