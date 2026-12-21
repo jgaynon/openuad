@@ -71,6 +71,11 @@ public partial class MainShell : Control
     private HSlider _quartersSlider = null!;
     private Label _designHeader = null!;
     private SectionMap _designSections = null!;
+    private GridContainer _componentsGrid = null!;
+    private Label _componentStatus = null!;
+    private readonly HashSet<string> _selectedComponents = new(StringComparer.Ordinal);
+    private RichTextLabel _designCrewText = null!;
+    private int _selectedComponentTypeIndex = -1;
     private static readonly string[] LevelNames = { "Very Low", "Low", "Medium", "High", "Very High" };
     private static readonly string[] QuarterNames = { "Cramped", "Standard", "Spacious" };
     private Node3D _shipRoot = null!;
@@ -927,18 +932,24 @@ public partial class MainShell : Control
         overlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         frame.AddChild(overlay);
 
-        // Left column: Designs, Characteristics, Crew and the order card.
-        var left = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
-        left.AnchorLeft = 0f;
-        left.AnchorRight = 0f;
-        left.AnchorTop = 0f;
-        left.AnchorBottom = 1f;
-        left.OffsetLeft = 12f;
-        left.OffsetRight = 376f;
-        left.OffsetTop = 10f;
-        left.OffsetBottom = -14f;
+        // Left column: Designs, Characteristics, Crew and Components in a scroll, as in the original's stack.
+        var leftScroll = new ScrollContainer
+        {
+            MouseFilter = MouseFilterEnum.Stop,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        };
+        leftScroll.AnchorLeft = 0f;
+        leftScroll.AnchorRight = 0f;
+        leftScroll.AnchorTop = 0f;
+        leftScroll.AnchorBottom = 1f;
+        leftScroll.OffsetLeft = 12f;
+        leftScroll.OffsetRight = 376f;
+        leftScroll.OffsetTop = 10f;
+        leftScroll.OffsetBottom = -14f;
+        overlay.AddChild(leftScroll);
+        var left = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         left.AddThemeConstantOverride("separation", 8);
-        overlay.AddChild(left);
+        leftScroll.AddChild(left);
         left.AddChild(BuildDesignsPanel());
 
         var (characteristics, controls) = Ui.Panel("Characteristics");
@@ -1006,16 +1017,26 @@ public partial class MainShell : Control
         left.AddChild(crewCard);
         _quartersSlider = Step(crewBox, "Quarters", QuarterNames, 1);
 
-        var (orderCard, orderBox) = Ui.Panel("Order");
-        orderCard.MouseFilter = MouseFilterEnum.Stop;
-        left.AddChild(orderCard);
-        _addToFleetButton = new Button { Text = "Order ship", Disabled = true };
-        _addToFleetButton.Pressed += OrderConstructorDesign;
-        orderBox.AddChild(_addToFleetButton);
-        _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        orderBox.AddChild(_fleetAdditionStatus);
+        // Components tile panel: game component types grouped as tiles; equipment types toggle into the design.
+        var (componentsCard, componentsBox) = Ui.Panel("Components");
+        componentsCard.MouseFilter = MouseFilterEnum.Stop;
+        left.AddChild(componentsCard);
+        var componentScroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(0, 100),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        };
+        componentsBox.AddChild(componentScroll);
+        _componentsGrid = new GridContainer { Columns = 4, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _componentsGrid.AddThemeConstantOverride("h_separation", 4);
+        _componentsGrid.AddThemeConstantOverride("v_separation", 4);
+        componentScroll.AddChild(_componentsGrid);
+        _componentStatus = Ui.Label("", 11, UiTheme.TextSecondary);
+        _componentStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        componentsBox.AddChild(_componentStatus);
 
-        // Right column: the design's figures and its section silhouettes, as in the original's Overview and Sections.
+        // Right column: the design's figures, section silhouettes, Crew Info and Order, as in the original.
         var right = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         right.AnchorLeft = 1f;
         right.AnchorRight = 1f;
@@ -1025,7 +1046,7 @@ public partial class MainShell : Control
         right.OffsetRight = -12f;
         right.OffsetTop = 10f;
         right.OffsetBottom = -14f;
-        right.AddThemeConstantOverride("separation", 8);
+        right.AddThemeConstantOverride("separation", 6);
         overlay.AddChild(right);
 
         var (overview, overviewBox) = Ui.Panel("Overview");
@@ -1040,14 +1061,56 @@ public partial class MainShell : Control
         var (sectionsCard, sectionsBox) = Ui.Panel("Sections");
         sectionsCard.MouseFilter = MouseFilterEnum.Stop;
         right.AddChild(sectionsCard);
-        _designSections = new SectionMap { CustomMinimumSize = new Vector2(0, 148), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _designSections = new SectionMap { CustomMinimumSize = new Vector2(0, 118), MouseFilter = Control.MouseFilterEnum.Ignore };
         sectionsBox.AddChild(_designSections);
+
+        // Crew Info as its own card, as in the original's lower-right panel.
+        var (designCrewCard, designCrewBox) = Ui.Panel("Crew Info");
+        designCrewCard.MouseFilter = MouseFilterEnum.Stop;
+        right.AddChild(designCrewCard);
+        _designCrewText = new RichTextLabel { BbcodeEnabled = true, FitContent = true, ScrollActive = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _designCrewText.AddThemeFontSizeOverride("normal_font_size", 13);
+        _designCrewText.AddThemeFontSizeOverride("bold_font_size", 13);
+        designCrewBox.AddChild(_designCrewText);
+
+        var (orderCard, orderBox) = Ui.Panel("Order");
+        orderCard.MouseFilter = MouseFilterEnum.Stop;
+        right.AddChild(orderCard);
+        _addToFleetButton = new Button { Text = "Order ship", Disabled = true };
+        _addToFleetButton.Pressed += OrderConstructorDesign;
+        orderBox.AddChild(_addToFleetButton);
+        _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        orderBox.AddChild(_fleetAdditionStatus);
+
+        // Top toolbar: Exit and Save Design, floating over the dockyard as in the original's designer toolbar.
+        var (toolbar, toolbarBox) = Ui.Panel();
+        toolbar.AnchorLeft = 0.5f;
+        toolbar.AnchorRight = 0.5f;
+        toolbar.OffsetLeft = -190f;
+        toolbar.OffsetRight = 190f;
+        toolbar.OffsetTop = 8f;
+        toolbar.OffsetBottom = 48f;
+        toolbar.MouseFilter = MouseFilterEnum.Stop;
+        overlay.AddChild(toolbar);
+        var toolbarRow = new HBoxContainer();
+        toolbarRow.AddThemeConstantOverride("separation", 8);
+        toolbarBox.AddChild(toolbarRow);
+        var exitButton = new Button { Text = "◀ Exit", TooltipText = "Return to the campaign map." };
+        exitButton.Pressed += () => SelectTab("Campaign Map");
+        toolbarRow.AddChild(exitButton);
+        var saveButton = new Button { Text = "Save Design", TooltipText = "Save the current design to the Designs list." };
+        saveButton.Pressed += SaveCurrentDesign;
+        toolbarRow.AddChild(saveButton);
+        var toolbarTitle = Ui.Label("Ship Constructor", 15, UiTheme.Accent);
+        toolbarTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        toolbarTitle.HorizontalAlignment = HorizontalAlignment.Center;
+        toolbarRow.AddChild(toolbarTitle);
 
         // Weight and cost over the view, as the game's designer shows them.
         _designHeader = new Label
         {
             HorizontalAlignment = HorizontalAlignment.Center,
-            AnchorLeft = 0f, AnchorRight = 1f, OffsetTop = 8f,
+            AnchorLeft = 0f, AnchorRight = 1f, OffsetTop = 48f,
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         _designHeader.AddThemeFontSizeOverride("font_size", 24);
@@ -1192,6 +1255,7 @@ public partial class MainShell : Control
         RebuildResearch();
 
         RefreshDesignerStats();
+        RefreshComponentsPanel();
         RefreshFleetView();
     }
 
@@ -1372,6 +1436,95 @@ public partial class MainShell : Control
         InCampaign = _sim.Nations.Any(n => n.IsHuman),
     };
 
+    private static string ComponentTypeLabel(string type)
+    {
+        string label = type.Replace('_', ' ');
+        label = char.ToUpperInvariant(label[0]) + label[1..];
+        return label switch
+        {
+            "Engine" => "Engines",
+            "Boilers" => "Boilers",
+            "Minesweep" => "Minesweep",
+            "Depthcharge" => "Depth Chg",
+            "Torpedo size" => "Torpedoes",
+            "Torpedo prop" => "Torp Prop",
+            "Torpedo belt" => "Torp Belt",
+            "Turret traverse" => "Turret Trav",
+            "Gun reload" => "Gun Reload",
+            "Shell ap" => "Shell AP",
+            "Shell he" => "Shell HE",
+            "Ammo torp" => "Ammo Torp",
+            "Ammo shell" => "Ammo Shell",
+            "Shell ratio main" => "Ratio Main",
+            "Shell ratio sec" => "Ratio Sec",
+            "Aux eng" => "Aux Engine",
+            "Multi bottom" => "Multi Bot",
+            _ => label.Length > 11 ? label[..11] : label,
+        };
+    }
+
+    /// <summary>Builds the Components tile panel from the game's components catalog; clicking a tile selects that type.</summary>
+    private void RefreshComponentsPanel()
+    {
+        if (_componentsGrid is null) return;
+        foreach (var child in _componentsGrid.GetChildren()) child.QueueFree();
+        var types = _shipCatalog.Components.Values
+            .GroupBy(c => c.Type, StringComparer.Ordinal)
+            .Where(g => g.Key.Length > 0)
+            .Select(g => (Type: g.Key, Ids: g.Select(c => c.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray()))
+            .OrderBy(g => g.Type switch
+            {
+                "engine" => 0,
+                "boilers" => 1,
+                "propellant" => 2,
+                "mines" => 3,
+                "minesweep" => 4,
+                "depthcharge" => 5,
+                _ => 10,
+            })
+            .ThenBy(g => g.Type, StringComparer.Ordinal)
+            .ToList();
+        if (types.Count == 0)
+        {
+            _componentsGrid.AddChild(new Label { Text = "No components loaded" });
+            _componentStatus.Text = "";
+            return;
+        }
+        if (_selectedComponentTypeIndex < 0 || _selectedComponentTypeIndex >= types.Count) _selectedComponentTypeIndex = 0;
+        for (int i = 0; i < types.Count; i++)
+        {
+            var (type, ids) = types[i];
+            bool active = i == _selectedComponentTypeIndex;
+            var tile = new Button
+            {
+                Text = $"{ComponentTypeLabel(type)}\n{ids.Length}",
+                CustomMinimumSize = new Vector2(80, 44),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                ClipText = true,
+                TooltipText = $"{ComponentTypeLabel(type)}: {string.Join(", ", ids.Take(12))}",
+                FocusMode = FocusModeEnum.None,
+            };
+            tile.AddThemeFontSizeOverride("font_size", 11);
+            if (active)
+            {
+                tile.AddThemeStyleboxOverride("normal", UiTheme.CategoryBox(true));
+                tile.AddThemeColorOverride("font_color", UiTheme.AccentText);
+                tile.AddThemeColorOverride("font_hover_color", UiTheme.AccentText);
+            }
+            int index = i;
+            tile.Pressed += () =>
+            {
+                _selectedComponentTypeIndex = index;
+                RefreshComponentsPanel();
+            };
+            _componentsGrid.AddChild(tile);
+        }
+        var selected = types[_selectedComponentTypeIndex];
+        string names = string.Join(", ", selected.Ids.Take(5));
+        if (selected.Ids.Length > 5) names += $" +{selected.Ids.Length - 5} more";
+        _componentStatus.Text = $"{ComponentTypeLabel(selected.Type)}: {names}";
+    }
+
     private void RefreshDesignerStats()
     {
         _addToFleetButton.Disabled = true;
@@ -1430,27 +1583,40 @@ public partial class MainShell : Control
             $"Engines {Value($"{res.PropulsionWeightTons:N0} t")} · Parts {Value($"{res.PartsWeightTons:N0} t")}",
             $"Mines and charges {Value($"{res.ComponentsWeightTons:N0} t")} · Crew {Value($"{res.CrewWeightTons:N0} t")}",
             "Remaining: " + Value($"{res.RemainingTonnage:+#,##0;-#,##0;0} t"),
-            "",
-            "[b]Crew Info[/b]",
-            "Complement: " + Value($"{res.TotalCrew:N0}"),
         };
-        // A new design's crew starts at the least trained level, as in the original's constructor.
-        _trainingLevels ??= _gameData is null ? Array.Empty<CrewTrainingLevel>() : CrewTrainingLevel.FromGameData(_gameData);
-        if (_trainingLevels.Count > 0)
-        {
-            var level = _trainingLevels[0];
-            lines.Add("Training Level: " + Value(level.Name));
-            lines.Add($"Accuracy {Value(CrewTrainingLevel.Percent(level.Accuracy))} · Aiming {Value(CrewTrainingLevel.Percent(level.Aiming))}");
-            lines.Add($"Reload Time {Value(CrewTrainingLevel.Percent(level.Reload))} · Damage Control {Value(CrewTrainingLevel.Percent(level.DamageControl))}");
-        }
         if (res.Issues.Count > 0)
         {
             lines.Add("");
             lines.Add("[color=#ff6a5a]Design issues:[/color]");
             foreach (var issue in res.Issues)
-                lines.Add($"[color=#ff6a5a]• {issue.Message}[/color]");
+                lines.Add($"[color=#ff6a5a] {issue.Message}[/color]");
         }
         _designerStats.Text = string.Join("\n", lines);
+
+        // Crew Info is its own lower-right card, as in the original.
+        _trainingLevels ??= _gameData is null ? Array.Empty<CrewTrainingLevel>() : CrewTrainingLevel.FromGameData(_gameData);
+        var crewLines = new List<string>
+        {
+            "Complement: " + Value($"{res.TotalCrew:N0}"),
+        };
+        if (_trainingLevels.Count > 0)
+        {
+            var level = _trainingLevels[0];
+            crewLines.Add("Training Level: " + Value(level.Name));
+            crewLines.Add($"Accuracy {Value(CrewTrainingLevel.Percent(level.Accuracy))} · Aiming {Value(CrewTrainingLevel.Percent(level.Aiming))}");
+            crewLines.Add($"Reload Time {Value(CrewTrainingLevel.Percent(level.Reload))} · Damage Control {Value(CrewTrainingLevel.Percent(level.DamageControl))}");
+        }
+        if (_ship is not null)
+        {
+            float[] stations = new float[4];
+            stations[(int)CrewStation.Control] = _ship.Hull.Crew;
+            foreach (var part in OutfittedDesign.CrewStationParts(_ship))
+                stations[(int)part.Station] += part.Crew;
+            crewLines.Add("[b]Battle Stations Crew[/b]");
+            crewLines.Add($"Control: {Value($"{stations[0]:N0}")} · Main Guns: {Value($"{stations[1]:N0}")}");
+            crewLines.Add($"Sec Guns: {Value($"{stations[2]:N0}")} · Torpedoes: {Value($"{stations[3]:N0}")}");
+        }
+        _designCrewText.Text = string.Join("\n", crewLines);
         float used = bp.TargetDisplacementTons > 0f ? res.TotalWeightTons / bp.TargetDisplacementTons : 0f;
         _designHeader.Text = $"Weight: {res.TotalWeightTons:N0} / {bp.TargetDisplacementTons:N0} t ({used:P0})\nCost: ${res.TotalCost:N0}";
         _designHeader.AddThemeColorOverride("font_color", res.RemainingTonnage < 0f ? new Color(1f, 0.35f, 0.3f) : Colors.White);

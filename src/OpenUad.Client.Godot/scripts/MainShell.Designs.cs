@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using OpenUad.Core.ShipDesign;
@@ -7,63 +8,114 @@ namespace OpenUad.Client.Godot;
 
 public partial class MainShell
 {
-    private VBoxContainer? _designList;
+    private GridContainer? _designList;
     private bool _cliDesignLoaded;
+    private readonly List<ShipBlueprint> _savedDesigns = new();
 
-    /// <summary>The Designs card over the left of the constructor's view, as in the original.</summary>
+    /// <summary>The Designs card over the left of the constructor's view: a thumbnail grid as in the original.</summary>
     private Control BuildDesignsPanel()
     {
         var (panel, box) = Ui.Panel("Designs");
         panel.MouseFilter = MouseFilterEnum.Stop;
         var scroll = new ScrollContainer
         {
-            CustomMinimumSize = new Vector2(0, 80),
+            CustomMinimumSize = new Vector2(0, 96),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
         };
         box.AddChild(scroll);
-        _designList = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        _designList.AddThemeConstantOverride("separation", 4);
+        _designList = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _designList.AddThemeConstantOverride("h_separation", 5);
+        _designList.AddThemeConstantOverride("v_separation", 5);
         scroll.AddChild(_designList);
         return panel;
     }
 
-    /// <summary>Lists the player's designs; choosing one loads its hull, tonnage, speed, armour and characteristics.</summary>
+    private Button DesignTileButton(string shipClass, string title, float tons, bool newDesign, Action pressed, string? tooltip = null)
+    {
+        var tile = new Button
+        {
+            CustomMinimumSize = new Vector2(106, 82),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ClipText = true,
+            TooltipText = tooltip ?? title,
+            FocusMode = FocusModeEnum.None,
+        };
+        tile.Pressed += pressed;
+        var thumb = new DesignThumbnail
+        {
+            ShipClass = shipClass,
+            Title = title,
+            Tons = tons,
+            NewDesign = newDesign,
+        };
+        tile.AddChild(thumb);
+        thumb.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        return tile;
+    }
+
+    /// <summary>Lists the player's designs as thumbnail tiles; choosing one loads its hull, tonnage, speed and armour.</summary>
     private void RefreshDesignList()
     {
         if (_designList is null) return;
         foreach (var child in _designList.GetChildren()) child.QueueFree();
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
-        var designs = player is null ? Array.Empty<NationDesign>() : DesignLibrary.Designs(player).ToArray();
-        if (designs.Length == 0)
+        var designs = new List<(string ShipClass, ShipBlueprint Design, int Ships)>();
+        if (player is not null)
+            foreach (var entry in DesignLibrary.Designs(player))
+                designs.Add((entry.ShipClass, entry.Design, entry.Ships));
+        foreach (var saved in _savedDesigns)
         {
-            _designList.AddChild(new Label { Text = "No designs yet", Modulate = new Color(1f, 1f, 1f, 0.6f) });
-            return;
+            var hull = _hulls.FirstOrDefault(h => h.Name == saved.HullPartName);
+            designs.Insert(0, (hull?.Params.ShipType ?? "ship", saved, 0));
         }
-        foreach (var entry in designs.Take(10))
+        if (designs.Count == 0 && player is not null)
+            _designList.AddChild(new Label { Text = "No designs yet", Modulate = new Color(1f, 1f, 1f, 0.6f) });
+        foreach (var (shipClass, design, ships) in designs.Take(12))
         {
-            var hull = _hulls.FirstOrDefault(h => h.Name == entry.Design.HullPartName);
-            string name = hull?.DisplayName ?? entry.Design.HullPartName;
-            var button = new Button
-            {
-                Text = $"{entry.ShipClass.ToUpperInvariant()} {name} · {entry.Design.TargetDisplacementTons:N0} t" + (entry.Ships > 1 ? $" ×{entry.Ships}" : ""),
-                Alignment = HorizontalAlignment.Left,
-                Disabled = hull is null,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                ClipText = true,
-                TooltipText = hull is null ? "This design's hull is not in the game files." : "Load this design",
-            };
-            var design = entry.Design;
-            button.Pressed += () => LoadDesign(design);
+            var hull = _hulls.FirstOrDefault(h => h.Name == design.HullPartName);
+            string className = shipClass.ToUpperInvariant();
+            string name = design.Name + (ships > 1 ? $" ×{ships}" : "");
+            var button = DesignTileButton(className, name, design.TargetDisplacementTons, false, () => LoadDesign(design),
+                hull is null ? "This design's hull is not in the game files." : $"Load {name}");
+            button.Disabled = hull is null;
             _designList.AddChild(button);
         }
-        if (designs.Length > 10) _designList.AddChild(new Label { Text = $"and {designs.Length - 10} more" });
+        var newTile = DesignTileButton("NEW", "New Design", 0f, true, StartNewDesign, "Start a new design from the default hull");
+        _designList.AddChild(newTile);
+        if (designs.Count > 12) _designList.AddChild(new Label { Text = $"and {designs.Count - 12} more" });
         // --load-design N loads the player's Nth design (from 1) once, to check the list in screenshots.
-        if (!_cliDesignLoaded && int.TryParse(CliValue("--load-design"), out int pick) && pick >= 1 && pick <= designs.Length)
+        if (!_cliDesignLoaded && int.TryParse(CliValue("--load-design"), out int pick) && pick >= 1 && pick <= designs.Count)
         {
             _cliDesignLoaded = true;
             LoadDesign(designs[pick - 1].Design);
         }
+    }
+
+    private void StartNewDesign()
+    {
+        if (_hulls.Count == 0) return;
+        int at = _hulls.FindIndex(h => h.Name.Equals("bc_5_britain", StringComparison.OrdinalIgnoreCase));
+        if (at < 0) at = 0;
+        _hullMeshSelector.Select(at + 1);
+        _selectedComponents.Clear();
+        OnHullSelected();
+        RefreshComponentsPanel();
+    }
+
+    private void SaveCurrentDesign()
+    {
+        if (_ship is null)
+        {
+            _fleetAdditionStatus.Text = "Select a hull before saving a design.";
+            return;
+        }
+        var blueprint = ConstructorBlueprint(_ship);
+        blueprint = blueprint with { Name = blueprint.Name + " (Custom)" };
+        _savedDesigns.Insert(0, blueprint);
+        if (_savedDesigns.Count > 12) _savedDesigns.RemoveAt(_savedDesigns.Count - 1);
+        RefreshDesignList();
+        _fleetAdditionStatus.Text = $"Saved design: {blueprint.Name}.";
     }
 
     private void LoadDesign(ShipBlueprint design)
@@ -73,12 +125,15 @@ public partial class MainShell
         _hullMeshSelector.Selected = at + 1;
         ApplyHullLimits();
         _displacementSlider.SetValueNoSignal(design.TargetDisplacementTons);
+        _selectedComponents.Clear();
+        foreach (string component in design.ComponentNames) _selectedComponents.Add(component);
         Rebuild3DShipPreview();
         _speedSlider.SetValueNoSignal(design.DesignSpeedKnots);
         _beltSlider.SetValueNoSignal(design.Armor.BeltInches);
         _rangeSlider.SetValueNoSignal(design.OperatingRange);
         _bulkheadsSlider.SetValueNoSignal(design.Survivability);
         _quartersSlider.SetValueNoSignal(design.Quarters);
+        RefreshComponentsPanel();
         RefreshDesignerStats();
     }
 }
