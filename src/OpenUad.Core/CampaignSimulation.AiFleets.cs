@@ -9,6 +9,33 @@ namespace OpenUad.Core;
 
 public sealed partial class CampaignSimulation
 {
+    private LoadedGameData? _aiData;
+    private ShipCatalog? _aiCatalog;
+    private int _aiMaxShipsPerNation = 24;
+    private int _aiMaxConcurrentBuilds = 3;
+    private IReadOnlySet<string>? _aiSkipNations;
+
+    /// <summary>
+    /// Enables deterministic live AI shipbuilding during <see cref="NextTurn"/> for non-human major nations
+    /// (skipped for imported vanilla campaigns and any nation in <paramref name="skipNations"/>).
+    /// Not serialized; re-apply after loading a save.
+    /// </summary>
+    public void ConfigureAiShipbuilding(
+        LoadedGameData? data,
+        ShipCatalog? catalog,
+        int maxShipsPerNation = 24,
+        int maxConcurrentBuilds = 3,
+        IReadOnlySet<string>? skipNations = null)
+    {
+        _aiData = data;
+        _aiCatalog = catalog;
+        _aiMaxShipsPerNation = Math.Max(0, maxShipsPerNation);
+        _aiMaxConcurrentBuilds = Math.Max(1, maxConcurrentBuilds);
+        _aiSkipNations = skipNations;
+        if (data is not null && Nations.Any(n => !n.IsHuman && n.Personality is null))
+            AssignPersonalities(data);
+    }
+
     /// <summary>
     /// Simulates the pre-game preparation months (battle formulas §21) to populate major nations' starting fleets
     /// using each nation's AI personality <c>buildRatio</c> weights and <see cref="AiShipDesigner"/>.
@@ -19,7 +46,8 @@ public sealed partial class CampaignSimulation
         ShipCatalog catalog,
         bool skipHuman = false,
         int? preparationYears = null,
-        int maxShipsPerNation = 24)
+        int maxShipsPerNation = 24,
+        IReadOnlySet<string>? skipNations = null)
     {
         float years = preparationYears ?? Params.GetFloat("fleet_generation_years", 5f);
         int months = Math.Max(0, (int)(years * 12f));
@@ -36,7 +64,7 @@ public sealed partial class CampaignSimulation
             for (int i = 0; i < majors.Count; i++)
             {
                 var nation = majors[i];
-                if (skipHuman && nation.IsHuman) continue;
+                if ((skipHuman && nation.IsHuman) || skipNations?.Contains(nation.Id) == true) continue;
                 bool due = Math.Abs(turn - i) % indexChance == 0 || random.Chance(percentChance);
                 if (due)
                 {
@@ -47,12 +75,26 @@ public sealed partial class CampaignSimulation
             // Advance AI shipyard queues each preparation month so hulls launch before turn 0.
             foreach (var nation in majors)
             {
-                if (skipHuman && nation.IsHuman) continue;
+                if ((skipHuman && nation.IsHuman) || skipNations?.Contains(nation.Id) == true) continue;
                 AdvanceShipyard(nation);
             }
         }
 
         return totalOrdered;
+    }
+
+    private void RunAiShipbuilding(NationState nation)
+    {
+        if (_aiData is null || _aiCatalog is null || _aiMaxShipsPerNation <= 0) return;
+        if (nation.IsHuman || !nation.IsMajorPower || nation.ImportedEconomy is not null) return;
+        if (_aiSkipNations?.Contains(nation.Id) == true) return;
+        if (nation.Shipyard.Count >= _aiMaxConcurrentBuilds) return;
+
+        int year = StartYear + CurrentTurn / 12;
+        var random = new BattleRandom(AiPersonality.Mix($"{nation.Id}:ai_build:{CurrentTurn}", RandomSeed));
+        int budgetSlots = _aiMaxConcurrentBuilds - nation.Shipyard.Count;
+        AiManageFleet(nation, _aiData, _aiCatalog, year, prewarming: false,
+            maxOrders: Math.Min(2, budgetSlots), random, _aiMaxShipsPerNation);
     }
 
     /// <summary>

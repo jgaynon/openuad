@@ -300,7 +300,8 @@ public partial class MainShell
             .Where(s => !s.IsSunk).Select(s => (n, s))).ToArray())
         {
             var ship = saved;
-            if (ship.Blueprint is null && ship.ImportedState is not null) continue;
+            // Imported vanilla ships and headless AI-built ships carry no prefab Blueprint.
+            if (ship.Blueprint is null) continue;
             if (ship.Blueprint is not { } design || _outfitter is null ||
                 !_shipCatalog.Parts.TryGetValue(design.HullPartName, out var hull) || hull.Type != "hull" ||
                 _outfitter.Outfit(hull, design.TargetDisplacementTons) is not { } outfit ||

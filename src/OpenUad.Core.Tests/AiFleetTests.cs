@@ -16,6 +16,7 @@ internal static class AiFleetTests
         yield return ("AiShipDesigner builds battle-ready warships across surface classes", DesignsAllSurfaceClasses);
         yield return ("GenerateStartingFleets populates deterministic major-nation fleets and round-trips through OpenUadCampaignSave", PreGameFleetGenerationAndRoundTrip);
         yield return ("AI-generated fleets resolve a tactical battle cleanly", AiGeneratedFleetsFight);
+        yield return ("Live AI shipbuilding orders and commissions ships deterministically during NextTurn", LiveAiShipbuilding);
     }
 
     private static void BuildRatiosParsing()
@@ -127,6 +128,51 @@ internal static class AiFleetTests
             maxSeconds: 1800f);
         Assert(result.Ships.Count > 0 && result.Duration > 0f, "battle between AI fleets must run");
         Assert(result.Ships.Any(s => s.DamageTaken > 0f), "battle between AI fleets must deal damage");
+    }
+
+    private static void LiveAiShipbuilding()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 2026);
+        var skip = new HashSet<string>(StringComparer.Ordinal) { "germany" };
+        sim.ConfigureAiShipbuilding(data, catalog, maxShipsPerNation: 6, maxConcurrentBuilds: 2, skipNations: skip);
+
+        for (int turn = 0; turn < 12; turn++) sim.NextTurn();
+
+        var human = sim.Nations.First(n => n.IsHuman);
+        var skipped = sim.Nations.First(n => n.Id == "germany");
+        Assert(human.Fleet.Count == 0 && human.Shipyard.Count == 0, "live AI shipbuilding must not order ships for the player");
+        Assert(skipped.Fleet.Count == 0 && skipped.Shipyard.Count == 0, "live AI shipbuilding must respect skipNations");
+
+        var aiMajors = sim.Nations.Where(n => n.IsMajorPower && !n.IsHuman && !skip.Contains(n.Id)).ToList();
+        Assert(aiMajors.Any(n => n.Fleet.Count > 0 || n.Shipyard.Count > 0), "AI majors must order/commission ships during play");
+        Assert(aiMajors.All(n => n.Fleet.Count + n.Shipyard.Count <= 6), "AI majors must respect maxShipsPerNation");
+        Assert(aiMajors.All(n => n.Shipyard.Count <= 2), "AI majors must respect maxConcurrentBuilds");
+
+        // Save/reload lockstep with live AI shipbuilding re-applied.
+        string folder = Directory.CreateTempSubdirectory("openuad-ai-live").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "live.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            reloaded.ConfigureAiShipbuilding(data, catalog, maxShipsPerNation: 6, maxConcurrentBuilds: 2, skipNations: skip);
+
+            sim.NextTurn();
+            reloaded.NextTurn();
+            foreach (var n in sim.Nations)
+            {
+                var twin = reloaded.Nations.First(m => m.Id == n.Id);
+                Assert(twin.Fleet.Count == n.Fleet.Count && twin.Shipyard.Count == n.Shipyard.Count,
+                    $"live AI shipbuilding diverged on {n.Id}");
+                Assert(Math.Abs(twin.Cash - n.Cash) <= 1e-6, $"live AI shipbuilding cash diverged on {n.Id}");
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     private static void Assert(bool condition, string message)

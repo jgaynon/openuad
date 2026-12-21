@@ -335,6 +335,9 @@ public partial class MainShell : Control
         sim.TransportFactory = _demoCampaign ? null : BuildTransport;
         // Personalities come from the game data, so a loaded campaign takes them again.
         if (!_demoCampaign && _gameData is not null) sim.AssignPersonalities(_gameData);
+        // Keep the primary tactical rival on its 3D-outfitted ships (BattleView requires outfits per ship).
+        var skip = _enemyNation is null ? null : new HashSet<string>(StringComparer.Ordinal) { _enemyNation.Id };
+        sim.ConfigureAiShipbuilding(_demoCampaign ? null : _gameData, _demoCampaign ? null : _shipCatalog, skipNations: skip);
     }
 
     // Transports exist only for the battle they sail in; their outfits are kept apart from the fleets' and dropped
@@ -390,6 +393,10 @@ public partial class MainShell : Control
         if (humanHulls.Count == 0 || enemyHulls.Count == 0) return;
         AddFleetShips(human, humanHulls, 0, humanHulls.Count, side: 0);
         AddFleetShips(_enemyNation, enemyHulls, 0, enemyHulls.Count, side: 1);
+        // Other major nations get pre-warmed fleets via §21; player and primary rival keep their 3D-outfitted squadrons.
+        var skip = new HashSet<string>(StringComparer.Ordinal) { _enemyNation.Id };
+        _sim.ConfigureAiShipbuilding(_gameData, _shipCatalog, skipNations: skip);
+        _sim.GenerateStartingFleets(_gameData, _shipCatalog, skipHuman: true, maxShipsPerNation: 12, skipNations: skip);
         ConfigureDefaultFleetTheatre(_sim);
         ApplyTheatrePortCapacities(_sim);
         RefreshFleetView();

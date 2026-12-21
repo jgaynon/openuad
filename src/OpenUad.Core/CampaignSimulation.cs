@@ -269,6 +269,7 @@ public sealed partial class CampaignSimulation
         {
             ReplenishCrews(nation);
             TrainCrews(nation);
+            RunAiShipbuilding(nation);
             AdvanceShipyard(nation);
             if (FleetTheatre?.StationFor(nation.Id) is { Position: not FleetPosition.HomePort }) continue;
             for (int i = 0; i < nation.Fleet.Count; i++)

@@ -770,8 +770,9 @@ internal static class CampaignSaveTests
         // Battles only resolve when the campaign carries battle rules; CreateFromData does not set them.
         sim.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
 
-        // Pre-game preparation years (§21) populate major nations' starting fleets.
+        // Pre-game preparation years (§21) populate major nations' starting fleets; live AI shipbuilding continues in play.
         int prewarmed = sim.GenerateStartingFleets(data, catalog, maxShipsPerNation: 10);
+        sim.ConfigureAiShipbuilding(data, catalog, maxShipsPerNation: 14, maxConcurrentBuilds: 2);
         int startShips = sim.Nations.Sum(n => n.Fleet.Count);
         Assert(prewarmed > 0 && startShips > 0, $"expected starting fleets from pre-warm, got ordered={prewarmed} afloat={startShips}");
         Console.WriteLine($"  pre-warm fleets: {startShips} ships afloat ({prewarmed} ordered)");
@@ -797,6 +798,7 @@ internal static class CampaignSaveTests
             string path = Path.Combine(folder, "soak.openuad");
             OpenUadCampaignSave.Write(path, sim);
             var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            reloaded.ConfigureAiShipbuilding(data, catalog, maxShipsPerNation: 14, maxConcurrentBuilds: 2);
 
             var (cashDrift, budgetDrift, techDrift, popDrift, tensionDrift) = AssertCampaignParity(sim, reloaded, "reload");
 
