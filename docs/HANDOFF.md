@@ -118,6 +118,8 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | e967461 | Phase 1 UI: replaced the campaign text dumps with structured panels — "Campaign Overview" (a "Your Nation" card, a nations table, and a diplomacy table with wars highlighted), "Research & Finances" (a finances breakdown table + research progress bars), and the fleet list (fleets + shipyards tables). Added `Ui.Scroll`/`SectionHeader`/`ProgressBar`/`Money`/`Signed`/`ClearChildren` helpers and a colored-row `SimpleTable`. |
 | 58b3385 | Phase 2 UI: the Campaign Map is now the campaign hub — it is the tab a campaign lands on (new/load/launch), its sidebar leads with a one-line player status strip, and land provinces are clickable (`Territory` now carries id/name, `CampaignChart` hit-tests the nearest province and highlights it, and the sidebar shows the province's controller/population/development). |
 | 58b3385 | Phase 2 UI: map as campaign hub — `CampaignChart` provinces now carry id/name and are clickable (a `ProvinceSelected` event + nearest-centroid hit-test with a highlight ring), the map sidebar gains a player status strip (cash/net/unrest) and a province readout (controller/population/development), and the map is now the default tab on new/load/launch. |
+| 9733a7d | Save-slot + Continue menu: `OpenUadCampaignSave.ReadSummary` reads a save's nation/year/turn/provenance without restoring it, and the main menu now offers New Campaign / Continue / Load Game / Quit, with a full-screen `LoadGameScreen` listing `.openuad` saves (nation, year, date, turn, last played, vanilla tag) and a browse fallback for vanilla saves. |
+| a7964d2 | UI integration tests: new `OpenUad.Client.Tests` Godot project on Chickensoft `GoDotTest` + `GodotTestDriver` (both target net10.0 / Godot 4.8). 8 tests cover `Ui` helpers, `SimpleTable`, and `MainMenu` (button labels + event wiring) plus a `Fixture` smoke test. Run with `.\scripts\run_godot.ps1 --headless --path src\OpenUad.Client.Tests --run-tests --quit-on-finish`. |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -236,7 +238,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 
 ## Recommended next three tasks
 
-The project has pivoted from parity to **UI polish for playtesting** (parity is close enough; the remaining gaps are UI-shaped). Phase 0 (theme + components + main menu), Phase 1 (structured campaign panels), and Phase 2 (map as the campaign hub) are shipped.
+The project has pivoted from parity to **UI polish for playtesting** (parity is close enough; the remaining gaps are UI-shaped). Phases 0–2 are shipped (theme + components, main menu, structured campaign panels, map as the campaign hub), plus a save-slot/Continue screen and a Chickensoft `GoDotTest` + `GodotTestDriver` UI test project.
 
 1. **Phase 3 — battle HUD & game feel:** order/formation controls, speed/pause feedback, a polished result screen, sound, screen transitions, and tooltips.
 2. **Event/notification feed (Phase 1 follow-up):** battle results still land in `_battleLog` (a RichTextLabel); a structured event feed (battles, alliances, surrenders, commissions, sinkings) driven by `TurnSummary` and battle outcomes is still open.
