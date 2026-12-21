@@ -30,6 +30,7 @@ internal static class CampaignSaveTests
         yield return ("New campaigns take each nation's starting government into income, army and naval share", NewCampaignGovernment);
         yield return ("New campaigns forecast each nation's wealth growth from its government, budget and starting year", NewCampaignWealthGrowth);
         yield return ("A real campaign save decodes into campaign state and ranks like ours", RealSave);
+        yield return ("A fresh campaign soaks sixty turns, saves and reloads cleanly", SoakTurns);
     }
 
     private static void SavedIntegers()
@@ -739,6 +740,79 @@ internal static class CampaignSaveTests
         foreach (var (savedCash, ourCash) in paired)
             Assert(ourCash > savedCash / 10 && ourCash < savedCash * 10,
                 $"our cash {ourCash:N0} is not within an order of magnitude of the saved {savedCash:N0}");
+    }
+
+    /// <summary>Soak: a fresh campaign runs sixty turns with battles auto-resolved, then saves, reloads and continues.</summary>
+    private static void SoakTurns()
+    {
+        // Missing fixtures throw BattleFixtures.Unavailable, which the runner reports as a skip.
+        var data = BattleFixtures.LoadVanillaTables();
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal);
+        // Battles only resolve when the campaign carries battle rules; CreateFromData does not set them.
+        sim.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+
+        // A campaign made from data starts with no fleets: only FromSave builds ships (CampaignFleet.FleetOf), and
+        // pre-game fleet generation is not implemented yet. Zero battles over sixty turns is therefore the expected
+        // outcome, and this assert will fail once fleets appear so the count gets revisited.
+        foreach (var nation in sim.Nations)
+            Assert(nation.Fleet.Count == 0, $"nation {nation.Id} starts with {nation.Fleet.Count} ships; pre-game fleets landed, update the soak expectations");
+
+        int battles = 0;
+        for (int turn = 1; turn <= 60; turn++)
+        {
+            var summary = sim.NextTurn();
+            Assert(summary.Turn == sim.CurrentTurn, $"the turn summary says {summary.Turn} but the campaign is on {sim.CurrentTurn}");
+            battles += summary.Battles.Count;
+            if (turn % 15 == 0)
+            {
+                int wars = sim.Relations.Count(r => r.AtWar);
+                int deployable = sim.Nations.Sum(n => n.Fleet.Count(s => sim.IsDeployable(s)));
+                Console.WriteLine($"  turn {turn} ({summary.Year}-{summary.Month:00}): wars {wars}, deployable ships {deployable}, battles so far {battles}");
+            }
+        }
+        Console.WriteLine($"  sixty turns complete: {battles} fleet battles auto-resolved");
+
+        string folder = Directory.CreateTempSubdirectory("openuad-soak").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "soak.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+
+            Assert(reloaded.CurrentTurn == sim.CurrentTurn, $"the reload landed on turn {reloaded.CurrentTurn}, expected {sim.CurrentTurn}");
+            double cashDrift = 0;
+            foreach (var nation in sim.Nations)
+            {
+                var twin = reloaded.Nations.FirstOrDefault(m => m.Id == nation.Id);
+                Assert(twin is not null, $"the reload lost nation {nation.Id}");
+                cashDrift = Math.Max(cashDrift, Math.Abs(nation.Cash - twin!.Cash));
+            }
+            Assert(cashDrift <= 1e-6, $"cash drifted by {cashDrift:N3} across the save/reload round trip");
+
+            // The reloaded campaign must re-serialise to the same bytes: nothing hidden was lost.
+            string again = Path.Combine(folder, "soak-again.openuad");
+            OpenUadCampaignSave.Write(again, reloaded);
+            Assert(File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(again)),
+                "the reloaded campaign re-serialises to different bytes");
+
+            // Both sides continue one turn: the seeded draw sequence must stay in lockstep.
+            var before = sim.NextTurn();
+            var after = reloaded.NextTurn();
+            Assert(after.Turn == before.Turn, $"the continued turns diverge: {after.Turn} vs {before.Turn}");
+            double continuedDrift = 0;
+            foreach (var nation in sim.Nations)
+            {
+                var twin = reloaded.Nations.FirstOrDefault(m => m.Id == nation.Id);
+                Assert(twin is not null, $"the continued reload lost nation {nation.Id}");
+                continuedDrift = Math.Max(continuedDrift, Math.Abs(nation.Cash - twin!.Cash));
+            }
+            Assert(continuedDrift <= 1e-6, $"cash drifted by {continuedDrift:N3} after continuing both sides");
+            Console.WriteLine($"  save/reload parity: turn {sim.CurrentTurn}, cash drift {cashDrift:E1} then {continuedDrift:E1}, re-serialization byte-identical");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     private static string? DecadeColumn(int year) => year switch
