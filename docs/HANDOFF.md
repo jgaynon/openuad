@@ -102,6 +102,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | 54fa37d | Battle objectives: typed campaign battles carry their sides' `sink`, `kill`, `protect` and `sink_tonnage` objectives and their `BattleDuration`; the main side's objectives end the battle as soon as they are met (sink for the main side, kill and sink tonnage for the attacker), and when time runs out a failed protect gives the attacker the win |
 | ad005b7 | Crew stations: a ship short of the crew its quarters call for (cramped quarters need the most) reloads guns and torpedoes more slowly, aims more slowly, shoots worse at long range and fights damage less well, by the `crew_*_penalty_*` parameters |
 | fd1e8ac | Per-station crew: the crew is split into control (hull, towers, funnels), main guns, secondary guns and torpedoes; a shell hit takes crew from the stations in the struck section, by their share there and their damage multipliers, and each penalty reads its own station |
+| 891c283 | Convoy transports: each side's transport count comes from the battle type's `MinTR`/`MaxTR`, and each is a random `tr` hull design (5,000-20,000 t, unarmed, tower and funnel, 11-14 kn) joining the battle in its own retreating division. Transports are battle-only (`isTempForBattle`), so fleet writeback already skips them, and the client clears its transport outfits only after handing them to the battle view |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -109,7 +110,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 ## Test results (last full run)
 
 - `dotnet run --project src/OpenUad.Core.Tests`: 203 passed, 0 failed, 9 skipped (skips need a local install or captures).
-- `dotnet run --project src/OpenUad.Assets.Tests`: 19 passed, 0 failed.
+- `dotnet run --project src/OpenUad.Assets.Tests`: 20 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
 - With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 212 passed, 0 failed, 0 skipped.
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
