@@ -17,6 +17,7 @@ internal static class AiFleetTests
         yield return ("GenerateStartingFleets populates deterministic major-nation fleets and round-trips through OpenUadCampaignSave", PreGameFleetGenerationAndRoundTrip);
         yield return ("AI-generated fleets resolve a tactical battle cleanly", AiGeneratedFleetsFight);
         yield return ("Live AI shipbuilding orders and commissions ships deterministically during NextTurn", LiveAiShipbuilding);
+        yield return ("AI ship orders keep the treasury reserve and commission on the construction clock", AiBudgetAndOrderTiming);
     }
 
     private static void BuildRatiosParsing()
@@ -174,6 +175,42 @@ internal static class AiFleetTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    private static void AiBudgetAndOrderTiming()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 2026);
+        var nation = sim.Nations.First(n => n.IsMajorPower && !n.IsHuman && n.ImportedEconomy is null);
+        // The AI keeps 5% of state budget in reserve: at 501 cash with a 10,000 budget (reserve 500) no ship fits.
+        nation.StateBudget = 10_000;
+        nation.Cash = 501;
+        int blocked = sim.AiManageFleet(nation, data, catalog, 1900, prewarming: false, maxOrders: 2,
+            new BattleRandom(3), maxShipsPerNation: 24);
+        Assert(blocked == 0 && nation.Shipyard.Count == 0 && Math.Abs(nation.Cash - 501) < 1e-6,
+            "AI orders must stop before spending into the 5% treasury reserve");
+
+        // An affordable order pays its cost immediately and enters the yard for the full construction period.
+        nation.StateBudget = 1_000_000_000;
+        nation.Cash = 5_000_000_000;
+        int ordered = sim.AiManageFleet(nation, data, catalog, 1900, prewarming: false, maxOrders: 1,
+            new BattleRandom(3), maxShipsPerNation: 24);
+        Assert(ordered == 1 && nation.Shipyard.Count == 1, $"expected one AI order, got {ordered}");
+        var order = nation.Shipyard[0];
+        int expectedMonths = CampaignSimulation.ConstructionMonths(order.Ship.Spec.Tonnage);
+        Assert(order.MonthsRemaining == expectedMonths && expectedMonths > 0,
+            $"AI order should start at {expectedMonths} months, got {order.MonthsRemaining}");
+        Assert(Math.Abs(nation.Cash - (5_000_000_000 - order.PaidCost)) < 1e-3, "AI order cost is paid up front");
+        Assert(order.Ship.HullPartName.Length > 0 && order.Ship.Condition == 1f && order.Ship.DesignCost > 0,
+            "AI order carries its hull and design cost");
+
+        // One turn of the shipyard clock ticks construction (or commissions it when the clock reaches zero).
+        string name = order.Ship.Name;
+        sim.NextTurn();
+        bool commissioned = nation.Fleet.Any(s => s.Name == name);
+        Assert(commissioned || nation.Shipyard.Any(o => o.Ship.Name == name && o.MonthsRemaining == expectedMonths - 1),
+            "AI ship order should advance one construction month per turn");
     }
 
     private static void Assert(bool condition, string message)
