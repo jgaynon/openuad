@@ -38,10 +38,10 @@ public partial class MainShell : Control
     private Label _dateLabel = null!;
     private Label _cashLabel = null!;
     private Label _sourceLabel = null!;
-    private RichTextLabel _campaignLog = null!;
-    private RichTextLabel _researchText = null!;
+    private VBoxContainer _overviewList = null!;
+    private VBoxContainer _researchList = null!;
     private RichTextLabel _designerStats = null!;
-    private RichTextLabel _fleetText = null!;
+    private VBoxContainer _fleetList = null!;
     private RichTextLabel _battleLog = null!;
     private Button _fightButton = null!;
     private Button _tacticalButton = null!;
@@ -302,11 +302,15 @@ public partial class MainShell : Control
         _tabs = new TabContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
         root.AddChild(_tabs);
 
-        _campaignLog = new RichTextLabel { Name = "Campaign Overview", FitContent = false };
-        _tabs.AddChild(_campaignLog);
+        var (overviewScroll, overviewList) = Ui.Scroll();
+        overviewScroll.Name = "Campaign Overview";
+        _overviewList = overviewList;
+        _tabs.AddChild(overviewScroll);
 
-        _researchText = new RichTextLabel { Name = "Research & Finances", FitContent = false };
-        _tabs.AddChild(_researchText);
+        var (researchScroll, researchList) = Ui.Scroll();
+        researchScroll.Name = "Research & Finances";
+        _researchList = researchList;
+        _tabs.AddChild(researchScroll);
 
         var designerTab = BuildDesignerTab();
         designerTab.Name = "3D Ship Constructor";
@@ -328,7 +332,7 @@ public partial class MainShell : Control
     private Control BuildFleetTab()
     {
         var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var left = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
+        var left = new VBoxContainer { CustomMinimumSize = new Vector2(560, 0) };
         split.AddChild(left);
         BuildFleetOrders(left);
         BuildEncounterControls(left);
@@ -342,8 +346,9 @@ public partial class MainShell : Control
         _fightButton.Pressed += OnFightPressed;
         left.AddChild(_fightButton);
 
-        _fleetText = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, FitContent = false };
-        left.AddChild(_fleetText);
+        var (fleetScroll, fleetList) = Ui.Scroll();
+        _fleetList = fleetList;
+        left.AddChild(fleetScroll);
 
         _battleLog = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill };
         split.AddChild(_battleLog);
@@ -634,7 +639,7 @@ public partial class MainShell : Control
 
     private void RefreshFleetView()
     {
-        if (_fleetText is null) return;
+        if (_fleetList is null) return;
         RefreshDesignList();
         RefreshEncounterControls();
         RefreshFleetOrders();
@@ -649,32 +654,7 @@ public partial class MainShell : Control
             .ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var spec in _fleetOutfits.Keys.Where(spec => !activeSpecs.Contains(spec)).ToArray())
             _fleetOutfits.Remove(spec);
-        var lines = new List<string>();
-        foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman)
-            .OrderByDescending(n => _vanillaTrial && n.IsHuman))
-        {
-            lines.Add($"=== {nation.DisplayName} ===");
-            if (!nation.IsHuman && _sim.FleetTheatre is { } theatre && theatre.StationFor(nation.Id) is { } station)
-                lines.Add($"  {FleetLocationText(theatre, station)}");
-            if (nation.Fleet.Count == 0) lines.Add("  (no ships)");
-            foreach (var ship in nation.Fleet)
-                lines.Add(ship.ImportedState is { } imported
-                    ? $"  {ship.Name} [{ship.ShipClass}] · {imported.Status} · {(string.IsNullOrEmpty(imported.Port) ? imported.Location ?? "—" : imported.Port)}"
-                    : $"  {ship.Name} [{ship.ShipClass}] condition {ship.Condition:P0}{(ship.RangeKm is > 0 ? $" · fuel {ship.Fuel:F0}%" : "")}");
-            if (nation.IsHuman && nation.Shipyard.Count > 0)
-            {
-                lines.Add("Shipyard");
-                bool building = false;
-                foreach (var order in nation.Shipyard)
-                {
-                    string state = order.MonthsRemaining == 0 ? "ready · waiting for fleet at port" :
-                        $"{(building ? "queued" : "building")} · {TravelTime(order.MonthsRemaining)}";
-                    building |= order.MonthsRemaining > 0;
-                    lines.Add($"  {order.Ship.Name} · {state}");
-                }
-            }
-        }
-        _fleetText.Text = string.Join("\n", lines);
+        RebuildFleetList();
     }
 
     private Control BuildDesignerTab()
@@ -953,36 +933,162 @@ public partial class MainShell : Control
             _cashLabel.Text = $"{human.DisplayName} Cash: ${human.Cash:N0} (Net: {bd.NetMonthlyIncome:+#,##0;-#,##0;0}/mo)";
         }
 
-        var lines = new List<string> { "=== Nations ===" };
-        foreach (var n in _sim.Nations)
-        {
-            var bd = EconomyEngine.ComputeMonthlyBreakdown(n, _sim.Params);
-            lines.Add($"• {n.DisplayName}: Cash ${n.Cash:N0} | Budget ${bd.MonthlyBudget:N0}/mo | Expenses ${bd.TotalExpenses:N0}/mo | Unrest {n.Unrest:F1}");
-        }
-        lines.Add("");
-        lines.Add("=== Diplomatic Relations ===");
-        foreach (var r in _sim.Relations)
-        {
-            lines.Add($"• {r.NationA} ↔ {r.NationB}: Tension {r.Tension:F1} | War={r.AtWar}");
-        }
-        if (lastSnap is not null && lastSnap.PeaceTriggers.Count > 0)
-        {
-            lines.Add($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}");
-        }
-        _campaignLog.Text = string.Join("\n", lines);
-
-        var rlines = new List<string> { "=== Active Research ===" };
-        if (human is not null)
-        {
-            foreach (var t in human.Technologies)
-            {
-                rlines.Add($"• [{t.TechType}] {t.Id} ({t.Year}): {t.Progress:F1}% {(t.IsResearched ? "(COMPLETE)" : "")}");
-            }
-        }
-        _researchText.Text = string.Join("\n", rlines);
+        RebuildOverview(lastSnap);
+        RebuildResearchAndFinances();
 
         RefreshDesignerStats();
         RefreshFleetView();
+    }
+
+    private string NationName(string id) => _sim.Nations.FirstOrDefault(n => n.Id == id)?.DisplayName ?? id;
+
+    private void RebuildOverview(TurnSummary? lastSnap)
+    {
+        Ui.ClearChildren(_overviewList);
+        var list = _overviewList;
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+
+        if (human is not null)
+        {
+            var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
+            var (panel, content) = Ui.Panel("Your Nation");
+            content.AddChild(Ui.KeyValueRow("Cash", $"${Ui.Money(human.Cash)}"));
+            content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
+            content.AddChild(Ui.KeyValueRow("Unrest", $"{human.Unrest:F1}"));
+            content.AddChild(Ui.KeyValueRow("Tech budget", $"{human.TechBudgetPercent:F0}%"));
+            content.AddChild(Ui.KeyValueRow("Intel budget", $"{human.IntelBudgetPercent:F0}%"));
+            content.AddChild(Ui.KeyValueRow("Training budget", $"{human.TrainingBudgetPercent:F0}%"));
+            content.AddChild(Ui.KeyValueRow("Shipyard budget", $"{human.ShipyardBudgetPercent:F0}%"));
+            list.AddChild(panel);
+        }
+
+        if (lastSnap is not null && lastSnap.PeaceTriggers.Count > 0)
+            list.AddChild(Ui.Label($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}", 0, UiTheme.Danger));
+
+        list.AddChild(Ui.SectionHeader("Nations"));
+        var nations = new SimpleTable("Nation", "Cash", "Budget/mo", "Expenses/mo", "Unrest");
+        foreach (var n in _sim.Nations.OrderBy(n => n.IsHuman ? 0 : 1).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
+        {
+            var bd = EconomyEngine.ComputeMonthlyBreakdown(n, _sim.Params);
+            nations.AddRow(n.DisplayName, $"${Ui.Money(n.Cash)}", $"${Ui.Money(bd.MonthlyBudget)}",
+                $"${Ui.Money(bd.TotalExpenses)}", $"{n.Unrest:F1}");
+        }
+        list.AddChild(nations);
+
+        list.AddChild(Ui.SectionHeader("Diplomacy"));
+        var relations = new SimpleTable("Nation A", "Nation B", "Tension", "Status");
+        foreach (var r in _sim.Relations.Where(r => r.AtWar)
+            .OrderBy(r => r.NationA, StringComparer.Ordinal).ThenBy(r => r.NationB, StringComparer.Ordinal))
+            relations.AddRow(UiTheme.Danger, NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}", $"War · {r.WarMonths} mo");
+        if (human is not null)
+        {
+            foreach (var r in _sim.Relations
+                .Where(r => !r.AtWar && (r.NationA == human.Id || r.NationB == human.Id))
+                .OrderByDescending(r => r.Tension))
+                relations.AddRow(NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}", "Peace");
+        }
+        list.AddChild(relations);
+    }
+
+    private void RebuildResearchAndFinances()
+    {
+        Ui.ClearChildren(_researchList);
+        var list = _researchList;
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is null)
+        {
+            list.AddChild(Ui.Label("No player nation."));
+            return;
+        }
+
+        var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
+        list.AddChild(Ui.SectionHeader("Finances"));
+        var (panel, content) = Ui.Panel();
+        content.AddChild(Ui.KeyValueRow("Monthly budget", $"${Ui.Money(bd.MonthlyBudget)}"));
+        content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
+        content.AddChild(new HSeparator());
+        content.AddChild(Ui.KeyValueRow("Technology", $"${Ui.Money(bd.TechExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Intelligence", $"${Ui.Money(bd.IntelExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Crew training", $"${Ui.Money(bd.TrainingExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Shipyard", $"${Ui.Money(bd.ShipyardExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Transport", $"${Ui.Money(bd.TransportExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Ship maintenance", $"${Ui.Money(bd.ShipMaintenanceExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Ship building", $"${Ui.Money(bd.ShipBuildingExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Ship repair", $"${Ui.Money(bd.ShipRepairExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Commissioning", $"${Ui.Money(bd.ShipCommissioningExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Refitting", $"${Ui.Money(bd.ShipRefitExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Ammunition", $"${Ui.Money(bd.AmmunitionExpense)}"));
+        content.AddChild(Ui.KeyValueRow("Fuel", $"${Ui.Money(bd.FuelExpense)}"));
+        content.AddChild(new HSeparator());
+        content.AddChild(Ui.KeyValueRow("Total expenses", $"${Ui.Money(bd.TotalExpenses)}"));
+        list.AddChild(panel);
+
+        list.AddChild(Ui.SectionHeader("Research"));
+        var inProgress = human.Technologies.Where(t => !t.IsResearched && t.Progress > 0f)
+            .OrderByDescending(t => t.Progress).ToList();
+        int complete = human.Technologies.Count(t => t.IsResearched);
+        list.AddChild(Ui.Label($"{complete} technologies complete · {inProgress.Count} in progress", 0, UiTheme.TextSecondary));
+        if (inProgress.Count == 0)
+            list.AddChild(Ui.Label("Nothing is being researched.", 0, UiTheme.TextSecondary));
+        foreach (var t in inProgress)
+        {
+            var row = new HBoxContainer();
+            var name = Ui.Label(t.Id);
+            name.CustomMinimumSize = new Vector2(280, 0);
+            name.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+            name.TooltipText = $"{t.TechType} · year {t.Year}";
+            row.AddChild(name);
+            row.AddChild(Ui.ProgressBar(t.Progress));
+            var pct = Ui.Label($"{t.Progress:F0}%", 0, UiTheme.TextSecondary);
+            pct.CustomMinimumSize = new Vector2(44, 0);
+            pct.HorizontalAlignment = HorizontalAlignment.Right;
+            row.AddChild(pct);
+            list.AddChild(row);
+        }
+    }
+
+    private void RebuildFleetList()
+    {
+        Ui.ClearChildren(_fleetList);
+        var list = _fleetList;
+
+        list.AddChild(Ui.SectionHeader("Fleets"));
+        var fleets = new SimpleTable("Nation", "Ship", "Class", "Status");
+        foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman)
+            .OrderByDescending(n => _vanillaTrial && n.IsHuman))
+        {
+            if (nation.Fleet.Count == 0)
+            {
+                fleets.AddRow(nation.DisplayName, "—", "—", "no ships");
+                continue;
+            }
+            foreach (var ship in nation.Fleet)
+            {
+                string status = ship.ImportedState is { } imported
+                    ? $"{imported.Status} · {(string.IsNullOrEmpty(imported.Port) ? imported.Location ?? "—" : imported.Port)}"
+                    : $"condition {ship.Condition:P0}{(ship.RangeKm is > 0 ? $" · fuel {ship.Fuel:F0}%" : "")}";
+                fleets.AddRow(nation.DisplayName, ship.Name, ship.ShipClass, status);
+            }
+        }
+        list.AddChild(fleets);
+
+        list.AddChild(Ui.SectionHeader("Shipyards"));
+        var yards = new SimpleTable("Nation", "Ship", "State");
+        bool anyOrder = false;
+        foreach (var nation in _sim.Nations.Where(n => n.IsHuman && n.Shipyard.Count > 0))
+        {
+            bool building = false;
+            foreach (var order in nation.Shipyard)
+            {
+                anyOrder = true;
+                string state = order.MonthsRemaining == 0 ? "ready · waiting for fleet at port" :
+                    $"{(building ? "queued" : "building")} · {TravelTime(order.MonthsRemaining)}";
+                building |= order.MonthsRemaining > 0;
+                yards.AddRow(nation.DisplayName, order.Ship.Name, state);
+            }
+        }
+        if (!anyOrder) yards.AddRow("—", "—", "no orders");
+        list.AddChild(yards);
     }
 
     private ShipBlueprint ConstructorBlueprint(OutfittedShip ship) =>

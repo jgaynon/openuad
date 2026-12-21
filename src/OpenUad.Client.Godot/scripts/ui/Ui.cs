@@ -1,3 +1,4 @@
+using System;
 using Godot;
 
 namespace OpenUad.Client.Godot;
@@ -5,7 +6,7 @@ namespace OpenUad.Client.Godot;
 /// <summary>
 /// Small, reusable UI builders so screens share one look without repeating layout code.
 /// The higher-value replacements for the campaign's raw text dumps (tables, stat rows, panels)
-/// land here so the later phases compose from these instead of hand-rolling controls.
+/// land here so screens compose from these instead of hand-rolling controls.
 /// </summary>
 public static class Ui
 {
@@ -18,6 +19,8 @@ public static class Ui
     }
 
     public static Label Heading(string text) => Label(text, UiTheme.FontSizeHeading, UiTheme.TextPrimary);
+
+    public static Label SectionHeader(string text) => Label(text, 16, UiTheme.Accent);
 
     public static Button PrimaryButton(string text) => new()
     {
@@ -56,19 +59,82 @@ public static class Ui
         row.AddChild(valueLabel);
         return row;
     }
+
+    /// <summary>A vertical scroll region whose content box has comfortable margins and spacing.</summary>
+    public static (ScrollContainer Scroll, VBoxContainer Content) Scroll()
+    {
+        var scroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
+        var margin = new MarginContainer();
+        margin.AddThemeConstantOverride("margin_left", UiTheme.SpacingLarge);
+        margin.AddThemeConstantOverride("margin_right", UiTheme.SpacingLarge);
+        margin.AddThemeConstantOverride("margin_top", UiTheme.Spacing);
+        margin.AddThemeConstantOverride("margin_bottom", UiTheme.Spacing);
+        var content = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        content.AddThemeConstantOverride("separation", UiTheme.Spacing);
+        margin.AddChild(content);
+        scroll.AddChild(margin);
+        return (scroll, content);
+    }
+
+    /// <summary>Removes every child immediately and frees them, so a panel can be rebuilt in place.</summary>
+    public static void ClearChildren(Node parent)
+    {
+        foreach (Node child in parent.GetChildren())
+        {
+            parent.RemoveChild(child);
+            child.QueueFree();
+        }
+    }
+
+    public static ProgressBar ProgressBar(float percent) => new()
+    {
+        MinValue = 0,
+        MaxValue = 100,
+        Value = Math.Clamp(percent, 0f, 100f),
+        ShowPercentage = false,
+        SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        CustomMinimumSize = new Vector2(120, 0),
+    };
+
+    public static string Money(double value) => value.ToString("N0");
+
+    public static string Signed(double value) => value.ToString("+#,##0;-#,##0;0");
 }
 
 /// <summary>A header + rows table built on <see cref="GridContainer"/>, for lists and readouts.</summary>
 public partial class SimpleTable : GridContainer
 {
+    private readonly int _columnCount;
+
     public SimpleTable(params string[] columns)
     {
-        Columns = Math.Max(1, columns.Length);
+        _columnCount = Math.Max(1, columns.Length);
+        Columns = _columnCount;
         foreach (var column in columns) AddChild(Ui.Label(column, 0, UiTheme.TextSecondary));
     }
 
-    public void AddRow(params string[] cells)
+    public void AddRow(params string[] cells) => AddRowCells(null, cells);
+
+    public void AddRow(Color color, params string[] cells) => AddRowCells(color, cells);
+
+    private void AddRowCells(Color? color, string[] cells)
     {
-        foreach (var cell in cells) AddChild(Ui.Label(cell));
+        for (int i = 0; i < _columnCount; i++)
+        {
+            if (i < cells.Length)
+            {
+                var label = Ui.Label(cells[i]);
+                if (color is { } c) label.AddThemeColorOverride("font_color", c);
+                AddChild(label);
+            }
+            else
+            {
+                AddChild(new Control());
+            }
+        }
     }
 }
