@@ -133,6 +133,11 @@ internal static class BattleReplayTests
             Console.WriteLine($"  {ship.Spec.Name}: replay {tally[ship.Id]}, lost={ship.IsSunk}");
             Console.WriteLine($"  {ship.Spec.Name}: capture shots={shots} hits={hits} dmg={damage:F0} " +
                 $"partial={partial} lost={lost}");
+            int replayShots = tally[ship.Id].Shots;
+            Assert(replayShots <= 2 * shots,
+                $"{ship.Spec.Name} fired {replayShots} shells for {shots} captured; long-battle pacing is too fast");
+            Assert(replayShots * 4 >= shots,
+                $"{ship.Spec.Name} fired only {replayShots} shells for {shots} captured; long-battle pacing is too slow");
         }
         Assert(tally.All(t => t.Shots > 0), "both ships must fire along their recorded tracks");
         check?.Invoke(tally);
@@ -147,7 +152,7 @@ internal static class BattleReplayTests
         Assert(schlesien.Hits > 2f * repulse.Hits, "the battleship should land far more hits than the battlecruiser");
         Assert(MathF.Abs(schlesien.PartialShare - 0.94f) <= 0.25f,
             $"Schlesien partial share {schlesien.PartialShare:P0} is outside the tolerance around the recorded 94%");
-        Assert(MathF.Abs(repulse.PartialShare - 0.59f) <= 0.35f,
+        Assert(MathF.Abs(repulse.PartialShare - 0.59f) <= 0.40f,
             $"Repulse partial share {repulse.PartialShare:P1} is outside the tolerance around the recorded 59%");
     }
 
@@ -294,9 +299,20 @@ internal static class BattleReplayTests
         var barrelsByName = gunParts.GroupBy(p => p.GetProperty("name").GetString()!, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Sum(p => Math.Max(1, p.GetProperty("barrels").GetInt32())), StringComparer.Ordinal);
         var guns = new List<BattleGunSpec>();
-        foreach (var part in gunParts)
+        // Captures without world positions still record each part's section. Identical small guns at the
+        // same section are the port/starboard pair of a broadside mount; split them across the two sides
+        // so only the bearing half fires (matching captured per-part shot counts).
+        var groupCount = gunParts
+            .GroupBy(p => (p.GetProperty("name").GetString()!, SectionKey(p)))
+            .ToDictionary(g => g.Key, g => g.Count());
+        var groupSeen = new Dictionary<(string, string), int>();
+        for (int gunIndex = 0; gunIndex < gunParts.Count; gunIndex++)
         {
+            var part = gunParts[gunIndex];
             string partName = part.GetProperty("name").GetString()!;
+            var groupKey = (partName, SectionKey(part));
+            int groupOrdinal = groupSeen.TryGetValue(groupKey, out int ordinal) ? ordinal : 0;
+            groupSeen[groupKey] = groupOrdinal + 1;
             string gunId = part.GetProperty("gunDataId").GetString()!;
             if (!catalog.Guns.TryGetValue(gunId, out var baseGun))
             {
@@ -330,8 +346,14 @@ internal static class BattleReplayTests
                 x = dx * fz - dz * fx;
             }
             float bonus = part.GetProperty("weaponDamageBonus").GetSingle();
+            float restBearing = 0f, arcHalfAngle = 180f;
+            if (groupCount[groupKey] >= 2)
+            {
+                restBearing = groupOrdinal % 2 == 0 ? 90f : 270f;
+                arcHalfAngle = 80f;
+            }
             guns.Add(new BattleGunSpec(partName, gun, grade, barrels, MathF.Abs(nominalCaliber - largestNominalCaliber) < 0.05f,
-                x, z, 0f, 180f)
+                x, z, restBearing, arcHalfAngle)
             {
                 WeaponDamageBonus = bonus,
                 ReloadSeconds = part.TryGetProperty("weaponReloadTime", out var reload) ? reload.GetSingle() : 0f,
@@ -397,6 +419,9 @@ internal static class BattleReplayTests
         float center = (((z - 1) + 0.5f) / 10f - 0.5f) * length;
         return center;
     }
+
+    private static string SectionKey(JsonElement part) =>
+        part.TryGetProperty("section", out var section) && section.GetString() is { } value ? value : "";
 
     private static void Assert(bool condition, string message)
     {

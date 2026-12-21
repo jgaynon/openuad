@@ -1300,6 +1300,18 @@ public sealed class BattleSimulation
                 // Vanilla breaks out after firing one ranging slot per aimSalvoDelay cycle (1f18c90.asm:4030-4098).
                 if (firedGuns is not null && firedGuns.Any(f => f.AimProgress < 1f && SameAimGroup(f.Spec, gun.Spec))) continue;
             }
+            // Once locked, each ship throttles its firing parts through one shoot_timer_spread gate
+            // (Ship.AimAndShoot 1f18c90.asm:5300-5410): a random delay between shootDelayMin and an
+            // aim-scaled shootDelayMax bound. The bound interpolates 0.3..3x from aimProgress * 1e-5.
+            if (gun.AimProgress >= 1f && gun.FiringSpec.Gun.ShootDelayMax > 0f)
+            {
+                float minDelay = MathF.Max(0f, gun.FiringSpec.Gun.ShootDelayMin);
+                float maxDelay = MathF.Max(minDelay, gun.FiringSpec.Gun.ShootDelayMax);
+                float spread = Lerp(0.3f, 3f, Math.Clamp(gun.AimProgress * 1e-5f, 0f, 1f));
+                float upper = Math.Clamp(spread * maxDelay, minDelay, maxDelay);
+                if (Time - ship.LastSpreadShotAt < _random.Range(minDelay, upper)) continue;
+                ship.LastSpreadShotAt = Time;
+            }
             barrelsFired += Fire(ship, gun, target!, distance);
             (firedGuns ??= new List<BattleGunState>()).Add(gun);
         }
@@ -2186,6 +2198,7 @@ public sealed class BattleSimulation
                 foreach (bool engine in s.EngineRooms) Add(engine ? 1UL : 0UL);
             }
             AddFloat(s.Recoil);
+            AddFloat(s.LastSpreadShotAt < 0f ? float.NaN : s.LastSpreadShotAt);
             AddFloat(s.Crew);
             foreach (var station in Enum.GetValues<CrewStation>()) AddFloat(s.StationCrewAboard(station));
             // Hashed only while set, so battles without torpedoes keep their checksums.

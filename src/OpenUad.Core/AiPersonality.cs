@@ -18,6 +18,17 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
     /// <summary>Per-class build ratios parsed from <c>aiParams</c> (<c>buildRatio(class;weight)</c>).</summary>
     public IReadOnlyDictionary<string, float> BuildRatios { get; init; } = EmptyRatios;
 
+    /// <summary>The personality's research-budget multiplier (<c>aiTechMod</c>); 1 when absent.</summary>
+    public float TechMod { get; init; } = 1f;
+    /// <summary>The personality's crew-training multiplier (<c>aiTrainingMod</c>); 1 when absent.</summary>
+    public float TrainingMod { get; init; } = 1f;
+    /// <summary>The personality's shipyard-development multiplier (<c>aiShipyardMod</c>); 1 when absent.</summary>
+    public float ShipyardMod { get; init; } = 1f;
+    /// <summary>The personality's transport-budget multiplier (<c>aiTrMod</c>); 1 when absent.</summary>
+    public float TransportMod { get; init; } = 1f;
+    /// <summary>The personality's willingness to spend on shipbuilding (<c>aiShipbuilding</c>); 1 when absent.</summary>
+    public float Shipbuilding { get; init; } = 1f;
+
     /// <summary>The personality's build ratio for <paramref name="shipClass"/>, or 0 when absent.</summary>
     public float GetShipBuildRatio(string shipClass) =>
         !string.IsNullOrEmpty(shipClass) && BuildRatios.TryGetValue(shipClass, out float ratio) && float.IsFinite(ratio) && ratio > 0f
@@ -97,6 +108,11 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
             var personality = result[id] = new AiPersonality(id, Value(row, "aiOffense"), Value(row, "aiDefense"))
             {
                 BuildRatios = ratios,
+                TechMod = Value(row, "aiTechMod"),
+                TrainingMod = Value(row, "aiTrainingMod"),
+                ShipyardMod = Value(row, "aiShipyardMod"),
+                TransportMod = Value(row, "aiTrMod"),
+                Shipbuilding = Value(row, "aiShipbuilding"),
             };
             string flag = row.GetValueOrDefault("random", "").Trim();
             if (flag == "1" || flag.Equals("true", StringComparison.OrdinalIgnoreCase)) random.Add(personality);

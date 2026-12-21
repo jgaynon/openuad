@@ -194,6 +194,9 @@ public sealed partial class CampaignSimulation
             AdvanceImportedShipyard(nation);
             var completed = ResearchEngine.AdvanceOneMonth(
                 nation, StartYear, CurrentTurn, maxMajorBudget, Params, Ruleset, diffMult.AiResearch);
+            // The original resolves research with the budget carried into the turn, then runs the AI budget
+            // passes for the budget the next turn's save carries (and next month's expenses/research use).
+            ApplyImportedAiBudgets(nation, econ);
             nationSnapshots.Add(new NationTurnSnapshot(
                 nation.Id,
                 nation.Cash,

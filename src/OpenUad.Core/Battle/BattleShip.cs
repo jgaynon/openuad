@@ -349,6 +349,8 @@ public sealed class BattleShip
     public float EngineDamage => EngineRooms.Count(d => d) / (float)EngineRooms.Length;
     /// <summary>Temporary fractional aiming penalty from recent salvos.</summary>
     public float Recoil { get; internal set; }
+    /// <summary>Last time this ship passed its locked-fire <c>shoot_timer_spread</c> gate.</summary>
+    internal float LastSpreadShotAt { get; set; } = float.NegativeInfinity;
     public float OrderedHeading { get; set; }
     public float OrderedSpeedKnots { get; set; }
     public BattleShip? Target { get; internal set; }

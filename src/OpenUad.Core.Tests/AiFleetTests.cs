@@ -5,6 +5,7 @@ using System.Linq;
 using OpenUad.Core;
 using OpenUad.Core.Battle;
 using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
 
 namespace OpenUad.Core.Tests;
 
@@ -18,6 +19,7 @@ internal static class AiFleetTests
         yield return ("AI-generated fleets resolve a tactical battle cleanly", AiGeneratedFleetsFight);
         yield return ("Live AI shipbuilding orders and commissions ships deterministically during NextTurn", LiveAiShipbuilding);
         yield return ("AI ship orders keep the treasury reserve and commission on the construction clock", AiBudgetAndOrderTiming);
+        yield return ("Imported AI tech-budget timing matches the next vanilla save snapshot", ImportedAiBudgetTiming);
     }
 
     private static void BuildRatiosParsing()
@@ -32,6 +34,10 @@ internal static class AiFleetTests
         Assert(torpedo!.GetShipBuildRatio("dd") > torpedo.GetShipBuildRatio("bb"),
             "torpedostriker_ai should favor destroyers over battleships");
         Assert(torpedo.GetShipBuildRatio("missing_class") == 0f, "unknown class returns 0");
+        Assert(personalities.TryGetValue("german_ai", out var german) && MathF.Abs(german.TechMod - 0.495f) < 0.001f &&
+               MathF.Abs(german.TrainingMod - 0.132f) < 0.001f && MathF.Abs(german.ShipyardMod - 0.132f) < 0.001f &&
+               MathF.Abs(german.TransportMod - 0.1716f) < 0.001f && MathF.Abs(german.Shipbuilding - 0.5866667f) < 0.001f,
+            "AI personality budget multipliers parse from the table");
     }
 
     private static void DesignsAllSurfaceClasses()
@@ -211,6 +217,33 @@ internal static class AiFleetTests
         bool commissioned = nation.Fleet.Any(s => s.Name == name);
         Assert(commissioned || nation.Shipyard.Any(o => o.Ship.Name == name && o.MonthsRemaining == expectedMonths - 1),
             "AI ship order should advance one construction month per turn");
+    }
+
+    private static void ImportedAiBudgetTiming()
+    {
+        // Local copied saves only; synthetic CI runs without fixtures keep the rest of the suite green.
+        string? root = Environment.GetEnvironmentVariable("OPENUAD_BATTLE_FIXTURES");
+        if (string.IsNullOrWhiteSpace(root)) return;
+        string previousPath = Path.Combine(root, "iso-base", "t2.bin");
+        string nextPath = Path.Combine(root, "iso-base", "t3.bin");
+        if (!File.Exists(previousPath) || !File.Exists(nextPath)) return;
+
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var previous = CampaignSave.Read(UadSaveReader.ReadFile(previousPath));
+        var next = CampaignSave.Read(UadSaveReader.ReadFile(nextPath));
+        var sim = CampaignFactory.FromSave(previous, data, catalog,
+            humanPlayerId: previous.HumanPlayerId ?? "china", difficulty: null, ruleset: null);
+        sim.NextTurn();
+
+        foreach (string id in new[] { "britain", "germany", "russia" })
+        {
+            var nation = sim.Nations.First(n => n.Id == id);
+            float saved = next.Nations.First(n => string.Equals(n.Name, id, StringComparison.OrdinalIgnoreCase))
+                .ResearchBudgetPercent ?? throw new Exception($"missing saved research budget for {id}");
+            Assert(MathF.Abs(nation.TechBudgetPercent - saved) <= 1.5f,
+                $"{id} tech budget after one step {nation.TechBudgetPercent:F1} should track saved {saved:F1}");
+        }
     }
 
     private static void Assert(bool condition, string message)

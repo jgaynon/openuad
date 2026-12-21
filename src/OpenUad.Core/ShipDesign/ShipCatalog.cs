@@ -84,6 +84,11 @@ public sealed record GunSpec(
     /// <summary>One column per gun mark, 1 to 5.</summary>
     public IReadOnlyList<GunMark> Marks { get; init; } = Array.Empty<GunMark>();
 
+    /// <summary>Lower bound of the ship-level <c>shoot_timer_spread</c> delay between firing parts, in seconds.</summary>
+    public float ShootDelayMin { get; init; }
+    /// <summary>Upper bound of the ship-level <c>shoot_timer_spread</c> delay between firing parts, in seconds.</summary>
+    public float ShootDelayMax { get; init; }
+
     public GunMark Mark(int grade) => Marks.Count == 0 ? new GunMark() : Marks[Math.Clamp(grade, 1, Marks.Count) - 1];
 }
 
@@ -338,6 +343,8 @@ public sealed class ShipCatalog
                     AimProgress = ParseFloat(r.GetValueOrDefault("aimProgress", ""), 0.05f),
                     LockedProgress = ParseFloat(r.GetValueOrDefault("lockedProgress", ""), 50f),
                     AimSalvoDelay = ParseFloat(r.GetValueOrDefault("aimSalvoDelay", ""), 0f),
+                    ShootDelayMin = ParseFloat(r.GetValueOrDefault("shootDelayMin", ""), 0f),
+                    ShootDelayMax = ParseFloat(r.GetValueOrDefault("shootDelayMax", ""), 0f),
                     Marks = Enumerable.Range(1, 5).Select(g => new GunMark(
                         ParseFloat(r.GetValueOrDefault($"barrelW_{g}", ""), 0f),
                         ParseFloat(r.GetValueOrDefault($"firerate_{g}", ""), 0f),
