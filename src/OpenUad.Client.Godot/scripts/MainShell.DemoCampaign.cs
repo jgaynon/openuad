@@ -107,7 +107,6 @@ public partial class MainShell
         _fleetOutfits.Clear();
         _enemyNation = FindFleetRival(campaign);
         _listedMap = null;
-        _worldChart.SetPressedNoSignal(false);
         _battleLog.Text = "";
         _fleetResultPanel?.Hide();
         SetCampaignFileStatus("");

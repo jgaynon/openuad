@@ -237,7 +237,7 @@ public partial class MainShell
             _selectedProvince = null;
             _importedTaskForceCount = -1;
             _importedTurn = -1;
-            _worldChart.SetPressedNoSignal(true);
+            _campaignChart.StartWorldView = false;
             RefreshAllViews();
             ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — Imported vanilla save {Path.GetFileName(sourcePath)} (turn {_sim.CurrentTurn}, read-only).");
             SetCampaignFileStatus($"Loaded vanilla save {Path.GetFileName(sourcePath)} (read-only) · Save creates a new {OpenUadCampaignSave.Extension}");

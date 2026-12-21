@@ -13,7 +13,6 @@ public partial class MainShell
     private MapMinimap _minimap = null!;
     private VanillaWorldMap? _vanillaWorldMap;
     private bool _vanillaWorldMapTried;
-    private Button _worldChart = null!;
     private OptionButton _mapPlaces = null!;
     private OptionButton _mapWaypoints = null!;
     private Label _mapFleet = null!;
@@ -50,13 +49,14 @@ public partial class MainShell
         var frame = new Control { Name = "Campaign Map", ClipContents = true };
         _campaignChart = new CampaignChart();
         _campaignChart.WorldMapLoader = LoadVanillaWorldMap;
+        _campaignChart.StartWorldView = OS.GetCmdlineUserArgs().Contains("--world-map");
         _campaignChart.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         _campaignChart.PlaceSelected += SelectMapPlace;
         _campaignChart.TaskForceSelected += SelectImportedTaskForce;
         _campaignChart.ProvinceSelected += SelectProvince;
         frame.AddChild(_campaignChart);
 
-        // Top-left: world/region toggle and legend as a small floating card.
+        // Top-left: legend and pan/zoom hint as a small floating card.
         var topLeft = new PanelContainer();
         topLeft.SetAnchorsPreset(LayoutPreset.TopLeft);
         topLeft.OffsetLeft = 12;
@@ -67,13 +67,10 @@ public partial class MainShell
         var key = new HBoxContainer();
         key.AddThemeConstantOverride("separation", 14);
         topLeft.AddChild(key);
-        _worldChart = new Button { Text = "Show world", ToggleMode = true, TooltipText = "Switch between the region and the whole world." };
-        if (OS.GetCmdlineUserArgs().Contains("--world-map")) _worldChart.ButtonPressed = true;
-        key.AddChild(_worldChart);
-        _worldChart.Toggled += _ => RefreshCampaignMap();
         AddLegend(key, "Your fleet", "#d9b877");
         AddLegend(key, "Other fleets", "#d0624f");
         AddLegend(key, "Ports", "#c99a45");
+        key.AddChild(Ui.Label("Drag to pan · Wheel to zoom", 13, UiTheme.TextSecondary));
 
         // Top-left overview map, below the toggle and legend, with the current region framed.
         var minimapCard = new PanelContainer();
@@ -414,10 +411,8 @@ public partial class MainShell
             _mapCancel.Hide();
             _mapRival.Hide();
             _mapBlockades.Hide();
-            _worldChart.Disabled = true;
-            _worldChart.Text = "World overview";
             _campaignChart.SetTerritories(Territories());
-            _campaignChart.SetState(null, null, null, null, world: true);
+            _campaignChart.SetState(null, null, null, null);
             return;
         }
 
@@ -442,8 +437,6 @@ public partial class MainShell
         }
         for (int i = 0; i < _mapPlaces.ItemCount; ++i)
             if (_mapPlaces.GetItemMetadata(i).AsString() == _selectedPlace) _mapPlaces.Select(i);
-        _worldChart.Disabled = false;
-        _worldChart.Text = _worldChart.ButtonPressed ? "Show region" : "Show world";
         _mapFleet.Text = FleetLocationText(theatre, station);
         _mapRoute.Text = station.Route is not null ? FleetRouteText(theatre, station) : "Fleet holding position";
         var placeSelected = _selectedPlace is { } selected ? theatre.Map.FindPlace(selected) : null;
@@ -505,8 +498,7 @@ public partial class MainShell
         _mapBlockades.Text = string.Join("\n", details);
         _mapBlockades.Visible = _sim.IsAtTurnBoundary && _mapBlockades.Text.Length > 0;
         _campaignChart.SetTerritories(Territories());
-        _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station),
-            _worldChart.ButtonPressed, nationsWithShips);
+        _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station), nationsWithShips);
     }
 
     /// <summary>
@@ -771,11 +763,9 @@ public partial class MainShell
             _sim.ImportedTaskForces.Any(f => f.Id == _selectedImportedTf) && _importedDestPicker.ItemCount > 0;
         _importedDestPicker.Disabled = !canOrder;
         _importedMoveButton.Disabled = !canOrder;
-        _worldChart.Disabled = false;
-        _worldChart.Text = _worldChart.ButtonPressed ? "Show region" : "Show world";
         RefreshImportedBattleButton();
         _campaignChart.SetTerritories(Territories());
-        _campaignChart.SetImportedState(places, taskForces, _selectedPlace, _selectedImportedTf, _worldChart.ButtonPressed);
+        _campaignChart.SetImportedState(places, taskForces, _selectedPlace, _selectedImportedTf);
     }
 
     private void RefreshImportedBattleButton()

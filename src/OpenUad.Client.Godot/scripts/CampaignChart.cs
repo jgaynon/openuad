@@ -39,7 +39,18 @@ public partial class CampaignChart : Control
     private IReadOnlySet<string>? _nationsWithShips;
     private string? _selected;
     private SeaRoute? _route;
-    private bool _world;
+    private const float MinViewWidthDegrees = 2f, MaxViewWidthDegrees = 360f;
+    private float _viewCenterLon;
+    private float _viewCenterMerc;
+    private float _viewWidthDegrees = 360f;
+    private bool _viewInitialized;
+    private bool _viewPending;
+    private Rect2 _pendingDefaultBounds;
+    private bool _startWorldView;
+    private bool _dragging;
+    private Vector2 _dragLast;
+    private Vector2 _dragMoved;
+    private bool _panButtonDown;
     private bool _landDirty = true;
     private Rect2 _geography;
     private Rect2 _chart;
@@ -53,6 +64,13 @@ public partial class CampaignChart : Control
     public event Action<string>? ProvinceSelected;
     /// <summary>Raised after layout when the visible geographic rectangle (longitude/latitude) changes.</summary>
     public event Action<Rect2>? ViewChanged;
+
+    /// <summary>Starts the first map view zoomed out to the whole world (used by --world-map screenshots).</summary>
+    public bool StartWorldView
+    {
+        get => _startWorldView;
+        set => _startWorldView = value;
+    }
 
     /// <summary>Supplies the vanilla world map the first time the chart draws (null or unavailable falls back to a plain chart).</summary>
     public Func<VanillaWorldMap?>? WorldMapLoader
@@ -99,11 +117,12 @@ public partial class CampaignChart : Control
         Resized += () => { _landDirty = true; QueueRedraw(); };
     }
 
-    public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route, bool world,
+    public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route,
         IReadOnlySet<string>? nationsWithShips = null)
     {
-        if (!ReferenceEquals(_map, theatre?.Map) || _world != world || (!world && _selected != selected) || _importedPlaces.Count > 0)
-            _landDirty = true;
+        bool wasImported = _importedPlaces.Count > 0;
+        bool mapChanged = !ReferenceEquals(_map, theatre?.Map);
+        bool selectedChanged = _selected != selected;
         _importedPlaces = Array.Empty<ImportedPlace>();
         _importedTaskForces = Array.Empty<ImportedTaskForce>();
         _selectedTaskForce = null;
@@ -113,15 +132,21 @@ public partial class CampaignChart : Control
         _nationsWithShips = nationsWithShips;
         _selected = selected;
         _route = route;
-        _world = world;
+        if (mapChanged || wasImported || !_viewInitialized) ResetViewToDefault();
+        else if (!_viewPending && selectedChanged && selected is not null && _map?.FindPlace(selected) is { } focus)
+            EnsureVisible(focus.Longitude, focus.Latitude);
+        if (mapChanged || wasImported) _landDirty = true;
         QueueRedraw();
     }
 
     public void SetImportedState(IReadOnlyList<ImportedPlace> places, IReadOnlyList<ImportedTaskForce> taskForces,
-        string? selectedPlace, string? selectedTaskForce, bool world)
+        string? selectedPlace, string? selectedTaskForce)
     {
-        bool dirty = _map is not null || _world != world || _importedPlaces.Count != places.Count ||
-                     (!world && (_selected != selectedPlace || _selectedTaskForce != selectedTaskForce));
+        bool samePlaces = _importedPlaces.Count == places.Count;
+        for (int i = 0; samePlaces && i < places.Count; i++)
+            samePlaces = _importedPlaces[i].Id == places[i].Id;
+        bool sourceChanged = _map is not null || !_viewInitialized || !samePlaces;
+        bool selectedChanged = _selected != selectedPlace || _selectedTaskForce != selectedTaskForce;
         _map = null;
         _theatre = null;
         _route = null;
@@ -129,8 +154,11 @@ public partial class CampaignChart : Control
         _importedTaskForces = taskForces;
         _selected = selectedPlace;
         _selectedTaskForce = selectedTaskForce;
-        _world = world;
-        if (dirty) _landDirty = true;
+        if (sourceChanged) ResetViewToDefault();
+        else if (!_viewPending && selectedChanged && selectedTaskForce is not null &&
+                 taskForces.FirstOrDefault(tf => tf.Id == selectedTaskForce) is { Id: not null } focusTf)
+            EnsureVisible(focusTf.Longitude, focusTf.Latitude);
+        if (sourceChanged) _landDirty = true;
         QueueRedraw();
     }
 
@@ -144,9 +172,63 @@ public partial class CampaignChart : Control
 
     public override void _GuiInput(InputEvent input)
     {
-        if (input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click ||
-            !_chart.HasPoint(click.Position))
-            return;
+        switch (input)
+        {
+            case InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.WheelUp } wheelUp:
+                ZoomAt(wheelUp.Position, 0.8f);
+                AcceptEvent();
+                return;
+            case InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.WheelDown } wheelDown:
+                ZoomAt(wheelDown.Position, 1.25f);
+                AcceptEvent();
+                return;
+            case InputEventMouseButton { ButtonIndex: MouseButton.Left } left:
+                if (left.Pressed)
+                {
+                    _dragging = true;
+                    _dragLast = left.Position;
+                    _dragMoved = Vector2.Zero;
+                }
+                else if (_dragging)
+                {
+                    _dragging = false;
+                    if (_dragMoved.LengthSquared() <= 16f) HandleMapClick(left.Position);
+                }
+                AcceptEvent();
+                return;
+            case InputEventMouseButton { ButtonIndex: MouseButton.Right or MouseButton.Middle } button:
+                _panButtonDown = button.Pressed;
+                _dragLast = button.Position;
+                AcceptEvent();
+                return;
+            case InputEventMouseMotion motion:
+                if (_dragging && (motion.ButtonMask & MouseButtonMask.Left) != 0)
+                {
+                    var delta = motion.Position - _dragLast;
+                    _dragLast = motion.Position;
+                    _dragMoved += delta;
+                    if (_dragMoved.LengthSquared() > 9f) PanPixels(delta);
+                    AcceptEvent();
+                }
+                else if (_panButtonDown && (motion.ButtonMask & (MouseButtonMask.Right | MouseButtonMask.Middle)) != 0)
+                {
+                    var delta = motion.Position - _dragLast;
+                    _dragLast = motion.Position;
+                    PanPixels(delta);
+                    AcceptEvent();
+                }
+                else if (_dragging || _panButtonDown)
+                {
+                    _dragging = false;
+                    _panButtonDown = false;
+                }
+                return;
+        }
+    }
+
+    private void HandleMapClick(Vector2 position)
+    {
+        if (!_chart.HasPoint(position)) return;
         const float hitRadius = 24;
 
         // Task forces (imported) take priority over places and provinces.
@@ -154,11 +236,10 @@ public partial class CampaignChart : Control
         {
             var hitTf = _importedTaskForces.Where(tf => _chart.HasPoint(ProjectCoord(tf.Longitude, tf.Latitude)))
                 .Select(tf => (ImportedTaskForce?)tf)
-                .MinBy(tf => ProjectCoord(tf!.Value.Longitude, tf.Value.Latitude).DistanceSquaredTo(click.Position));
-            if (hitTf is { } matchedTf && ProjectCoord(matchedTf.Longitude, matchedTf.Latitude).DistanceSquaredTo(click.Position) <= 18 * 18)
+                .MinBy(tf => ProjectCoord(tf!.Value.Longitude, tf.Value.Latitude).DistanceSquaredTo(position));
+            if (hitTf is { } matchedTf && ProjectCoord(matchedTf.Longitude, matchedTf.Latitude).DistanceSquaredTo(position) <= 18 * 18)
             {
                 TaskForceSelected?.Invoke(matchedTf.Id);
-                AcceptEvent();
                 return;
             }
         }
@@ -170,11 +251,10 @@ public partial class CampaignChart : Control
             {
                 var hitPlace = _importedPlaces.Where(p => _chart.HasPoint(ProjectCoord(p.Longitude, p.Latitude)))
                     .Select(p => (ImportedPlace?)p)
-                    .MinBy(p => ProjectCoord(p!.Value.Longitude, p.Value.Latitude).DistanceSquaredTo(click.Position));
-                if (hitPlace is { } matchedPlace && ProjectCoord(matchedPlace.Longitude, matchedPlace.Latitude).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
+                    .MinBy(p => ProjectCoord(p!.Value.Longitude, p.Value.Latitude).DistanceSquaredTo(position));
+                if (hitPlace is { } matchedPlace && ProjectCoord(matchedPlace.Longitude, matchedPlace.Latitude).DistanceSquaredTo(position) <= hitRadius * hitRadius)
                 {
                     PlaceSelected?.Invoke(matchedPlace.Id);
-                    AcceptEvent();
                     return;
                 }
             }
@@ -182,17 +262,63 @@ public partial class CampaignChart : Control
         else
         {
             var place = _map.Places.Where(p => _chart.HasPoint(Project(p)))
-                .MinBy(p => Project(p).DistanceSquaredTo(click.Position));
-            if (place is not null && Project(place).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
+                .MinBy(p => Project(p).DistanceSquaredTo(position));
+            if (place is not null && Project(place).DistanceSquaredTo(position) <= hitRadius * hitRadius)
             {
                 PlaceSelected?.Invoke(place.Id);
-                AcceptEvent();
                 return;
             }
         }
 
         // Land provinces as a fallback: the nearest province centroid within a generous radius.
-        if (TrySelectProvince(click.Position)) AcceptEvent();
+        TrySelectProvince(position);
+    }
+
+    private void ZoomAt(Vector2 position, float factor)
+    {
+        if (!_viewInitialized || _viewPending || _chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
+        float aspect = _chart.Size.X / _chart.Size.Y;
+        float nx = Mathf.Clamp((position.X - _chart.Position.X) / _chart.Size.X, 0f, 1f);
+        float ny = Mathf.Clamp((position.Y - _chart.Position.Y) / _chart.Size.Y, 0f, 1f);
+        float lonUnder = _geography.Position.X + nx * _geography.Size.X;
+        float mercBottom = MercatorDegrees(_geography.Position.Y), mercTop = MercatorDegrees(_geography.End.Y);
+        float mercUnder = mercBottom + (1f - ny) * (mercTop - mercBottom);
+        float newWidth = Mathf.Clamp(_geography.Size.X * factor, MinViewWidthDegrees, MaxViewWidthDegrees);
+        float worldSpan = MercatorDegrees(WorldTopLatitude) - MercatorDegrees(WorldBottomLatitude);
+        float newSpan = newWidth / aspect;
+        if (newSpan > worldSpan)
+        {
+            newSpan = worldSpan;
+            newWidth = newSpan * aspect;
+        }
+        _viewWidthDegrees = newWidth;
+        _viewCenterLon = Mathf.Wrap(lonUnder - (nx - 0.5f) * newWidth, -180f, 180f);
+        _viewCenterMerc = mercUnder - (0.5f - ny) * newSpan;
+        _landDirty = true;
+        QueueRedraw();
+    }
+
+    private void PanPixels(Vector2 delta)
+    {
+        if (!_viewInitialized || _viewPending || _chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
+        float lonSpan = _geography.Size.X;
+        float mercSpan = MercatorDegrees(_geography.End.Y) - MercatorDegrees(_geography.Position.Y);
+        _viewCenterLon = Mathf.Wrap(_viewCenterLon - delta.X / _chart.Size.X * lonSpan, -180f, 180f);
+        _viewCenterMerc += delta.Y / _chart.Size.Y * mercSpan;
+        _landDirty = true;
+        QueueRedraw();
+    }
+
+    private void EnsureVisible(double longitude, double latitude)
+    {
+        if (!_viewInitialized || _viewPending || _chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
+        var point = Project(new Vector2(LongitudeNear((float)longitude, _geography.GetCenter().X), (float)latitude));
+        var inner = _chart.Grow(-MathF.Min(60f, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.25f));
+        if (inner.HasPoint(point)) return;
+        _viewCenterLon = Mathf.Wrap((float)longitude, -180f, 180f);
+        _viewCenterMerc = MercatorDegrees((float)latitude);
+        _landDirty = true;
+        QueueRedraw();
     }
 
     private bool TrySelectProvince(Vector2 position)
@@ -260,7 +386,7 @@ public partial class CampaignChart : Control
     private void DrawImportedMap()
     {
         var font = GetThemeDefaultFont();
-        bool worldScale = _world || _geography.Size.X > 90f;
+        bool worldScale = _geography.Size.X > 90f;
         foreach (var place in _importedPlaces)
         {
             var point = ProjectCoord(place.Longitude, place.Latitude);
@@ -367,6 +493,44 @@ public partial class CampaignChart : Control
 
     private static float Frac(float value) => value - MathF.Floor(value);
 
+    private void ResetViewToDefault()
+    {
+        bool useWorld = _startWorldView;
+        if (useWorld && (_map is not null || _importedPlaces.Count > 0)) _startWorldView = false;
+        _pendingDefaultBounds = useWorld ? WorldBounds()
+            : _map is not null ? RegionalBounds(_map, _selected)
+            : ImportedRegionalBounds();
+        _viewPending = true;
+        _viewInitialized = true;
+        _landDirty = true;
+    }
+
+    private void ApplyPendingView()
+    {
+        if (!_viewPending || _chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
+        _viewPending = false;
+        var fitted = FitGeographyToViewport(_pendingDefaultBounds, _chart.Size.X / _chart.Size.Y);
+        _viewCenterLon = Mathf.Wrap(fitted.Position.X + fitted.Size.X * 0.5f, -180f, 180f);
+        _viewCenterMerc = (MercatorDegrees(fitted.End.Y) + MercatorDegrees(fitted.Position.Y)) * 0.5f;
+        _viewWidthDegrees = fitted.Size.X;
+    }
+
+    private Rect2 BuildGeography()
+    {
+        float aspect = _chart.Size.X / MathF.Max(1f, _chart.Size.Y);
+        float worldTop = MercatorDegrees(WorldTopLatitude), worldBottom = MercatorDegrees(WorldBottomLatitude);
+        float worldSpan = worldTop - worldBottom;
+        float width = Mathf.Clamp(_viewWidthDegrees, MinViewWidthDegrees, MaxViewWidthDegrees);
+        float span = MathF.Min(width / aspect, worldSpan);
+        width = span * aspect;
+        float half = span * 0.5f;
+        _viewCenterMerc = Mathf.Clamp(_viewCenterMerc, worldBottom + half, worldTop - half);
+        _viewWidthDegrees = width;
+        float top = LatitudeFromMercatorDeg(_viewCenterMerc + half);
+        float bottom = LatitudeFromMercatorDeg(_viewCenterMerc - half);
+        return new Rect2(_viewCenterLon - width * 0.5f, bottom, width, top - bottom);
+    }
+
     private void PrepareChart()
     {
         _landDirty = false;
@@ -375,11 +539,10 @@ public partial class CampaignChart : Control
             _chart = new Rect2();
             return;
         }
-        var requested = _world ? WorldBounds()
-            : _map is not null ? RegionalBounds(_map, _selected)
-            : ImportedRegionalBounds();
         _chart = new Rect2(Vector2.Zero, Size);
-        _geography = FitGeographyToViewport(requested, _chart.Size.X / _chart.Size.Y);
+        if (!_viewInitialized) ResetViewToDefault();
+        ApplyPendingView();
+        _geography = BuildGeography();
         Vector2[] clip = { _chart.Position, new(_chart.End.X, _chart.Position.Y), _chart.End, new(_chart.Position.X, _chart.End.Y) };
         PrepareTerritory(clip);
         ViewChanged?.Invoke(_geography);
@@ -391,12 +554,12 @@ public partial class CampaignChart : Control
     /// Expands the requested geography (never shrinks it) to the viewport aspect ratio so the map fills
     /// the whole chart like the original's camera does, keeping Mercator scale true in both axes.
     /// </summary>
-    private Rect2 FitGeographyToViewport(Rect2 bounds, float aspect)
+    private static Rect2 FitGeographyToViewport(Rect2 bounds, float aspect)
     {
         float worldTop = MercatorDegrees(WorldTopLatitude), worldBottom = MercatorDegrees(WorldBottomLatitude);
         float mercTop = MercatorDegrees(bounds.End.Y), mercBottom = MercatorDegrees(bounds.Position.Y);
         float centerLon = bounds.Position.X + bounds.Size.X * 0.5f;
-        if (_world)
+        if (bounds.Size.X >= 359.9f)
         {
             float worldWidth = 360f;
             float worldSpan = worldTop - worldBottom;
@@ -583,7 +746,7 @@ public partial class CampaignChart : Control
 
     private void DrawGrid()
     {
-        int interval = _world || _geography.Size.X > 90f ? 30 : 2;
+        int interval = _geography.Size.X > 90f ? 30 : 2;
         for (float x = MathF.Ceiling(_geography.Position.X / interval) * interval; x < _geography.End.X; x += interval)
             DrawLine(Project(new Vector2(x, _geography.Position.Y)), Project(new Vector2(x, _geography.End.Y)), Grid);
         for (float y = MathF.Ceiling(_geography.Position.Y / interval) * interval; y < _geography.End.Y; y += interval)
@@ -600,7 +763,7 @@ public partial class CampaignChart : Control
             DrawRect(new Rect2(point - new Vector2(4, 4), new Vector2(8, 8)), color);
         else
             DrawCircle(point, 5, color);
-        if (!_world || place.Id == _selected)
+        if (_geography.Size.X <= 90f || place.Id == _selected)
         {
             const int fontSize = 15;
             var font = GetThemeDefaultFont();
@@ -667,7 +830,7 @@ public partial class CampaignChart : Control
     /// <summary>Faint province names on regional views, skipped where they would overlap.</summary>
     private void DrawProvinceLabels()
     {
-        if (_world || _territories.Count == 0 || _geography.Size.X > 120f) return;
+        if (_territories.Count == 0 || _geography.Size.X > 120f) return;
         const int fontSize = 11;
         var font = GetThemeDefaultFont();
         var occupied = new List<Rect2>();
