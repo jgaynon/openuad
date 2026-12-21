@@ -1,0 +1,14 @@
+; Engine configuration file.
+; OpenUAD client UI integration tests (GoDotTest + GodotTestDriver).
+
+config_version=5
+
+[application]
+
+config/name="OpenUAD Client Tests"
+run/main_scene="res://TestScene.tscn"
+config/features=PackedStringArray("4.8", "C#", "Forward Plus")
+
+[dotnet]
+
+project/assembly_name="OpenUad.Client.Tests"
