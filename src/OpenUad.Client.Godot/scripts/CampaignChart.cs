@@ -29,6 +29,8 @@ public partial class CampaignChart : Control
     private const float TerritoryTintAlpha = 0.42f;
     private IReadOnlyList<CampaignProvinceRegion> _provinces = Array.Empty<CampaignProvinceRegion>();
     private readonly List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
+    private readonly Dictionary<string, Color> _ownerColors = new(StringComparer.Ordinal);
+    private readonly List<Rect2> _placeLabelRects = new();
     private VanillaWorldMap? _worldMap;
     private bool _worldMapResolved;
     private Func<VanillaWorldMap?>? _worldMapLoader;
@@ -99,6 +101,15 @@ public partial class CampaignChart : Control
         bool IsPlayer, int ShipCount,
         double? OriginLongitude = null, double? OriginLatitude = null,
         double? DestinationLongitude = null, double? DestinationLatitude = null);
+
+    /// <summary>Nation colours from the game's players table, used for port flags and task-force markers.</summary>
+    public void SetOwnerColors(IReadOnlyDictionary<string, Color>? colors)
+    {
+        _ownerColors.Clear();
+        if (colors is not null)
+            foreach (var (id, color) in colors) _ownerColors[id] = color;
+        QueueRedraw();
+    }
 
     /// <summary>Shades the land by the nearest province's holder. Redraws only when something changed.</summary>
     public void SetTerritories(IReadOnlyList<Territory> territories)
@@ -342,6 +353,7 @@ public partial class CampaignChart : Control
     public override void _Draw()
     {
         DrawRect(new Rect2(Vector2.Zero, Size), Water);
+        _placeLabelRects.Clear();
         EnsureWorldMap();
         if (_landDirty) PrepareChart();
         if (_chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
@@ -386,28 +398,19 @@ public partial class CampaignChart : Control
     private void DrawImportedMap()
     {
         var font = GetThemeDefaultFont();
-        bool worldScale = _geography.Size.X > 90f;
+        bool worldScale = _geography.Size.X > 140f;
         foreach (var place in _importedPlaces)
         {
             var point = ProjectCoord(place.Longitude, place.Latitude);
             if (!_chart.HasPoint(point)) continue;
             bool selected = place.Id == _selected;
-            var color = place.Kind == CampaignPlaceKind.Port ? Port : Ink;
-            if (selected) DrawArc(point, 10, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
-            if (place.Kind == CampaignPlaceKind.Port)
-                DrawRect(new Rect2(point - new Vector2(2.5f, 2.5f), new Vector2(5, 5)), color);
-            else
-                DrawCircle(point, 3.5f, new Color(Ink, 0.7f));
-            if (selected || (!worldScale && place.Kind == CampaignPlaceKind.SeaArea))
-            {
-                const int fontSize = 13;
-                float width = font.GetStringSize(place.Name, fontSize: fontSize).X;
-                float minX = _chart.Position.X + 2;
-                float x = Math.Clamp(point.X + 8, minX, MathF.Max(minX, _chart.End.X - width - 2));
-                float minY = _chart.Position.Y + font.GetAscent(fontSize) + 2;
-                float y = Math.Clamp(point.Y - 6, minY, MathF.Max(minY, _chart.End.Y - font.GetDescent(fontSize) - 2));
-                DrawString(font, new Vector2(x, y), place.Name, fontSize: fontSize, modulate: color);
-            }
+            var color = place.Kind == CampaignPlaceKind.Port ? OwnerColor(place.OwnerId, Port) : Ink;
+            if (selected) DrawArc(point, 12, 0, Mathf.Tau, 28, SelectedRoute, 2, true);
+            if (place.Kind == CampaignPlaceKind.Port) DrawPortFlag(point, color);
+            else DrawSeaMarker(point);
+            if (selected || (!worldScale && place.Kind == CampaignPlaceKind.SeaArea) ||
+                (!worldScale && place.Kind == CampaignPlaceKind.Port && _geography.Size.X <= 50f))
+                DrawPlaceLabel(font, point, place.Name, place.Kind, color, selected || !worldScale);
         }
         // The selected task force's ordered route, from its origin place to its destination place.
         foreach (var tf in _importedTaskForces)
@@ -430,13 +433,13 @@ public partial class CampaignChart : Control
             var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
             token = token.Clamp(inset.Position, inset.End);
             bool selected = tf.Id == _selectedTaskForce;
-            DrawShipToken(token, tf.IsPlayer ? SelectedRoute : Rival, selected, 0.9f);
+            var ownerColor = OwnerColor(tf.NationId, tf.IsPlayer ? SelectedRoute : Rival);
+            DrawShipToken(token, ownerColor, selected, 0.95f);
             if (selected || (!worldScale && tf.ShipCount > 0))
             {
                 const int fontSize = 12;
                 string label = selected ? $"{tf.Name} ({tf.ShipCount})" : tf.ShipCount.ToString();
-                DrawString(font, token + new Vector2(7, 4), label, fontSize: fontSize,
-                    modulate: tf.IsPlayer ? SelectedRoute : Rival);
+                DrawMapLabel(font, token + new Vector2(8, 4), label, fontSize, ownerColor, true);
             }
         }
     }
@@ -746,7 +749,7 @@ public partial class CampaignChart : Control
 
     private void DrawGrid()
     {
-        int interval = _geography.Size.X > 90f ? 30 : 2;
+        int interval = _geography.Size.X > 140f ? 30 : 2;
         for (float x = MathF.Ceiling(_geography.Position.X / interval) * interval; x < _geography.End.X; x += interval)
             DrawLine(Project(new Vector2(x, _geography.Position.Y)), Project(new Vector2(x, _geography.End.Y)), Grid);
         for (float y = MathF.Ceiling(_geography.Position.Y / interval) * interval; y < _geography.End.Y; y += interval)
@@ -757,25 +760,14 @@ public partial class CampaignChart : Control
     {
         var point = Project(place);
         if (!_chart.HasPoint(point)) return;
-        var color = place.Kind == CampaignPlaceKind.Port ? Port : Ink;
+        var color = place.Kind == CampaignPlaceKind.Port ? OwnerColor(_theatre?.PortOwner(place), Port) : Ink;
         if (place.Id == _selected) DrawArc(point, 12, 0, Mathf.Tau, 28, SelectedRoute, 2, true);
-        if (place.Kind == CampaignPlaceKind.Port)
-            DrawRect(new Rect2(point - new Vector2(4, 4), new Vector2(8, 8)), color);
-        else
-            DrawCircle(point, 5, color);
-        if (_geography.Size.X <= 90f || place.Id == _selected)
+        if (place.Kind == CampaignPlaceKind.Port) DrawPortFlag(point, color);
+        else DrawSeaMarker(point);
+        if (_geography.Size.X <= 140f || place.Id == _selected)
         {
-            const int fontSize = 15;
             var font = GetThemeDefaultFont();
-            bool nearPort = place.Kind == CampaignPlaceKind.SeaArea && _map!.Places.Any(other =>
-                other.Kind == CampaignPlaceKind.Port && Project(other).DistanceSquaredTo(point) < 24 * 24);
-            float width = font.GetStringSize(place.Name, fontSize: fontSize).X;
-            float offset = nearPort ? -10 - width : 10;
-            float minX = _chart.Position.X + 2;
-            float x = Math.Clamp(point.X + offset, minX, MathF.Max(minX, _chart.End.X - width - 2));
-            float minY = _chart.Position.Y + font.GetAscent(fontSize) + 2;
-            float y = Math.Clamp(point.Y - 10, minY, MathF.Max(minY, _chart.End.Y - font.GetDescent(fontSize) - 2));
-            DrawString(font, new Vector2(x, y), place.Name, fontSize: fontSize, modulate: color);
+            DrawPlaceLabel(font, point, place.Name, place.Kind, color, place.Id == _selected);
         }
     }
 
@@ -810,46 +802,131 @@ public partial class CampaignChart : Control
             var token = home + new Vector2(1 + index * 15, 13);
             var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
             token = token.Clamp(inset.Position, inset.End);
-            DrawShipToken(token, station.NationId == _playerId ? SelectedRoute : Rival, false, 0.9f);
+            var ownerColor = OwnerColor(station.NationId, station.NationId == _playerId ? SelectedRoute : Rival);
+            DrawShipToken(token, ownerColor, station.NationId == _playerId, 0.95f);
         }
     }
 
-    /// <summary>A small cream ship silhouette with an owner stripe, like the original's task-force tokens.</summary>
+    private Color OwnerColor(string? id, Color fallback) =>
+        id is { Length: > 0 } key && _ownerColors.TryGetValue(key, out var color) ? color : fallback;
+
+    /// <summary>A small cream ship silhouette with a nation-coloured flag, like the original's task-force tokens.</summary>
     private void DrawShipToken(Vector2 center, Color owner, bool selected, float scale = 1f)
     {
-        if (selected) DrawArc(center, 11 * scale, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
+        if (selected) DrawArc(center, 12 * scale, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
         Vector2 P(float x, float y) => center + new Vector2(x, y) * scale;
+        var shadow = new[] { P(-8, 2.5f), P(-4, 5.5f), P(4.5f, 5.5f), P(8.5f, 2.5f), P(4.5f, 0), P(-4, 0) };
+        DrawColoredPolygon(shadow, new Color(0.06f, 0.08f, 0.07f, 0.42f));
         var hull = new[] { P(-8, 1), P(-4, 4), P(4.5f, 4), P(8.5f, 1), P(4.5f, -1.5f), P(-4, -1.5f) };
-        DrawColoredPolygon(hull, new Color("#f3eee1"));
-        DrawPolyline(hull.Append(hull[0]).ToArray(), new Color("#24251f"), 1.1f, true);
-        DrawRect(new Rect2(P(-2.5f, -4f), new Vector2(5, 3) * scale), new Color("#ddd6c4"));
-        DrawRect(new Rect2(P(-2.5f, -4f), new Vector2(5, 3) * scale), new Color("#24251f"), false, 0.8f);
-        DrawRect(new Rect2(P(-8f, -2.6f), new Vector2(3.4f, 2.6f) * scale), owner);
+        DrawColoredPolygon(hull, new Color("#f5f0e2"));
+        DrawPolyline(hull.Append(hull[0]).ToArray(), new Color("#20231f"), 1.2f, true);
+        DrawRect(new Rect2(P(-3f, -4.5f), new Vector2(6, 3.5f) * scale), new Color("#e0d8c2"));
+        DrawRect(new Rect2(P(-3f, -4.5f), new Vector2(6, 3.5f) * scale), new Color("#20231f"), false, 0.9f);
+        // Owner flag at the stern, outlined so dark navy colours stay readable on water.
+        var flag = new Rect2(P(-8.5f, -4.8f), new Vector2(4.2f, 3.2f) * scale);
+        DrawRect(flag, owner);
+        DrawRect(flag, new Color("#f5f0e2"), false, 0.9f);
+        DrawRect(flag, new Color("#20231f"), false, 1.2f);
     }
 
-    /// <summary>Faint province names on regional views, skipped where they would overlap.</summary>
+    private void DrawPortFlag(Vector2 point, Color owner)
+    {
+        var pole = new Color("#22241f");
+        var flag = new Rect2(point + new Vector2(-1.5f, -13f), new Vector2(11f, 6.5f));
+        DrawLine(point + new Vector2(-2.5f, 2f), point + new Vector2(-2.5f, -12.5f), new Color(0.06f, 0.08f, 0.07f, 0.45f), 2.2f, true);
+        DrawLine(point + new Vector2(-2.5f, 2f), point + new Vector2(-2.5f, -12.5f), pole, 1.4f, true);
+        DrawRect(new Rect2(flag.Position + new Vector2(1.2f, 1.4f), flag.Size), new Color(0.05f, 0.07f, 0.06f, 0.42f));
+        DrawRect(flag, owner);
+        DrawRect(flag, new Color("#f5f0e2"), false, 0.9f);
+        DrawRect(flag, pole, false, 1.2f);
+        DrawCircle(point, 2.3f, new Color("#f5f0e2"));
+        DrawCircle(point, 1.3f, pole);
+    }
+
+    private void DrawSeaMarker(Vector2 point)
+    {
+        DrawCircle(point + new Vector2(1, 1.2f), 4.5f, new Color(0.05f, 0.07f, 0.06f, 0.35f));
+        DrawCircle(point, 4.2f, new Color("#f5f0e2"));
+        DrawCircle(point, 3.1f, new Color("#31403b"));
+    }
+
+    private void DrawMapLabel(Font font, Vector2 at, string text, int fontSize, Color color, bool darkShadow)
+    {
+        var shadow = darkShadow
+            ? new Color(0.06f, 0.08f, 0.07f, MathF.Min(1f, color.A) * 0.72f)
+            : new Color(0.96f, 0.94f, 0.87f, MathF.Min(1f, color.A) * 0.55f);
+        DrawString(font, at + new Vector2(1f, 1f), text, fontSize: fontSize, modulate: shadow);
+        DrawString(font, at, text, fontSize: fontSize, modulate: color);
+    }
+
+    private void DrawPlaceLabel(Font font, Vector2 point, string name, CampaignPlaceKind kind, Color color, bool reserve)
+    {
+        int fontSize = kind == CampaignPlaceKind.SeaArea ? 15 : 12;
+        float width = font.GetStringSize(name, fontSize: fontSize).X;
+        float minX = _chart.Position.X + 2;
+        float x, y;
+        if (kind == CampaignPlaceKind.Port)
+        {
+            x = point.X + 12f;
+            y = point.Y + 4f;
+        }
+        else
+        {
+            // Prefer the label just above-right of the sea dot; nudge aside if it collides with a port label.
+            x = point.X + 9f;
+            y = point.Y - 7f;
+            var candidate = new Rect2(x, y - font.GetAscent(fontSize), width, font.GetHeight(fontSize));
+            if (!_chart.Encloses(candidate) || _placeLabelRects.Any(other => other.Intersects(candidate.Grow(3f))))
+            {
+                x = point.X + 9f;
+                y = point.Y + 20f;
+            }
+        }
+        float minY = _chart.Position.Y + font.GetAscent(fontSize) + 2;
+        x = Math.Clamp(x, minX, MathF.Max(minX, _chart.End.X - width - 2));
+        y = Math.Clamp(y, minY, MathF.Max(minY, _chart.End.Y - font.GetDescent(fontSize) - 2));
+        var rect = new Rect2(x, y - font.GetAscent(fontSize), width, font.GetHeight(fontSize));
+        if (!reserve && _placeLabelRects.Any(other => other.Intersects(rect.Grow(3f)))) return;
+        _placeLabelRects.Add(rect.Grow(3f));
+        var labelColor = kind == CampaignPlaceKind.SeaArea ? new Color("#2c3d37", 0.92f) : new Color(color.R, color.G, color.B, 0.98f).Darkened(0.18f);
+        DrawMapLabel(font, new Vector2(x, y), name, fontSize, labelColor, false);
+    }
+
+    /// <summary>Faint province names on regional views, decluttered around ports and sea labels.</summary>
     private void DrawProvinceLabels()
     {
-        if (_territories.Count == 0 || _geography.Size.X > 120f) return;
+        if (_territories.Count == 0 || _geography.Size.X > 140f) return;
         const int fontSize = 11;
         var font = GetThemeDefaultFont();
         var occupied = new List<Rect2>();
-        var color = new Color(Ink, 0.48f);
+        var placePoints = new List<Vector2>();
+        if (_map is not null)
+        {
+            foreach (var place in _map.Places)
+                if (_chart.HasPoint(Project(place))) placePoints.Add(Project(place));
+        }
+        else
+        {
+            foreach (var imported in _importedPlaces)
+                if (_chart.HasPoint(ProjectCoord(imported.Longitude, imported.Latitude))) placePoints.Add(ProjectCoord(imported.Longitude, imported.Latitude));
+        }
+        var color = new Color("#f4ecd6", 0.68f);
         foreach (var territory in _territories)
         {
             float longitude = LongitudeNear(territory.Longitude, _geography.GetCenter().X);
             var point = Project(new Vector2(longitude, territory.Latitude));
             if (!_chart.HasPoint(point)) continue;
+            if (placePoints.Any(p => p.DistanceSquaredTo(point) < 30f * 30f)) continue;
             string name = territory.Name;
             if (string.IsNullOrWhiteSpace(name)) continue;
             var size = font.GetStringSize(name, fontSize: fontSize);
             var at = new Vector2(point.X - size.X * 0.5f, point.Y - size.Y * 0.5f);
             var label = new Rect2(at, size);
             if (!_chart.Encloses(label)) continue;
-            var padded = label.Grow(3f);
+            var padded = label.Grow(4f);
             if (occupied.Any(other => other.Intersects(padded))) continue;
             occupied.Add(padded);
-            DrawString(font, at + new Vector2(0, font.GetAscent(fontSize)), name, fontSize: fontSize, modulate: color);
+            DrawMapLabel(font, at + new Vector2(0, font.GetAscent(fontSize)), name, fontSize, color, true);
         }
     }
 

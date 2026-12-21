@@ -390,6 +390,7 @@ public partial class MainShell
 
     private void RefreshCampaignMap()
     {
+        _campaignChart.SetOwnerColors(OwnerColors());
         if (_sim.FleetTheatre is null && HasImportedMapData())
         {
             RefreshImportedCampaignMap();
@@ -499,6 +500,29 @@ public partial class MainShell
         _mapBlockades.Visible = _sim.IsAtTurnBoundary && _mapBlockades.Text.Length > 0;
         _campaignChart.SetTerritories(Territories());
         _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station), nationsWithShips);
+    }
+
+    /// <summary>Nation colours from the game's players table for map flags, with a fallback palette.</summary>
+    private Dictionary<string, Color> OwnerColors()
+    {
+        var colors = new Dictionary<string, Color>(StringComparer.Ordinal);
+        if (_gameData?.GetTable("players") is { } players)
+        {
+            foreach (var id in players.Order)
+            {
+                string hex = players.GetCell(id, "color")?.Trim() ?? "";
+                if (hex.Length == 6 && Color.HtmlIsValid(hex)) colors[id] = Color.FromHtml(hex);
+            }
+        }
+        Color[] fallback =
+        {
+            new("#b4493a"), new("#3f7a9a"), new("#c08d3c"), new("#5d8a5a"), new("#8a5c9a"),
+            new("#b06a4a"), new("#4f8f8a"), new("#9a9a4a"), new("#7a6aa0"), new("#aa4f78"),
+        };
+        int index = 0;
+        foreach (var nation in _sim.Nations)
+            if (!colors.ContainsKey(nation.Id)) colors[nation.Id] = fallback[index++ % fallback.Length];
+        return colors;
     }
 
     /// <summary>

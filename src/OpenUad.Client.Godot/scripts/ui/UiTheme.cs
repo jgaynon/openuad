@@ -51,7 +51,7 @@ public static class UiTheme
     /// <summary>A gold-bordered category button: gold fill with dark text when active, dark card otherwise.</summary>
     public static StyleBoxFlat CategoryBox(bool active, bool hover = false) =>
         Box(active ? Accent : hover ? new Color(0.205f, 0.180f, 0.125f, 0.94f) : new Color(0.070f, 0.076f, 0.084f, 0.88f),
-            active ? AccentHover : hover ? Accent : Border, 7, 18);
+            active ? AccentHover : hover ? Accent : Border, 7, 13);
 
     /// <summary>Styles a button as the gold call-to-action (as the original's Next Turn).</summary>
     public static void MakePrimary(Button button)

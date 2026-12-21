@@ -349,7 +349,7 @@ public partial class MainShell : Control
         ("RESEARCH", "Research"),
         ("SHIP DESIGN", "3D Ship Constructor"),
         ("FLEET", "Fleet & Battles"),
-        ("BATTLE", "Battle"),
+        ("SUBMARINES", "Submarines"),
     };
 
     private void BuildUi()
@@ -366,10 +366,6 @@ public partial class MainShell : Control
         var topBar = new HBoxContainer();
         topBar.AddThemeConstantOverride("separation", 6);
         topPanel.AddChild(topBar);
-        var appMark = Ui.Label("OpenUAD", 15, UiTheme.Accent);
-        appMark.TooltipText = $"Data: {_dataSourceLabel}";
-        topBar.AddChild(appMark);
-        topBar.AddChild(new VSeparator());
         _categoryBar = new HBoxContainer();
         _categoryBar.AddThemeConstantOverride("separation", 4);
         topBar.AddChild(_categoryBar);
@@ -400,6 +396,10 @@ public partial class MainShell : Control
         var designerTab = BuildDesignerTab();
         designerTab.Name = "3D Ship Constructor";
         _tabs.AddChild(designerTab);
+
+        var submarinesTab = BuildSubmarinesTab();
+        submarinesTab.Name = "Submarines";
+        _tabs.AddChild(submarinesTab);
 
         if (_gameData is not null && _outfitter is not null && _shipRenderer is not null && _hulls.Count > 0)
         {
@@ -461,6 +461,47 @@ public partial class MainShell : Control
         RefreshChrome();
     }
 
+    private Control BuildSubmarinesTab()
+    {
+        var (scroll, box) = Ui.Scroll();
+        var (card, content) = Ui.Panel("Submarines");
+        card.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        box.AddChild(card);
+        content.AddChild(Ui.Label(
+            "Submarine classes from the game's submarines table. Submarine construction orders are not wired into this build yet.",
+            13, UiTheme.TextSecondary));
+        var table = _gameData?.GetTable("submarines");
+        if (table is null || table.Rows.Count <= 1)
+        {
+            content.AddChild(Ui.Label("No vanilla submarine table loaded (synthetic campaign).", 14, UiTheme.TextSecondary));
+            return scroll;
+        }
+        var grid = new SimpleTable("Submarine", "Class", "Tons", "Cost", "Crew", "Attack", "Stealth", "Speed");
+        grid.AddThemeConstantOverride("h_separation", 18);
+        static string Number(string text, bool money = false)
+        {
+            if (long.TryParse(text, out long value)) return money ? $"${value:N0}" : $"{value:N0}";
+            return text;
+        }
+        foreach (var id in table.Order)
+        {
+            if (id == "default" || !table.Rows.TryGetValue(id, out var row)) continue;
+            string name = row.GetValueOrDefault("nameUi", "").Trim();
+            if (name.Length == 0) name = id;
+            grid.AddRow(
+                name,
+                row.GetValueOrDefault("type", "").Replace("sub_", ""),
+                Number(row.GetValueOrDefault("displacement", "")),
+                Number(row.GetValueOrDefault("cost", ""), money: true),
+                Number(row.GetValueOrDefault("crew", "")),
+                row.GetValueOrDefault("attack", ""),
+                row.GetValueOrDefault("stealth", ""),
+                row.GetValueOrDefault("speed", ""));
+        }
+        content.AddChild(grid);
+        return scroll;
+    }
+
     /// <summary>Index of the tab whose internal name matches, or -1.</summary>
     private int FindTab(string name)
     {
@@ -485,7 +526,7 @@ public partial class MainShell : Control
         foreach (var (button, tab) in _categories)
         {
             int index = FindTab(tab);
-            bool active = tab == current;
+            bool active = tab == current || (tab == "Fleet & Battles" && current == "Battle");
             button.Disabled = index < 0 || _tabs.IsTabDisabled(index);
             button.AddThemeStyleboxOverride("normal", UiTheme.CategoryBox(active));
             button.AddThemeStyleboxOverride("hover", UiTheme.CategoryBox(active, hover: true));
