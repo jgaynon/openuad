@@ -14,7 +14,7 @@ namespace OpenUad.Client.Godot;
 /// Nothing here feeds back into the simulation. Simulation X points to starboard of a ship heading along +Z, so it is
 /// mirrored for Godot, as the ship meshes are.
 /// </summary>
-public sealed partial class BattleView : HSplitContainer
+public sealed partial class BattleView : Control
 {
     private const int MaxEffects = 300, MaxShells = 512, MaxTicksPerFrame = 64;
     private const float SinkSeconds = 60f, ShipDistance = 420f, MaxSkipSeconds = 4 * 3600f;
@@ -39,6 +39,8 @@ public sealed partial class BattleView : HSplitContainer
     private GunCards _gunCards = null!;
     private BattleResultPanel _resultPanel = null!;
     private bool _resultShown;
+    private Label _timeLabel = null!, _shipCardTitle = null!;
+    private Button _setupToggle = null!;
     private Node3D _world = null!;
     private SeaScene.Sea _sea = null!;
     private BattleConditionOptions _conditionOptions = null!;
@@ -123,10 +125,119 @@ public sealed partial class BattleView : HSplitContainer
 
     private void BuildUi()
     {
-        var left = new VBoxContainer { CustomMinimumSize = new Vector2(380, 0) };
-        AddChild(left);
+        // Full-bleed 3D scene with translucent HUD cards floating over it, as in the original's battles.
+        var container = new SubViewportContainer { Stretch = true };
+        container.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        container.GuiInput += OnViewInput;
+        AddChild(container);
+        var viewport = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible, OwnWorld3D = true };
+        container.AddChild(viewport);
+        _sea = SeaScene.AddTo(viewport, 3000000f, 1500f);
+        _camera = new Camera3D { Near = 2f, Far = 2000000f, Position = new Vector3(0, 60, -400) };
+        viewport.AddChild(_camera);
+        _world = new Node3D();
+        viewport.AddChild(_world);
+        _shells = AddSwarm(viewport, new SphereMesh { Radius = 1f, Height = 2f, RadialSegments = 8, Rings = 4 }, new Color(1f, 0.75f, 0.35f), MaxShells);
+        _torpedoes = AddSwarm(viewport, new BoxMesh { Size = new Vector3(1.6f, 0.2f, 60f) }, new Color(0.75f, 0.85f, 0.9f), 64);
+
+        // The after-action card sits over the 3D view once the battle is decided.
+        _resultPanel = new BattleResultPanel { Visible = false };
+        _resultPanel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _resultPanel.Dismissed += OnResultDismissed;
+        container.AddChild(_resultPanel);
+
+        var overlay = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        overlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        AddChild(overlay);
+
+        // Left column: clock/tempo card, skirmish setup (toggleable), Shoot Info and Report.
+        var left = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        left.AnchorLeft = 0f;
+        left.AnchorRight = 0f;
+        left.AnchorTop = 0f;
+        left.AnchorBottom = 1f;
+        left.OffsetLeft = 12f;
+        left.OffsetRight = 372f;
+        left.OffsetTop = 10f;
+        left.OffsetBottom = -14f;
+        left.AddThemeConstantOverride("separation", 8);
+        overlay.AddChild(left);
+
+        var (clockCard, clockBox) = Ui.Panel();
+        clockCard.MouseFilter = MouseFilterEnum.Stop;
+        left.AddChild(clockCard);
+        var clockRow = new HBoxContainer();
+        clockRow.AddThemeConstantOverride("separation", 6);
+        clockBox.AddChild(clockRow);
+        _timeLabel = Ui.Label("0:00:00", 20, UiTheme.TextPrimary);
+        _timeLabel.CustomMinimumSize = new Vector2(94, 0);
+        clockRow.AddChild(_timeLabel);
+        _pause = new Button { Text = "Pause", ToggleMode = true, TooltipText = "Pause or resume the battle (Space)." };
+        _pause.Toggled += _ => UpdateStatus();
+        clockRow.AddChild(_pause);
+        _speed = new OptionButton { TooltipText = "Simulation speed." };
+        foreach (float s in Speeds) _speed.AddItem($"{s:F0}x");
+        _speed.ItemSelected += _ => UpdateStatus();
+        clockRow.AddChild(_speed);
+        _setupToggle = new Button { Text = "Setup", ToggleMode = true, ButtonPressed = true, TooltipText = "Show or hide the skirmish setup." };
+        _setupToggle.Toggled += _ => ApplySetupVisibility();
+        clockRow.AddChild(_setupToggle);
+        _follow = new OptionButton
+        {
+            FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = "Ship or overview the camera follows.",
+        };
+        SetSkirmishFollowChoices();
+        _follow.ItemSelected += _ =>
+        {
+            _distance = ShipDistance;
+            // Orders go to the newly followed ship at once, so the controls must show its orders now.
+            if (_helm is not null) SyncOrders();
+        };
+        clockBox.AddChild(_follow);
+
+        _resolve = new Button { Text = "Resolve remaining", Visible = false,
+            TooltipText = "Hand the rest of the battle to your captains and jump to its end." };
+        _resolve.Pressed += () =>
+        {
+            _resolving = _fleetBattle is { Result: null };
+            // Resolving hands the player's ships back to their captains, who fight on their own judgement.
+            if (_resolving && _sim is not null)
+                foreach (var ship in _sim.Ships.Where(s => s.Spec.Side == 0))
+                    (ship.ManualHelm, ship.HoldFire, ship.HoldTorpedoes, ship.OrderedTarget) = (false, false, false, null);
+        };
+        // As in the original, the player may leave once no enemy in sight is within reach of their guns, after half an hour.
+        _leave = new Button { Text = "Leave battle", Visible = false, Disabled = true,
+            TooltipText = "Available after 30 minutes when no enemy in sight is within gun range" };
+        _leave.Pressed += () =>
+        {
+            if (_fleetBattle is not { } encounter || !encounter.Leave(0))
+            {
+                UpdateStatus();
+                return;
+            }
+            _resolving = false;
+            _resolve.Disabled = true;
+            _leave.Disabled = true;
+            _returnToFleet.Disabled = false;
+            UpdateStatus();
+        };
+        _returnToFleet = new Button { Text = "Return to fleet", Visible = false, Disabled = true,
+            TooltipText = "Apply the battle result to your campaign fleet." };
+        _returnToFleet.Pressed += () =>
+        {
+            if (_fleetBattle is { Result: not null } encounter) FleetBattleFinished?.Invoke(encounter);
+        };
+        var fleetRow = new HBoxContainer();
+        fleetRow.AddThemeConstantOverride("separation", 6);
+        fleetRow.AddChild(_resolve);
+        fleetRow.AddChild(_leave);
+        fleetRow.AddChild(_returnToFleet);
+        clockBox.AddChild(fleetRow);
+
         var (skirmishPanel, skirmish) = Ui.Panel("Skirmish setup");
         _skirmishSetup = skirmishPanel;
+        skirmishPanel.MouseFilter = MouseFilterEnum.Stop;
         left.AddChild(skirmishPanel);
         _first = HullPicker(skirmish, "Your ship", "bc_5_britain");
         _second = HullPicker(skirmish, "Opponent", "bb_7_bismarck");
@@ -147,104 +258,68 @@ public sealed partial class BattleView : HSplitContainer
         skirmish.AddChild(light);
         _daytime = ConditionPicker(light, "Time", BattleConditionOptions.Daytime, "day");
         _weather = ConditionPicker(light, "Weather", BattleConditionOptions.Weather, "clear");
-        var sea = new HBoxContainer();
-        skirmish.AddChild(sea);
-        _wind = ConditionPicker(sea, "Wind", BattleConditionOptions.Wind, null);
-        _waves = ConditionPicker(sea, "Sea", BattleConditionOptions.Waves, null);
-
-        var run = new HBoxContainer();
-        left.AddChild(run);
+        var seaRow = new HBoxContainer();
+        skirmish.AddChild(seaRow);
+        _wind = ConditionPicker(seaRow, "Wind", BattleConditionOptions.Wind, null);
+        _waves = ConditionPicker(seaRow, "Sea", BattleConditionOptions.Waves, null);
         _start = new Button { Text = "Start battle", TooltipText = "Start a new skirmish with the chosen ships and conditions." };
         _start.Pressed += () => { UiSfx.Click(this); Restart(); };
-        run.AddChild(_start);
-        _pause = new Button { Text = "Pause", ToggleMode = true, TooltipText = "Pause or resume the battle (Space)." };
-        _pause.Toggled += _ => UpdateStatus();
-        run.AddChild(_pause);
-        _speed = new OptionButton { TooltipText = "Simulation speed." };
-        foreach (float s in Speeds) _speed.AddItem($"{s:F0}x");
-        _speed.ItemSelected += _ => UpdateStatus();
-        run.AddChild(_speed);
-        _follow = new OptionButton
-        {
-            FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            TooltipText = "Ship or overview the camera follows.",
-        };
-        SetSkirmishFollowChoices();
-        _follow.ItemSelected += _ =>
-        {
-            _distance = ShipDistance;
-            // Orders go to the newly followed ship at once, so the controls must show its orders now.
-            if (_helm is not null) SyncOrders();
-        };
-        run.AddChild(_follow);
+        skirmish.AddChild(_start);
 
-        BuildOrders(left);
+        var (infoCard, infoBox) = Ui.Panel("Shoot Info");
+        infoCard.MouseFilter = MouseFilterEnum.Stop;
+        infoCard.SizeFlagsVertical = SizeFlags.ExpandFill;
+        left.AddChild(infoCard);
+        _status = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollActive = true };
+        _status.AddThemeFontSizeOverride("normal_font_size", 13);
+        infoBox.AddChild(_status);
 
-        _resolve = new Button { Text = "Resolve remaining battle", Visible = false,
-            TooltipText = "Hand the rest of the battle to your captains and jump to its end." };
-        _resolve.Pressed += () =>
-        {
-            _resolving = _fleetBattle is { Result: null };
-            // Resolving hands the player's ships back to their captains, who fight on their own judgement.
-            if (_resolving && _sim is not null)
-                foreach (var ship in _sim.Ships.Where(s => s.Spec.Side == 0))
-                    (ship.ManualHelm, ship.HoldFire, ship.HoldTorpedoes, ship.OrderedTarget) = (false, false, false, null);
-        };
-        left.AddChild(_resolve);
-        // As in the original, the player may leave once no enemy in sight is within reach of their guns, after half an hour.
-        _leave = new Button { Text = "Leave battle", Visible = false, Disabled = true, TooltipText = "Available after 30 minutes when no enemy in sight is within gun range" };
-        _leave.Pressed += () =>
-        {
-            if (_fleetBattle is not { } encounter || !encounter.Leave(0))
-            {
-                UpdateStatus();
-                return;
-            }
-            _resolving = false;
-            _resolve.Disabled = true;
-            _leave.Disabled = true;
-            _returnToFleet.Disabled = false;
-            UpdateStatus();
-        };
-        left.AddChild(_leave);
-        _returnToFleet = new Button { Text = "Return to fleet", Visible = false, Disabled = true,
-            TooltipText = "Apply the battle result to your campaign fleet." };
-        _returnToFleet.Pressed += () =>
-        {
-            if (_fleetBattle is { Result: not null } encounter) FleetBattleFinished?.Invoke(encounter);
-        };
-        left.AddChild(_returnToFleet);
+        var (reportCard, reportBox) = Ui.Panel("Report");
+        reportCard.MouseFilter = MouseFilterEnum.Stop;
+        reportCard.CustomMinimumSize = new Vector2(0, 138);
+        left.AddChild(reportCard);
+        _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true, ScrollActive = true };
+        _log.AddThemeFontSizeOverride("normal_font_size", 13);
+        reportBox.AddChild(_log);
+        var hint = Ui.Label("Drag orbit · scroll zoom · Space pause · A/D turn · W/S speed · F fire · T torps · G smoke · L line · X split · J join · V evade · R retreat", 11, UiTheme.TextSecondary);
+        hint.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        left.AddChild(hint);
 
+        // Right column: the commanded ship's name, damage silhouettes and gun cards, as in the original's panel.
+        var right = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        right.AnchorLeft = 1f;
+        right.AnchorRight = 1f;
+        right.AnchorTop = 0f;
+        right.AnchorBottom = 1f;
+        right.OffsetLeft = -332f;
+        right.OffsetRight = -12f;
+        right.OffsetTop = 10f;
+        right.OffsetBottom = -14f;
+        right.AddThemeConstantOverride("separation", 8);
+        overlay.AddChild(right);
+        var (shipCard, shipBox) = Ui.Panel();
+        shipCard.MouseFilter = MouseFilterEnum.Stop;
+        right.AddChild(shipCard);
+        _shipCardTitle = Ui.Label("No ship", 18, UiTheme.Accent);
+        _shipCardTitle.ClipText = true;
+        shipBox.AddChild(_shipCardTitle);
+        shipBox.AddChild(new HSeparator());
         // The commanded ship's damage, section by section.
-        _sectionMap = new SectionMap();
-        left.AddChild(_sectionMap);
+        _sectionMap = new SectionMap { CustomMinimumSize = new Vector2(0, 132) };
+        shipBox.AddChild(_sectionMap);
+        shipBox.AddChild(new HSeparator());
         // Its guns and torpedo tubes, a card for each group.
         _gunCards = new GunCards();
-        left.AddChild(_gunCards);
-        _status = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsStretchRatio = 2f };
-        left.AddChild(_status);
-        _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
-        left.AddChild(_log);
-        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. Space pause, A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division, V avoid torpedoes, R retreat.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+        shipBox.AddChild(_gunCards);
 
-        var container = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
-        container.GuiInput += OnViewInput;
-        AddChild(container);
-        var viewport = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.WhenParentVisible, OwnWorld3D = true };
-        container.AddChild(viewport);
-        _sea = SeaScene.AddTo(viewport, 3000000f, 1500f);
-        _camera = new Camera3D { Near = 2f, Far = 2000000f, Position = new Vector3(0, 60, -400) };
-        viewport.AddChild(_camera);
-        _world = new Node3D();
-        viewport.AddChild(_world);
-        _shells = AddSwarm(viewport, new SphereMesh { Radius = 1f, Height = 2f, RadialSegments = 8, Rings = 4 }, new Color(1f, 0.75f, 0.35f), MaxShells);
-        _torpedoes = AddSwarm(viewport, new BoxMesh { Size = new Vector3(1.6f, 0.2f, 60f) }, new Color(0.75f, 0.85f, 0.9f), 64);
+        BuildOrders(overlay);
+    }
 
-        // The after-action card sits over the 3D view once the battle is decided.
-        _resultPanel = new BattleResultPanel { Visible = false };
-        _resultPanel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        _resultPanel.Dismissed += OnResultDismissed;
-        container.AddChild(_resultPanel);
+    /// <summary>Shows the skirmish setup card only outside a fleet battle and while its toggle is on.</summary>
+    private void ApplySetupVisibility()
+    {
+        if (_skirmishSetup is null || _setupToggle is null) return;
+        _skirmishSetup.Visible = _fleetBattle is null && _setupToggle.ButtonPressed;
     }
 
     private int? Outcome => _fleetBattle is null ? _sim?.Winner : _fleetBattle.Result?.Winner;
@@ -252,7 +327,12 @@ public sealed partial class BattleView : HSplitContainer
     private void OnResultDismissed()
     {
         if (_fleetBattle is { Result: not null } encounter) FleetBattleFinished?.Invoke(encounter);
-        else _resultPanel.Hide();
+        else
+        {
+            _resultPanel.Hide();
+            _setupToggle.SetPressedNoSignal(true);
+            ApplySetupVisibility();
+        }
     }
 
     private void TryShowResult()
@@ -545,6 +625,8 @@ public sealed partial class BattleView : HSplitContainer
             sim.PlayerSide = 0;
             _sim = sim;
             Log("The ships open the battle " + range.ToString("N0") + " m apart.");
+            _setupToggle.SetPressedNoSignal(false);
+            ApplySetupVisibility();
         }
         catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or ArgumentException)
         {
@@ -577,7 +659,7 @@ public sealed partial class BattleView : HSplitContainer
         sim.PlayerSide = 0;
         _sim = sim;
         _fleetBattle = encounter;
-        _skirmishSetup.Hide();
+        ApplySetupVisibility();
         ShowWeather(encounter.Weather);
         _start.Hide();
         // An engagement can be decided before its first tick (an objective already met), so the controls follow its result.
@@ -633,7 +715,8 @@ public sealed partial class BattleView : HSplitContainer
             for (int i = 0; i < pickers.Length; i++) pickers[i].Select(kept[i]);
             _skirmishConditions = null;
         }
-        _skirmishSetup.Show();
+        _setupToggle.SetPressedNoSignal(true);
+        ApplySetupVisibility();
         _start.Show();
         _resolve.Hide();
         _leave.Hide();
@@ -1400,9 +1483,20 @@ public sealed partial class BattleView : HSplitContainer
     private readonly List<BattleShip> _targetChoices = new();
 
     /// <summary>Course, speed and target orders for the player's ship, as in the game's battle controls.</summary>
-    private void BuildOrders(Container parent)
+    private void BuildOrders(Control parent)
     {
         var (panel, body) = Ui.Panel("Orders");
+        panel.AnchorLeft = 0.5f;
+        panel.AnchorRight = 0.5f;
+        panel.AnchorTop = 1f;
+        panel.AnchorBottom = 1f;
+        panel.OffsetLeft = -302f;
+        panel.OffsetRight = 302f;
+        panel.OffsetTop = -206f;
+        panel.OffsetBottom = -12f;
+        panel.GrowHorizontal = GrowDirection.Both;
+        panel.GrowVertical = GrowDirection.Begin;
+        panel.MouseFilter = MouseFilterEnum.Stop;
         parent.AddChild(panel);
         var orders = new HBoxContainer();
         body.AddChild(orders);
@@ -1433,27 +1527,27 @@ public sealed partial class BattleView : HSplitContainer
         targeting.AddChild(_targetOrder);
         var fire = new HBoxContainer();
         body.AddChild(fire);
-        _holdFire = new CheckBox { Text = "Hold fire", TooltipText = "Stop the guns firing (F). They keep tracking the target." };
+        _holdFire = new CheckBox { Text = "Hold fire (F)", TooltipText = "Stop the guns firing (F). They keep tracking the target." };
         _holdFire.Toggled += on => Order(ship => ship.HoldFire = on);
         fire.AddChild(_holdFire);
-        _holdTorpedoes = new CheckBox { Text = "Hold torpedoes", TooltipText = "Keep the torpedo tubes from launching (T)." };
+        _holdTorpedoes = new CheckBox { Text = "Hold torps (T)", TooltipText = "Keep the torpedo tubes from launching (T)." };
         _holdTorpedoes.Toggled += on => Order(ship => ship.HoldTorpedoes = on);
         fire.AddChild(_holdTorpedoes);
-        _laySmoke = new Button { Text = "Lay smoke", TooltipText = "Every ship of yours that can make smoke lays a screen (G). It lasts a while, then must recover." };
+        _laySmoke = new Button { Text = "Lay smoke (G)", TooltipText = "Every ship of yours that can make smoke lays a screen (G). It lasts a while, then must recover." };
         _laySmoke.Pressed += LaySmoke;
         fire.AddChild(_laySmoke);
-        _lineFormation = new Button { Text = "Line abreast", ToggleMode = true, TooltipText = "Your divisions sail in line abreast instead of in column (L)." };
+        _lineFormation = new Button { Text = "Line abreast (L)", ToggleMode = true, TooltipText = "Your divisions sail in line abreast instead of in column (L)." };
         _lineFormation.Toggled += pressed => _sim?.SetFormation(0, pressed ? DivisionFormation.Line : DivisionFormation.Column);
         fire.AddChild(_lineFormation);
         var divisionRow = new HBoxContainer();
         body.AddChild(divisionRow);
-        _splitOff = new Button { Text = "Split off", TooltipText = "The selected ship leaves its division and sails as one of its own (X)." };
+        _splitOff = new Button { Text = "Split off (X)", TooltipText = "The selected ship leaves its division and sails as one of its own (X)." };
         _splitOff.Pressed += SplitOff;
         divisionRow.AddChild(_splitOff);
-        _joinNearest = new Button { Text = "Join nearest division", TooltipText = "The selected ship joins the end of your nearest other division (J)." };
+        _joinNearest = new Button { Text = "Join division (J)", TooltipText = "The selected ship joins the end of your nearest other division (J)." };
         _joinNearest.Pressed += JoinNearest;
         divisionRow.AddChild(_joinNearest);
-        _avoidTorpedoes = new Button { Text = "Avoid torpedoes", ToggleMode = true,
+        _avoidTorpedoes = new Button { Text = "Avoid torps (V)", ToggleMode = true,
             TooltipText = "The ships following in the selected ship's division turn away from torpedoes heading their way (V)." };
         _avoidTorpedoes.Toggled += on =>
         {
@@ -1462,7 +1556,7 @@ public sealed partial class BattleView : HSplitContainer
             SyncOrders();
         };
         divisionRow.AddChild(_avoidTorpedoes);
-        _retreat = new Button { Text = "Retreat", ToggleMode = true,
+        _retreat = new Button { Text = "Retreat (R)", ToggleMode = true,
             TooltipText = "The selected ship's division sails directly away from the enemy (R)." };
         _retreat.Toggled += on =>
         {
@@ -1629,6 +1723,8 @@ public sealed partial class BattleView : HSplitContainer
         var mapped = Commanded() ?? _sim?.Ships.FirstOrDefault(s => s.Spec.Side == 0);
         _sectionMap.Show(mapped, _ships.FirstOrDefault(v => v.Ship == mapped)?.Profile);
         _gunCards.Ship = Commanded();
+        _timeLabel.Text = TimeSpan.FromSeconds(Time).ToString(@"h\:mm\:ss");
+        _shipCardTitle.Text = mapped is null ? "No ship" : mapped.Spec.Name;
         if (_sim is null || _ships.Count < 2)
         {
             _status.Text = "Pick two ships and start the battle.";
