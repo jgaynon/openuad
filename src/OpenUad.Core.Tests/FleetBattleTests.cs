@@ -410,7 +410,7 @@ internal static class FleetBattleTests
             sim.Relations.Add(new DiplomaticRelation(x.Id, y.Id) { AtWar = true });
             x.Fleet.Add(Ship("X1", 0, 12f, 1f, 2f));
             y.Fleet.Add(Ship("Y1", 1, 12f, 1f, 2f));
-            if (factory) sim.TransportFactory = (nation, i) => Ship($"{nation.Id} transport {i}", 0, 4f, 0.1f, 0.1f);
+            if (factory) sim.TransportFactory = (nation, i, random) => Ship($"{nation.Id} transport {i}", 0, 4f, 0.1f, 0.1f);
             return sim;
         }
         Assert(Convoy(false).NextTurn().Battles.Count == 0, "without transports a convoy is never drawn");
@@ -421,6 +421,27 @@ internal static class FleetBattleTests
         Assert(transports.Length is 2 or 3 && transports.Select(s => s.Side).Distinct().Count() == 1,
             $"the defender brings its transports: {transports.Length}");
         Assert(convoySim.Nations.All(n => n.Fleet.All(s => !s.Name.Contains("transport"))), "transports are not written back to a fleet");
+
+        // The factory's per-transport lottery replays: the same battle seed draws the same numbers, and every draw
+        // stays inside [0, 1).
+        List<float> LotteryDraws()
+        {
+            var seen = new List<float>();
+            var replay = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>()))
+            { BattleRules = rules, BattleTypes = convoyOnly };
+            var (rx, ry) = (new NationState("x", "X", false, 1000, 1000), new NationState("y", "Y", false, 1000, 1000));
+            replay.Nations.AddRange(new[] { rx, ry });
+            replay.Relations.Add(new DiplomaticRelation(rx.Id, ry.Id) { AtWar = true });
+            rx.Fleet.Add(Ship("X1", 0, 12f, 1f, 2f));
+            ry.Fleet.Add(Ship("Y1", 1, 12f, 1f, 2f));
+            replay.TransportFactory = (nation, i, random) => { seen.Add(random.NextFloat()); return Ship($"{nation.Id} transport {i}", 0, 4f, 0.1f, 0.1f); };
+            replay.NextTurn();
+            return seen;
+        }
+        var draws = LotteryDraws();
+        Assert(draws.Count > 0 && draws.SequenceEqual(LotteryDraws()),
+            $"the same battle seed replays the same transport lotteries: {string.Join(",", draws)}");
+        Assert(draws.All(d => d >= 0f && d < 1f), "transport draws stay inside [0, 1)");
 
         // A war whose fleets no type fits brings no battle.
         var other = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>())) { BattleRules = rules };

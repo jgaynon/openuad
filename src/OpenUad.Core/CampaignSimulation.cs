@@ -100,11 +100,12 @@ public sealed partial class CampaignSimulation
     public IReadOnlyList<CampaignBattleType>? BattleTypes { get; set; }
 
     /// <summary>
-    /// Builds a transport for a nation's side of a convoy battle (the nation and the transport's number in the battle),
-    /// or returns null when it cannot. Transports exist only for the battle. Without a factory, battle types that need
-    /// transports are not drawn.
+    /// Builds a transport for a nation's side of a convoy battle (the nation and the transport's number in the battle).
+    /// 'random' is a seeded per-transport draw — the vanilla lottery on hull tonnage — which the factory should use so
+    /// replays match everywhere. Returning null skips the slot. Transports exist only for the battle; without a
+    /// factory, battle types that need transports are not drawn.
     /// </summary>
-    public Func<NationState, int, FleetShip?>? TransportFactory { get; set; }
+    public Func<NationState, int, BattleRandom, FleetShip?>? TransportFactory { get; set; }
 
     /// <summary>Gives the computer nations their personalities by the ruleset's historical AI choice.</summary>
     public void AssignPersonalities(LoadedGameData data) => AiPersonality.Assign(Nations, data, Ruleset.HistoricalAi, RandomSeed);
@@ -391,7 +392,7 @@ public sealed partial class CampaignSimulation
         return engagement;
     }
 
-    private static IEnumerable<FleetShip> Transports(Func<NationState, int, FleetShip?> factory, NationState nation,
+    private static IEnumerable<FleetShip> Transports(Func<NationState, int, BattleRandom, FleetShip?> factory, NationState nation,
         (int Min, int Max) range, ulong seed, int side)
     {
         if (range.Max <= 0) yield break;
@@ -399,8 +400,12 @@ public sealed partial class CampaignSimulation
         ulong mixed = (seed ^ (0x9E3779B97F4A7C15UL * (ulong)(side + 1))) * 0xBF58476D1CE4E5B9UL;
         int count = range.Min + (int)((mixed >> 33) % (ulong)(range.Max - range.Min + 1));
         for (int i = 0; i < count; i++)
-            if (factory(nation, i) is { } transport)
+        {
+            // Each transport gets its own seeded draw, so the factory's tonnage lottery replays identically.
+            ulong slot = (mixed ^ ((ulong)i * 0xD1B54A32D192ED03UL)) * 0x94D049BB133111EBUL;
+            if (factory(nation, i, new BattleRandom(slot)) is { } transport)
                 yield return transport with { IsBattleTransport = true, ShipClass = CampaignBattleType.TransportClass };
+        }
     }
 
     /// <summary>Releases an encounter whose tactical view could not open.</summary>

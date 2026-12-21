@@ -340,15 +340,16 @@ public partial class MainShell : Control
     // once the battle view has them.
     private readonly Dictionary<BattleShipSpec, OutfittedShip> _transportOutfits = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>A transport for a convoy battle: the transport hull at its middle tonnage, outfitted like any hull.</summary>
-    private FleetShip? BuildTransport(NationState nation, int index)
+    /// <summary>A transport for a convoy battle: the transport hull at a seeded draw within its tonnage range, outfitted like any hull.</summary>
+    private FleetShip? BuildTransport(NationState nation, int index, BattleRandom random)
     {
         if (_gameData is null || _outfitter is null || _shipCatalog is null || _sim is null) return null;
         var hull = _hulls.FirstOrDefault(h => h.Params.ShipType == CampaignBattleType.TransportClass);
         if (hull is null) return null;
         try
         {
-            float tonnage = (hull.TonnageMin + hull.TonnageMax) * 0.5f;
+            // The vanilla hull lottery: each transport draws its own tonnage inside the hull's range.
+            float tonnage = random.Range(hull.TonnageMin, hull.TonnageMax);
             if (_outfitter.Outfit(hull, tonnage) is not { } outfit) return null;
             int year = OutfittedDesign.YearOf(hull);
             var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _shipCatalog),
