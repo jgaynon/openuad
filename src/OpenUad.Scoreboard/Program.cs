@@ -27,6 +27,7 @@ internal static class Program
         string? saveDir = null;
         string? outPath = null;
         bool verbose = false;
+        bool stepTurns = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -43,6 +44,9 @@ internal static class Program
                 case "--out":
                     if (i + 1 >= args.Length) return UsageError("missing value for --out");
                     outPath = args[++i];
+                    break;
+                case "--step-turns":
+                    stepTurns = true;
                     break;
                 case "--verbose":
                     verbose = true;
@@ -78,6 +82,84 @@ internal static class Program
             return 2;
         }
 
+        var options = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        };
+        string? outDir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrEmpty(outDir))
+            Directory.CreateDirectory(outDir);
+
+        if (stepTurns)
+        {
+            var decodedSaves = new List<(string Path, SavedCampaign Save)>();
+            int loadErrors = 0;
+            foreach (string savePath in saves)
+            {
+                try
+                {
+                    var summary = UadSaveReader.ReadFile(savePath);
+                    var saved = CampaignSave.Read(summary);
+                    decodedSaves.Add((savePath, saved));
+                }
+                catch (Exception ex)
+                {
+                    loadErrors++;
+                    Console.Error.WriteLine($"failed to read {savePath}: {ex.Message}");
+                }
+            }
+
+            var transitions = new List<TurnTransitionResult>();
+            var groups = decodedSaves
+                .GroupBy(entry => (entry.Save.StartYear, Player: (entry.Save.HumanPlayerId ?? "").ToLowerInvariant()))
+                .OrderBy(g => g.Key.StartYear)
+                .ThenBy(g => g.Key.Player, StringComparer.Ordinal);
+
+            foreach (var group in groups)
+            {
+                var ordered = group.OrderBy(entry => entry.Save.Turn).ToList();
+                for (int i = 0; i + 1 < ordered.Count; i++)
+                {
+                    var (prevPath, prev) = ordered[i];
+                    var (nextPath, next) = ordered[i + 1];
+                    if (next.Turn != prev.Turn + 1) continue;
+
+                    try
+                    {
+                        var sim = CampaignFactory.FromSave(prev, data, catalog,
+                            humanPlayerId: prev.HumanPlayerId ?? prev.Nations.FirstOrDefault()?.Name ?? "britain",
+                            difficulty: null,
+                            ruleset: null);
+                        sim.NextTurn();
+                        var transition = Scoreboard.CompareStep(prev, next, sim, prevPath, nextPath);
+                        transitions.Add(transition);
+                        if (verbose)
+                            Console.WriteLine($"{Path.GetFileName(prevPath)} -> {Path.GetFileName(nextPath)} ({group.Key.Player} t{prev.Turn}->t{next.Turn}): {transition.AreaCount} areas differ");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"failed to step {prevPath} -> {nextPath}: {ex.Message}");
+                        transitions.Add(new TurnTransitionResult
+                        {
+                            FromSave = Path.GetFileName(prevPath),
+                            ToSave = Path.GetFileName(nextPath),
+                            FromTurn = prev.Turn,
+                            ToTurn = next.Turn,
+                            StartYear = prev.StartYear,
+                            HumanPlayerId = prev.HumanPlayerId,
+                            Error = ex.Message,
+                        });
+                    }
+                }
+            }
+
+            var stepReport = Scoreboard.BuildStepReport(transitions);
+            File.WriteAllText(outPath, JsonSerializer.Serialize(stepReport, options));
+            Console.WriteLine($"wrote {transitions.Count} turn transition results to {outPath}");
+            return loadErrors > 0 || transitions.Any(t => t.Error is not null) ? 1 : 0;
+        }
+
         var results = new List<SaveScoreboardResult>();
         foreach (string savePath in saves)
         {
@@ -106,14 +188,6 @@ internal static class Program
             }
         }
 
-        var options = new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        };
-        string? outDir = Path.GetDirectoryName(outPath);
-        if (!string.IsNullOrEmpty(outDir))
-            Directory.CreateDirectory(outDir);
         File.WriteAllText(outPath, JsonSerializer.Serialize(new ScoreboardReport { Saves = results }, options));
         Console.WriteLine($"wrote {results.Count} save results to {outPath}");
         return results.Any(r => r.Error is not null) ? 1 : 0;
@@ -122,7 +196,7 @@ internal static class Program
     private static int UsageError(string message)
     {
         Console.Error.WriteLine($"error: {message}");
-        Console.Error.WriteLine("usage: OpenUad.Scoreboard --install <dir> --save-dir <dir> --out <file.json> [--verbose]");
+        Console.Error.WriteLine("usage: OpenUad.Scoreboard --install <dir> --save-dir <dir> --out <file.json> [--step-turns] [--verbose]");
         return 2;
     }
 }
@@ -131,6 +205,38 @@ internal static class Program
 public sealed record ScoreboardReport
 {
     public List<SaveScoreboardResult> Saves { get; init; } = new();
+}
+
+/// <summary>Turn-stepped scoreboard run: compares OpenUAD stepped 1 turn from t(N) against actual t(N+1).</summary>
+public sealed record ScoreboardStepReport
+{
+    public int TransitionCount { get; init; }
+    public Dictionary<string, AreaStepSummary> SummaryByArea { get; init; } = new();
+    public List<TurnTransitionResult> Transitions { get; init; } = new();
+}
+
+public sealed record AreaStepSummary
+{
+    public int TotalDifferences { get; init; }
+    public int TotalSkippedNations { get; init; }
+    public int TransitionsWithDiffs { get; init; }
+    public double? MedianAbsDelta { get; init; }
+    public double? MeanAbsDelta { get; init; }
+    public double? MaxAbsDelta { get; init; }
+    public Dictionary<string, int> FieldsByCount { get; init; } = new();
+}
+
+public sealed record TurnTransitionResult
+{
+    public string FromSave { get; init; } = "";
+    public string ToSave { get; init; } = "";
+    public int FromTurn { get; init; }
+    public int ToTurn { get; init; }
+    public int StartYear { get; init; }
+    public string? HumanPlayerId { get; init; }
+    public string? Error { get; init; }
+    public int AreaCount => Areas.Count(a => a.DifferenceCount > 0);
+    public List<AreaDiff> Areas { get; init; } = new();
 }
 
 /// <summary>Per-save scoreboard: the areas compared between the decoded vanilla save and OpenUAD's rebuild.</summary>
@@ -270,7 +376,7 @@ public static class Scoreboard
 
             if (area == "research" && skippedNations > 0)
             {
-                note = $"Skipped {skippedNations} nation(s) with no saved research record (vanilla saves only emit research records for major powers; FromSave intentionally leaves minor nations at CreateFromData defaults).";
+                note = $"Skipped {skippedNations} nation(s) with no saved research record (vanilla saves only emit research records for major powers; FromSave intentionally leaves minor nations at CreateFromData defaults). Ignored special sentinel marker 'start' (CampaignFactory excludes type=special rows).";
             }
 
             if (area == "diplomacy")
@@ -310,6 +416,150 @@ public static class Scoreboard
         return result;
     }
 
+    public static TurnTransitionResult CompareStep(
+        SavedCampaign prev,
+        SavedCampaign next,
+        CampaignSimulation stepped,
+        string prevPath,
+        string nextPath)
+    {
+        var result = new TurnTransitionResult
+        {
+            FromSave = Path.GetFileName(prevPath),
+            ToSave = Path.GetFileName(nextPath),
+            FromTurn = prev.Turn,
+            ToTurn = next.Turn,
+            StartYear = prev.StartYear,
+            HumanPlayerId = prev.HumanPlayerId,
+        };
+
+        var prevByName = prev.Nations.ToDictionary(n => n.Name, StringComparer.OrdinalIgnoreCase);
+        var simByName = stepped.Nations.ToDictionary(n => n.Id, StringComparer.OrdinalIgnoreCase);
+        string[] stepAreas = { "cash", "research", "crews", "fleet", "diplomacy" };
+
+        foreach (string area in stepAreas)
+        {
+            var diffs = new List<NationDiff>();
+            int skippedNations = 0;
+            string? note = area switch
+            {
+                "cash" => "Compares end-of-turn cash and monthly cash delta (t(N+1) - t(N)) after one NextTurn() step.",
+                "research" => "Compares research progress after one NextTurn() step; ignores minor nations with no saved record and special sentinel marker 'start'.",
+                "crews" => "Compares ship count and average crew percent after one NextTurn() step.",
+                "fleet" => "Compares ships_at_sea and ships_in_task_force after one NextTurn() step.",
+                "diplomacy" => "Compares bilateral war flags and relation scores after one NextTurn() step.",
+                _ => null,
+            };
+
+            foreach (SavedNation nextNation in next.Nations)
+            {
+                if (!simByName.TryGetValue(nextNation.Name, out NationState? simNation))
+                {
+                    diffs.Add(new NationDiff
+                    {
+                        Nation = nextNation.Name,
+                        Field = "nation",
+                        VanillaValue = "present",
+                        OpenUadValue = "missing",
+                        Delta = null,
+                    });
+                    continue;
+                }
+
+                switch (area)
+                {
+                    case "cash":
+                        AddMoney(diffs, nextNation.Name, "cash", nextNation.Cash, simNation.Cash);
+                        if (prevByName.TryGetValue(nextNation.Name, out var prevNation))
+                        {
+                            double vanillaDelta = nextNation.Cash - prevNation.Cash;
+                            double simDelta = simNation.Cash - prevNation.Cash;
+                            AddMoney(diffs, nextNation.Name, "cash_delta", vanillaDelta, simDelta);
+                        }
+                        break;
+                    case "research":
+                        if (!HasSavedResearch(nextNation))
+                        {
+                            skippedNations++;
+                            break;
+                        }
+                        AddResearch(diffs, nextNation, simNation);
+                        break;
+                    case "crews":
+                        AddCrews(diffs, nextNation, simNation, next.Ships);
+                        break;
+                    case "fleet":
+                        AddFleetMovement(diffs, nextNation, simNation, next.Ships);
+                        break;
+                    case "diplomacy":
+                        break;
+                }
+            }
+
+            if (area == "diplomacy")
+                AddDiplomacy(diffs, next, stepped);
+
+            result.Areas.Add(new AreaDiff
+            {
+                Area = area,
+                Status = "step-compared",
+                Note = note,
+                NationCount = next.Nations.Count,
+                SkippedNationCount = skippedNations,
+                DifferenceCount = diffs.Count,
+                Nations = diffs,
+            });
+        }
+
+        return result;
+    }
+
+    public static ScoreboardStepReport BuildStepReport(List<TurnTransitionResult> transitions)
+    {
+        var summary = new Dictionary<string, AreaStepSummary>(StringComparer.Ordinal);
+        string[] stepAreas = { "cash", "research", "crews", "fleet", "diplomacy" };
+        foreach (string area in stepAreas)
+        {
+            int totalDiffs = 0, totalSkipped = 0, withDiffs = 0;
+            var fields = new Dictionary<string, int>(StringComparer.Ordinal);
+            var absDeltas = new List<double>();
+            foreach (var tr in transitions)
+            {
+                var ad = tr.Areas.FirstOrDefault(a => a.Area == area);
+                if (ad is null) continue;
+                totalDiffs += ad.DifferenceCount;
+                totalSkipped += ad.SkippedNationCount;
+                if (ad.DifferenceCount > 0) withDiffs++;
+                foreach (var n in ad.Nations)
+                {
+                    fields[n.Field] = fields.GetValueOrDefault(n.Field) + 1;
+                    if (n.Delta is double d && double.IsFinite(d)) absDeltas.Add(Math.Abs(d));
+                }
+            }
+            absDeltas.Sort();
+            double? median = absDeltas.Count == 0 ? null : absDeltas[absDeltas.Count / 2];
+            double? mean = absDeltas.Count == 0 ? null : absDeltas.Average();
+            double? max = absDeltas.Count == 0 ? null : absDeltas[^1];
+            summary[area] = new AreaStepSummary
+            {
+                TotalDifferences = totalDiffs,
+                TotalSkippedNations = totalSkipped,
+                TransitionsWithDiffs = withDiffs,
+                MedianAbsDelta = median,
+                MeanAbsDelta = mean,
+                MaxAbsDelta = max,
+                FieldsByCount = fields.OrderByDescending(kv => kv.Value).ToDictionary(kv => kv.Key, kv => kv.Value),
+            };
+        }
+
+        return new ScoreboardStepReport
+        {
+            TransitionCount = transitions.Count,
+            SummaryByArea = summary,
+            Transitions = transitions,
+        };
+    }
+
     private static bool HasSavedResearch(SavedNation nation) =>
         nation.ResearchProgress is { Count: > 0 } || nation.ResearchedTechs.Count > 0;
 
@@ -347,6 +597,9 @@ public static class Scoreboard
         var simById = simNation.Technologies.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
         foreach ((string techId, float progress) in vanillaProgress)
         {
+            // 'start' is a special sentinel row (type=special, no year/cost/effect) intentionally excluded by CampaignFactory.
+            if (techId.Equals("start", StringComparison.OrdinalIgnoreCase))
+                continue;
             if (!simById.TryGetValue(techId, out TechState? simTech))
             {
                 diffs.Add(new NationDiff
