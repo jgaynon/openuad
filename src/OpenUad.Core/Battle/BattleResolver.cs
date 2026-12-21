@@ -16,6 +16,8 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
     /// </summary>
     public float? CrewTraining { get; init; }
     public bool IsStartingShip { get; init; }
+    /// <summary>A transport built for one convoy battle; it belongs to no fleet and is not written back.</summary>
+    public bool IsBattleTransport { get; init; }
     public SavedVesselState? ImportedState { get; init; }
     public SavedShipDesignInputs? ImportedDesignInputs { get; init; }
     /// <summary>

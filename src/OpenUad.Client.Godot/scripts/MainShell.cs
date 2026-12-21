@@ -331,8 +331,39 @@ public partial class MainShell : Control
         sim.BattleConditionTable = _demoCampaign || _gameData is null ? null : BattleConditionOptions.FromGameData(_gameData);
         sim.BattleTypes = _demoCampaign || _gameData is null ? null : CampaignBattleType.FromGameData(_gameData);
         sim.TechnologyEffects = _demoCampaign || _gameData is null ? null : CampaignSimulation.TechnologyEffectsFromGameData(_gameData);
+        sim.TransportFactory = _demoCampaign ? null : BuildTransport;
         // Personalities come from the game data, so a loaded campaign takes them again.
         if (!_demoCampaign && _gameData is not null) sim.AssignPersonalities(_gameData);
+    }
+
+    // Transports exist only for the battle they sail in; their outfits are kept apart from the fleets' and dropped
+    // once the battle view has them.
+    private readonly Dictionary<BattleShipSpec, OutfittedShip> _transportOutfits = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>A transport for a convoy battle: the transport hull at its middle tonnage, outfitted like any hull.</summary>
+    private FleetShip? BuildTransport(NationState nation, int index)
+    {
+        if (_gameData is null || _outfitter is null || _shipCatalog is null || _sim is null) return null;
+        var hull = _hulls.FirstOrDefault(h => h.Params.ShipType == CampaignBattleType.TransportClass);
+        if (hull is null) return null;
+        try
+        {
+            float tonnage = (hull.TonnageMin + hull.TonnageMax) * 0.5f;
+            if (_outfitter.Outfit(hull, tonnage) is not { } outfit) return null;
+            int year = OutfittedDesign.YearOf(hull);
+            var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _shipCatalog),
+                DesignTech.ForYear(_gameData, year), _shipCatalog, _sim.Params);
+            string name = $"{nation.DisplayName} transport {index + 1}";
+            var spec = OutfittedDesign.ToBattleSpec(outfit, design, _shipCatalog, TorpedoTech.ForYear(_gameData, year), 0, name, _shipStats)
+                with { TotalCrew = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params).TotalCrew };
+            _transportOutfits[spec] = outfit;
+            return new FleetShip(name, CampaignBattleType.TransportClass, spec);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)
+        {
+            GD.PushWarning($"Cannot build a transport: {ex.Message}");
+            return null;
+        }
     }
 
     private void PrepareFleets()
@@ -454,7 +485,10 @@ public partial class MainShell : Control
         if (encounter is null) return;
         try
         {
-            view.StartFleetBattle(encounter, _fleetOutfits);
+            var outfits = new Dictionary<BattleShipSpec, OutfittedShip>(_fleetOutfits, ReferenceEqualityComparer.Instance);
+            foreach (var (spec, outfit) in _transportOutfits) outfits.TryAdd(spec, outfit);
+            _transportOutfits.Clear();
+            view.StartFleetBattle(encounter, outfits);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)
         {

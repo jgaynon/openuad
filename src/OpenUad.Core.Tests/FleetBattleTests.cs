@@ -191,11 +191,11 @@ internal static class FleetBattleTests
         CampaignBattleType.FromGameData(new LoadedGameData(new Dictionary<string, CsvTable>
         {
             ["battleTypeEx"] = UadCsvParser.ParseVanilla("battleTypeEx", (
-                "@name,BattleType,ProbabilityWeight,ShipTypesAttacker,ShipTypesDefender,MinShipsAttacker,MaxShipsAttacker,MinShipsDefender,MaxShipsDefender,EngageDistanceMin,EngageDistanceMax,NeedSwap,ObjectivesAttacker,ObjectivesDefender,Disabled,BattleDuration\n" +
+                "@name,BattleType,ProbabilityWeight,ShipTypesAttacker,ShipTypesDefender,MinShipsAttacker,MaxShipsAttacker,MinShipsDefender,MaxShipsDefender,EngageDistanceMin,EngageDistanceMax,NeedSwap,ObjectivesAttacker,ObjectivesDefender,Disabled,BattleDuration,MinTRDefender,MaxTRDefender\n" +
                 "duel,Battle,10,BB,\"bb, dd(0;1)\",1,1,1,2,7000,9000,1,sink,\"sink, protect(100)\",,3600\n" +
                 "raid,Ambush,5,dd,bb,2,3,1,1,5000,6000,1,sink,sink,\n" +
                 "meet,Meeting,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
-                "convoy,Convoy,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
+                "convoy,Convoy,100,bb,bb,1,1,1,1,7000,9000,1,\"kill(50;tr)\",\"protect(50;tr)\",,,2,3\n" +
                 "escort,Battle,100,bb,bb,1,1,1,1,7000,9000,1,\"kill(100;tr), protect(50)\",sink,\n" +
                 "never,Battle,0,bb,bb,1,1,1,1,7000,9000,1,sink,sink,\n" +
                 "off,Battle,100,bb,bb,1,1,1,1,7000,9000,1,sink,sink,1\n").Select(c => (byte)c).ToArray(), "battleTypeEx"),
@@ -204,8 +204,12 @@ internal static class FleetBattleTests
     private static void BattleTypeTable()
     {
         var types = BattleTypeRows();
-        Assert(types.Select(t => t.Id).SequenceEqual(new[] { "duel", "raid" }),
-            $"meetings, convoys, transport objectives, zero weights and disabled rows are left out: {string.Join(",", types.Select(t => t.Id))}");
+        Assert(types.Select(t => t.Id).SequenceEqual(new[] { "duel", "raid", "convoy", "escort" }),
+            $"meetings, zero weights and disabled rows are left out: {string.Join(",", types.Select(t => t.Id))}");
+        var convoy = types[2];
+        Assert(convoy.Kind == CampaignBattleKind.Convoy && convoy.DefenderTransports == (2, 3) && convoy.AttackerTransports == (0, 0) &&
+            convoy.NeedsTransports && types[3].NeedsTransports && !types[0].NeedsTransports && !types[1].NeedsTransports,
+            "convoys read each side's transports, and a type needs transports when it brings or names them");
         var duel = types[0];
         Assert(duel is { Kind: CampaignBattleKind.Battle, Weight: 10, MinAttackers: 1, MaxAttackers: 1, MaxDefenders: 2, EngageMin: 7000f, EngageMax: 9000f }
             && duel.AttackerTypes.SequenceEqual(new[] { "bb" }) && duel.DefenderTypes.SequenceEqual(new[] { "bb", "dd" }),
@@ -218,7 +222,7 @@ internal static class FleetBattleTests
 
     private static void BattleTypePlans()
     {
-        var types = BattleTypeRows();
+        var types = BattleTypeRows().Where(t => !t.NeedsTransports).ToArray();
         var duel = types.Where(t => t.Id == "duel").ToArray();
         FleetShip Typed(string name, string type) => Ship(name, 0, 12f, 1f, 2f) with { ShipClass = type };
         var first = new[] { Typed("B1", "bb"), Typed("B2", "bb"), Typed("B3", "bb"), Typed("D1", "dd") };
@@ -394,6 +398,29 @@ internal static class FleetBattleTests
         // The duel's attacker brings one battleship and the defender two ships, so the counts show who attacks.
         Assert(offer.AttackerId == (offer.AvailableShips.Count == 1 ? "player" : "rival"),
             $"the attacker is the side the type drew as attacker: {offer.AttackerId} with {offer.AvailableShips.Count} ships");
+
+        // A convoy needs transports: without a factory it is never drawn; with one, the defender brings two or three,
+        // which retreat from the start and are not written back to any fleet.
+        var convoyOnly = BattleTypeRows().Where(t => t.Id == "convoy").Select(t => t with { EngageMin = 5300f, EngageMax = 5300f }).ToArray();
+        CampaignSimulation Convoy(bool factory)
+        {
+            var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>())) { BattleRules = rules, BattleTypes = convoyOnly };
+            var (x, y) = (new NationState("x", "X", false, 1000, 1000), new NationState("y", "Y", false, 1000, 1000));
+            sim.Nations.AddRange(new[] { x, y });
+            sim.Relations.Add(new DiplomaticRelation(x.Id, y.Id) { AtWar = true });
+            x.Fleet.Add(Ship("X1", 0, 12f, 1f, 2f));
+            y.Fleet.Add(Ship("Y1", 1, 12f, 1f, 2f));
+            if (factory) sim.TransportFactory = (nation, i) => Ship($"{nation.Id} transport {i}", 0, 4f, 0.1f, 0.1f);
+            return sim;
+        }
+        Assert(Convoy(false).NextTurn().Battles.Count == 0, "without transports a convoy is never drawn");
+        var convoySim = Convoy(true);
+        var convoyTurn = convoySim.NextTurn();
+        Assert(convoyTurn.Battles.Count == 1 && convoyTurn.Battles[0].Result is { } convoyResult, "with a factory the convoy is fought");
+        var transports = convoyTurn.Battles[0].Result.Ships.Where(s => s.Name.Contains("transport")).ToArray();
+        Assert(transports.Length is 2 or 3 && transports.Select(s => s.Side).Distinct().Count() == 1,
+            $"the defender brings its transports: {transports.Length}");
+        Assert(convoySim.Nations.All(n => n.Fleet.All(s => !s.Name.Contains("transport"))), "transports are not written back to a fleet");
 
         // A war whose fleets no type fits brings no battle.
         var other = new CampaignSimulation(1900, CampaignDifficulty.Normal, new ParamStore(new Dictionary<string, string>())) { BattleRules = rules };

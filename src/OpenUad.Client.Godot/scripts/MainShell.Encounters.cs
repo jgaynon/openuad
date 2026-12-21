@@ -128,6 +128,9 @@ public partial class MainShell
         if (CliValue("--campaign-battle") is not { } value || _battle is null) return;
         float seconds = float.TryParse(value, System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out float s) && float.IsFinite(s) ? s : 0f;
+        // --battle-type ID draws only that campaign battle type, such as a convoy, so its battle can be captured.
+        if (CliValue("--battle-type") is { } typeId && _sim.BattleTypes is { } types)
+            _sim.BattleTypes = types.Where(t => t.Id == typeId).ToArray();
         if (PeacefulRival() is { } relation) _sim.TryDeclareWar(relation);
         for (int turn = 0; turn < 24 && _sim.PendingWartimeEncounter is null && _sim.IsAtTurnBoundary; turn++)
         {

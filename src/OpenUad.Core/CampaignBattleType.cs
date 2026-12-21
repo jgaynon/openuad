@@ -25,11 +25,23 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
     public IReadOnlyList<BattleObjective> DefenderObjectives { get; init; } = Array.Empty<BattleObjective>();
     /// <summary>How long the battle lasts, in seconds (<c>BattleDuration</c>); zero or less for no limit of its own.</summary>
     public float DurationSeconds { get; init; }
+    /// <summary>How many transports the attacker brings (<c>MinTRAttacker</c> to <c>MaxTRAttacker</c>).</summary>
+    public (int Min, int Max) AttackerTransports { get; init; }
+    /// <summary>How many transports the defender brings (<c>MinTRDefender</c> to <c>MaxTRDefender</c>).</summary>
+    public (int Min, int Max) DefenderTransports { get; init; }
+
+    /// <summary>True when the battle cannot be staged without transports: it brings some, or its objectives name them.</summary>
+    public bool NeedsTransports => AttackerTransports.Max > 0 || DefenderTransports.Max > 0 ||
+        AttackerObjectives.Concat(DefenderObjectives).Any(o => string.Equals(o.ShipClass, TransportClass, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The ship class of transports.</summary>
+    public const string TransportClass = "tr";
 
     /// <summary>
     /// The types a campaign battle may be drawn from: weight at least 1, not disabled, and not a meeting, straggler or
-    /// custom battle (as in the original). OpenUAD also leaves out the kinds it cannot stage yet: convoys and other
-    /// fights over transports, port strikes, task-force and submarine battles.
+    /// custom battle (as in the original). OpenUAD also leaves out the kinds it cannot stage yet: port strikes,
+    /// task-force and submarine battles. Convoys and other fights over transports need a transport factory
+    /// (<see cref="CampaignSimulation.TransportFactory"/>).
     /// </summary>
     public static IReadOnlyList<CampaignBattleType> FromGameData(LoadedGameData data)
     {
@@ -45,12 +57,10 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
                 float.TryParse(Cell(column), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && float.IsFinite(v) ? v : fallback;
             if (!Enum.TryParse<CampaignBattleKind>(Cell("BattleType"), ignoreCase: true, out var kind)) continue;
             if (kind is CampaignBattleKind.Meeting or CampaignBattleKind.Straggle or CampaignBattleKind.Custom) continue;
-            if (kind is not (CampaignBattleKind.Battle or CampaignBattleKind.Ambush)) continue;
+            if (kind is not (CampaignBattleKind.Battle or CampaignBattleKind.Ambush or CampaignBattleKind.Convoy)) continue;
             if (IsTrue(Cell("Disabled"))) continue;
             int weight = Int("ProbabilityWeight", 0);
             if (weight < 1) continue;
-            // Objectives such as kill(100;tr) or protect(50;tr) need transports, which OpenUAD's fleets do not have.
-            if (MentionsTransports(Cell("ObjectivesAttacker")) || MentionsTransports(Cell("ObjectivesDefender"))) continue;
             float min = Float("EngageDistanceMin", 0f), max = Float("EngageDistanceMax", min);
             if (!(min > 0f)) continue;
             result.Add(new CampaignBattleType(id, kind, weight, ShipTypes(Cell("ShipTypesAttacker")), ShipTypes(Cell("ShipTypesDefender")),
@@ -60,6 +70,8 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
                 AttackerObjectives = BattleObjectives.Parse(Cell("ObjectivesAttacker")),
                 DefenderObjectives = BattleObjectives.Parse(Cell("ObjectivesDefender")),
                 DurationSeconds = Math.Max(0f, Float("BattleDuration", 0f)),
+                AttackerTransports = Range(Int("MinTRAttacker", 0), Int("MaxTRAttacker", 0)),
+                DefenderTransports = Range(Int("MinTRDefender", 0), Int("MaxTRDefender", 0)),
             });
         }
         return result;
@@ -67,9 +79,7 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
 
     private static bool IsTrue(string value) => value is "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
 
-    private static bool MentionsTransports(string objectives) =>
-        objectives.Split(',').Any(o => o.Contains("(", StringComparison.Ordinal) &&
-            o[(o.IndexOf('(') + 1)..].TrimEnd(')', ' ').Split(';').Any(arg => arg.Trim() == "tr"));
+    private static (int Min, int Max) Range(int min, int max) => (Math.Max(0, min), Math.Max(Math.Max(0, min), max));
 
     /// <summary>"dd(0;1), cl" lists ship types, each with an optional count range that OpenUAD does not use.</summary>
     private static IReadOnlyList<string> ShipTypes(string list) =>

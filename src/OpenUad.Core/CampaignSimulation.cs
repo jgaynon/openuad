@@ -99,6 +99,13 @@ public sealed partial class CampaignSimulation
     /// </summary>
     public IReadOnlyList<CampaignBattleType>? BattleTypes { get; set; }
 
+    /// <summary>
+    /// Builds a transport for a nation's side of a convoy battle (the nation and the transport's number in the battle),
+    /// or returns null when it cannot. Transports exist only for the battle. Without a factory, battle types that need
+    /// transports are not drawn.
+    /// </summary>
+    public Func<NationState, int, FleetShip?>? TransportFactory { get; set; }
+
     /// <summary>Gives the computer nations their personalities by the ruleset's historical AI choice.</summary>
     public void AssignPersonalities(LoadedGameData data) => AiPersonality.Assign(Nations, data, Ruleset.HistoricalAi, RandomSeed);
 
@@ -237,7 +244,8 @@ public sealed partial class CampaignSimulation
             string? attackerId = null;
             if (BattleTypes is { } types)
             {
-                if (CampaignBattleType.Plan(types, a, b, seed) is not { } plan) continue;
+                var stageable = TransportFactory is null ? types.Where(t => !t.NeedsTransports).ToArray() : types;
+                if (CampaignBattleType.Plan(stageable, a, b, seed) is not { } plan) continue;
                 (a, b, range, battleType) = (plan.First.ToArray(), plan.Second.ToArray(), plan.RangeMeters, plan.Type);
                 attackerId = plan.Swapped ? nb.Id : na.Id;
             }
@@ -361,8 +369,18 @@ public sealed partial class CampaignSimulation
             int mainSide = first.IsHuman ? 0 : second.IsHuman ? 1 : attackerSide;
             objectives = new BattleObjectiveSet(attackerSide, mainSide, battleType.AttackerObjectives,
                 battleType.DefenderObjectives, battleType.DurationSeconds);
+            // Each side brings its transports, a number drawn from the type's range for that side.
+            if (TransportFactory is { } factory)
+            {
+                a = a.Concat(Transports(factory, first, attackerSide == 0 ? battleType.AttackerTransports : battleType.DefenderTransports, seed, 0)).ToArray();
+                b = b.Concat(Transports(factory, second, attackerSide == 1 ? battleType.AttackerTransports : battleType.DefenderTransports, seed, 1)).ToArray();
+            }
         }
         var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds, weather?.Conditions, objectives);
+        // Transports make away from the enemy from the start.
+        for (int i = 0; i < engagement.Fleet.Count; i++)
+            if (engagement.Fleet[i].IsBattleTransport && !engagement.Simulation.Ships[i].Division.Retreating)
+                engagement.Simulation.Retreat(engagement.Simulation.Ships[i].Division);
         engagement.Weather = weather;
         engagement.BattleType = battleType;
         // Campaign battles let the computer call a general retreat, as the original's do; custom battles never do.
@@ -371,6 +389,18 @@ public sealed partial class CampaignSimulation
             if (nation.Personality is { } personality) engagement.Simulation.SetPersonality(side, personality.Offense, personality.Defense);
         _pendingBattle = (engagement, first, second);
         return engagement;
+    }
+
+    private static IEnumerable<FleetShip> Transports(Func<NationState, int, FleetShip?> factory, NationState nation,
+        (int Min, int Max) range, ulong seed, int side)
+    {
+        if (range.Max <= 0) yield break;
+        // A deterministic draw from the battle's seed, separate for each side.
+        ulong mixed = (seed ^ (0x9E3779B97F4A7C15UL * (ulong)(side + 1))) * 0xBF58476D1CE4E5B9UL;
+        int count = range.Min + (int)((mixed >> 33) % (ulong)(range.Max - range.Min + 1));
+        for (int i = 0; i < count; i++)
+            if (factory(nation, i) is { } transport)
+                yield return transport with { IsBattleTransport = true, ShipClass = CampaignBattleType.TransportClass };
     }
 
     /// <summary>Releases an encounter whose tactical view could not open.</summary>

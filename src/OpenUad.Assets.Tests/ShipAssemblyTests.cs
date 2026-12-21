@@ -24,6 +24,7 @@ internal static class ShipAssemblyTests
         yield return ("Outfitted ships become battle ships whose guns face the right way if present", () => WithGame(BattleSpecs));
         yield return ("A battle between real ships replays identically and ends if present", () => WithGame(Battle));
         yield return ("Real ships are seen and see at plausible ranges if present", () => WithGame(Detection));
+        yield return ("Real ships man their crew stations, and the transport hull outfits unarmed, if present", () => WithGame(Stations));
     }
 
     private sealed record Game(LoadedGameData Data, ShipCatalog Catalog, ShipModelBuilder Builder, ShipOutfitter Outfitter)
@@ -40,6 +41,25 @@ internal static class ShipAssemblyTests
             var ship = Outfit(Catalog.Parts[hull]);
             return OutfittedDesign.ToBattleSpec(ship, Design(ship), Catalog, TorpedoTech.ForYear(Data, OutfittedDesign.YearOf(ship.Hull)), side);
         }
+    }
+
+    private static void Stations(Game game)
+    {
+        foreach (var hull in game.Hulls)
+        {
+            var parts = OutfittedDesign.CrewStationParts(game.Outfit(hull));
+            True(parts.Any(p => p.Station == CrewStation.Control) && parts.Any(p => p.Station == CrewStation.MainGuns),
+                $"{hull.Name}: towers, funnels and main guns man their stations");
+            True(parts.All(p => float.IsFinite(p.Z) && p.Crew >= 0f), $"{hull.Name}: station parts have a place and a crew");
+        }
+        var transportHull = game.Catalog.Parts.Values.FirstOrDefault(p => p.Type == "hull" && p.Params.ShipType == "tr");
+        True(transportHull is not null, "the game has a transport hull");
+        var transport = game.Outfit(transportHull!);
+        True(transport.Fittings.Any(f => f.Role == FittingRole.MainTower) && transport.Fittings.Any(f => f.Role == FittingRole.Funnel),
+            "the transport gets its tower and funnel");
+        var spec = OutfittedDesign.ToBattleSpec(transport, game.Design(transport), game.Catalog,
+            TorpedoTech.ForYear(game.Data, OutfittedDesign.YearOf(transportHull!)), 1);
+        True(spec.Type.Name == "tr" && spec.Tonnage > 0f && spec.Length > 0f, $"the transport becomes a battle ship: {spec.Type.Name} {spec.Tonnage}");
     }
 
     private static void Detection(Game game)
