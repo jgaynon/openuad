@@ -217,12 +217,14 @@ public partial class MainShell
             _battleLog.Text = "";
             _selectedPlace = null;
             _selectedImportedTf = null;
+            _selectedProvince = null;
             _importedTaskForceCount = -1;
             _importedTurn = -1;
             _worldChart.SetPressedNoSignal(true);
             RefreshAllViews();
             SetCampaignFileStatus($"Loaded vanilla save {Path.GetFileName(sourcePath)} (read-only) · Save creates a new {OpenUadCampaignSave.Extension}");
             HideMainMenu();
+            ShowCampaignMap();
         }
         catch (Exception ex) when (IsCampaignFileError(ex))
         {
@@ -331,9 +333,11 @@ public partial class MainShell
         foreach (var (spec, outfit) in outfits) _fleetOutfits.Add(spec, outfit);
         _enemyNation = _vanillaTrial ? null : FindFleetRival(_sim);
         _battleLog.Text = "";
+        _selectedProvince = null;
         RefreshAllViews();
         SetCampaignFileStatus($"Loaded {Path.GetFileName(path)}");
         HideMainMenu();
+        ShowCampaignMap();
     }
 
     private static bool IsImportedVanillaCampaign(CampaignSimulation campaign) =>

@@ -33,6 +33,9 @@ public partial class MainShell
     private string? _selectedImportedTf;
     private int _importedTaskForceCount = -1;
     private int _importedTurn = -1;
+    private string? _selectedProvince;
+    private Label _mapStatus = null!;
+    private Label _mapProvince = null!;
 
     private Control BuildCampaignMap()
     {
@@ -62,6 +65,7 @@ public partial class MainShell
         };
         _campaignChart.PlaceSelected += SelectMapPlace;
         _campaignChart.TaskForceSelected += SelectImportedTaskForce;
+        _campaignChart.ProvinceSelected += SelectProvince;
         atlas.AddChild(_campaignChart);
 
         var sidebar = new PanelContainer { CustomMinimumSize = new Vector2(275, 0) };
@@ -74,6 +78,9 @@ public partial class MainShell
         controls.AddThemeConstantOverride("separation", 10);
         pad.AddChild(controls);
 
+        _mapStatus = ChartLabel(controls, 16);
+        _mapProvince = ChartLabel(controls, 14);
+        _mapProvince.Hide();
         _mapFleet = ChartLabel(controls, 18);
         _mapRoute = ChartLabel(controls);
         controls.AddChild(new HSeparator());
@@ -135,6 +142,7 @@ public partial class MainShell
     {
         _selectedImportedTf = id;
         _selectedPlace = null;
+        _selectedProvince = null;
         if (_sim.ImportedTaskForces.FirstOrDefault(tf => tf.Id == id) is { } tf &&
             !_sim.Nations.Any(n => n.Id == tf.Nation && n.IsHuman))
         {
@@ -158,7 +166,69 @@ public partial class MainShell
         }
         _selectedPlace = id;
         _selectedImportedTf = null;
+        _selectedProvince = null;
         RefreshCampaignMap();
+    }
+
+    private void SelectProvince(string id)
+    {
+        _selectedProvince = id;
+        _selectedPlace = null;
+        _selectedImportedTf = null;
+        RefreshCampaignMap();
+    }
+
+    /// <summary>Makes the Campaign Map the tab the player lands on, so the map is the campaign hub.</summary>
+    private void ShowCampaignMap()
+    {
+        for (int i = 0; i < _tabs.GetTabCount(); i++)
+            if (_tabs.GetChild(i).Name == "Campaign Map") { _tabs.CurrentTab = i; return; }
+    }
+
+    /// <summary>A one-line player summary at the top of the map sidebar, so the map doubles as a status screen.</summary>
+    private void RefreshMapStatus()
+    {
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is null)
+        {
+            _mapStatus.Text = "";
+            return;
+        }
+        var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
+        _mapStatus.Text = $"{human.DisplayName} · ${Ui.Money(human.Cash)} · {Ui.Signed(bd.NetMonthlyIncome)}/mo · Unrest {human.Unrest:F1}";
+    }
+
+    private void RefreshMapProvince()
+    {
+        _campaignChart.SetSelectedProvince(_selectedProvince);
+        if (_selectedProvince is null)
+        {
+            _mapProvince.Text = "";
+            _mapProvince.Hide();
+            return;
+        }
+        var prov = _sim.Provinces.FirstOrDefault(p => p.Id == _selectedProvince);
+        string name = ProvinceName(_selectedProvince);
+        if (prov is null)
+        {
+            _mapProvince.Text = $"Province · {name}";
+            _mapProvince.Show();
+            return;
+        }
+        string controller = NationName(prov.ControllerId);
+        _mapProvince.Text = $"Province · {name}\nController · {controller}\nPopulation · {prov.Population:N0}\nDevelopment · {prov.Development:F2}";
+        _mapProvince.Show();
+    }
+
+    private string ProvinceName(string id)
+    {
+        if (_gameData?.GetTable("provinces") is { } provinces &&
+            provinces.Rows.TryGetValue(id, out var row) && row is not null)
+        {
+            string name = row.GetValueOrDefault("nameUi", "").Trim();
+            if (name.Length > 0) return name;
+        }
+        return id;
     }
 
     private string? SelectedWaypoint => _mapWaypoints.Selected > 0
@@ -184,6 +254,8 @@ public partial class MainShell
             return;
         }
         _importedPanel.Hide();
+        RefreshMapStatus();
+        RefreshMapProvince();
         if (_sim.FleetTheatre is not { } theatre || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player ||
             theatre.StationFor(player.Id) is not { } station)
         {
@@ -313,7 +385,9 @@ public partial class MainShell
             string holder = holders.GetValueOrDefault(id) ?? row.GetValueOrDefault("controller", "").Trim();
             string hex = players?.GetCell(holder, "color")?.Trim() ?? "";
             var color = hex.Length == 6 && Color.HtmlIsValid(hex) ? Color.FromHtml(hex) : new Color("#364d53");
-            territories.Add(new CampaignChart.Territory(longitude, latitude, color));
+            string name = row.GetValueOrDefault("nameUi", "").Trim();
+            if (name.Length == 0) name = id;
+            territories.Add(new CampaignChart.Territory(id, name, longitude, latitude, color));
         }
         return territories.ToArray();
     }
@@ -416,6 +490,8 @@ public partial class MainShell
 
     private void RefreshImportedCampaignMap()
     {
+        RefreshMapStatus();
+        RefreshMapProvince();
         var (places, taskForces, portsById, areasById) = BuildImportedMapModel();
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         _mapPlaces.Hide();

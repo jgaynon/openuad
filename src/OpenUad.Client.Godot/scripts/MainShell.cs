@@ -118,7 +118,11 @@ public partial class MainShell : Control
             }
         }
 
-        if (ShowMainMenu()) BuildMainMenu();
+        if (ShowMainMenu())
+        {
+            ShowCampaignMap();
+            BuildMainMenu();
+        }
     }
 
     private bool ShowMainMenu()

@@ -40,12 +40,14 @@ public partial class CampaignChart : Control
     private IReadOnlyList<ImportedPlace> _importedPlaces = Array.Empty<ImportedPlace>();
     private IReadOnlyList<ImportedTaskForce> _importedTaskForces = Array.Empty<ImportedTaskForce>();
     private string? _selectedTaskForce;
+    private string? _selectedProvince;
 
     public event Action<string>? PlaceSelected;
     public event Action<string>? TaskForceSelected;
+    public event Action<string>? ProvinceSelected;
 
-    /// <summary>A province's position and the colour of the nation that holds it.</summary>
-    public readonly record struct Territory(float Longitude, float Latitude, Color Color);
+    /// <summary>A province's id, display name, position and the colour of the nation that holds it.</summary>
+    public readonly record struct Territory(string Id, string Name, float Longitude, float Latitude, Color Color);
 
     /// <summary>A port or sea area from an imported vanilla campaign save.</summary>
     public readonly record struct ImportedPlace(string Id, string Name, CampaignPlaceKind Kind, double Longitude, double Latitude, string? OwnerId = null);
@@ -103,15 +105,24 @@ public partial class CampaignChart : Control
         QueueRedraw();
     }
 
+    /// <summary>Highlights the given province on the chart (or clears the highlight with null).</summary>
+    public void SetSelectedProvince(string? id)
+    {
+        if (_selectedProvince == id) return;
+        _selectedProvince = id;
+        QueueRedraw();
+    }
+
     public override void _GuiInput(InputEvent input)
     {
         if (input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click ||
             !_chart.HasPoint(click.Position))
             return;
         const float hitRadius = 24;
-        if (_map is null)
+
+        // Task forces (imported) take priority over places and provinces.
+        if (_map is null && _importedTaskForces.Count > 0)
         {
-            if (_importedPlaces.Count == 0 && _importedTaskForces.Count == 0) return;
             var hitTf = _importedTaskForces.Where(tf => _chart.HasPoint(ProjectCoord(tf.Longitude, tf.Latitude)))
                 .Select(tf => (ImportedTaskForce?)tf)
                 .MinBy(tf => ProjectCoord(tf!.Value.Longitude, tf.Value.Latitude).DistanceSquaredTo(click.Position));
@@ -121,23 +132,56 @@ public partial class CampaignChart : Control
                 AcceptEvent();
                 return;
             }
-            var hitPlace = _importedPlaces.Where(p => _chart.HasPoint(ProjectCoord(p.Longitude, p.Latitude)))
-                .Select(p => (ImportedPlace?)p)
-                .MinBy(p => ProjectCoord(p!.Value.Longitude, p.Value.Latitude).DistanceSquaredTo(click.Position));
-            if (hitPlace is { } matchedPlace && ProjectCoord(matchedPlace.Longitude, matchedPlace.Latitude).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
-            {
-                PlaceSelected?.Invoke(matchedPlace.Id);
-                AcceptEvent();
-            }
-            return;
         }
-        var place = _map.Places.Where(p => _chart.HasPoint(Project(p)))
-            .MinBy(p => Project(p).DistanceSquaredTo(click.Position));
-        if (place is not null && Project(place).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
+
+        // Ports and sea areas next.
+        if (_map is null)
         {
-            PlaceSelected?.Invoke(place.Id);
-            AcceptEvent();
+            if (_importedPlaces.Count > 0)
+            {
+                var hitPlace = _importedPlaces.Where(p => _chart.HasPoint(ProjectCoord(p.Longitude, p.Latitude)))
+                    .Select(p => (ImportedPlace?)p)
+                    .MinBy(p => ProjectCoord(p!.Value.Longitude, p.Value.Latitude).DistanceSquaredTo(click.Position));
+                if (hitPlace is { } matchedPlace && ProjectCoord(matchedPlace.Longitude, matchedPlace.Latitude).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
+                {
+                    PlaceSelected?.Invoke(matchedPlace.Id);
+                    AcceptEvent();
+                    return;
+                }
+            }
         }
+        else
+        {
+            var place = _map.Places.Where(p => _chart.HasPoint(Project(p)))
+                .MinBy(p => Project(p).DistanceSquaredTo(click.Position));
+            if (place is not null && Project(place).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
+            {
+                PlaceSelected?.Invoke(place.Id);
+                AcceptEvent();
+                return;
+            }
+        }
+
+        // Land provinces as a fallback: the nearest province centroid within a generous radius.
+        if (TrySelectProvince(click.Position)) AcceptEvent();
+    }
+
+    private bool TrySelectProvince(Vector2 position)
+    {
+        if (_territories.Count == 0) return false;
+        Territory? best = null;
+        float bestDist = 30f * 30f;
+        foreach (var t in _territories)
+        {
+            float lon = LongitudeNear(t.Longitude, _geography.GetCenter().X);
+            var p = Project(new Vector2(lon, t.Latitude));
+            if (!_chart.HasPoint(p)) continue;
+            float d = p.DistanceSquaredTo(position);
+            if (d < bestDist) { bestDist = d; best = t; }
+        }
+        if (best is not { } territory) return false;
+        ProvinceSelected?.Invoke(territory.Id);
+        return true;
     }
 
     public override void _Draw()
@@ -154,6 +198,17 @@ public partial class CampaignChart : Control
             DrawPolyline(shape.Append(shape[0]).ToArray(), Border, 0.8f, true);
         }
         foreach (var land in _visibleLand) DrawPolyline(land.Append(land[0]).ToArray(), Coast, 1f, true);
+        if (_selectedProvince is not null)
+        {
+            foreach (var t in _territories)
+            {
+                if (t.Id != _selectedProvince) continue;
+                float lon = LongitudeNear(t.Longitude, _geography.GetCenter().X);
+                var p = Project(new Vector2(lon, t.Latitude));
+                if (_chart.HasPoint(p)) DrawArc(p, 12, 0, Mathf.Tau, 28, SelectedRoute, 2, true);
+                break;
+            }
+        }
         if (_map is { } map)
         {
             foreach (var link in map.Passages)

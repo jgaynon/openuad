@@ -103,9 +103,11 @@ public partial class MainShell
         _fleetOutfits.Clear();
         _enemyNation = null;
         _battleLog.Text = "";
+        _selectedProvince = null;
         PrepareFleets();
         RefreshAllViews();
         SetCampaignFileStatus($"New campaign: {year}, {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation}, {difficulty}");
         HideMainMenu();
+        ShowCampaignMap();
     }
 }
