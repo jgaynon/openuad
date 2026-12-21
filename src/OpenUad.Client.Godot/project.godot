@@ -17,3 +17,8 @@ window/size/viewport_height=900
 [dotnet]
 
 project/assembly_name="OpenUad.Client.Godot"
+
+[autoload]
+
+; Inert unless OPENUAD_PLAYTEST_DIR is set; see scripts/run_offscreen_playtest.ps1.
+PlaytestDriver="*res://scripts/PlaytestDriver.cs"
