@@ -104,6 +104,7 @@ Latest sessions: overnight 18–19 December 2026, a follow-up on 19 December, an
 | fd1e8ac | Per-station crew: the crew is split into control (hull, towers, funnels), main guns, secondary guns and torpedoes; a shell hit takes crew from the stations in the struck section, by their share there and their damage multipliers, and each penalty reads its own station |
 | 891c283 | Convoy transports: each side's transport count comes from the battle type's `MinTR`/`MaxTR`, and each is a random `tr` hull design (5,000-20,000 t, unarmed, tower and funnel, 11-14 kn) joining the battle in its own retreating division. Transports are battle-only (`isTempForBattle`), so fleet writeback already skips them, and the client clears its transport outfits only after handing them to the battle view |
 | 8866f2e | Transport tonnage lottery: the factory now receives a per-transport seeded `BattleRandom` and each transport draws its tonnage inside the hull's 5,000-20,000 t range instead of taking the midpoint, so the same battle seed replays the same transports everywhere (review finding on 891c283; the `random_tonnage_low` draw semantics are undocumented in uadrecomp, so a uniform draw in range is a reversible choice) |
+| cdcf70f | Scoreboard diff runner and soak test: `src/OpenUad.Scoreboard` loads each recorded vanilla save headlessly, rebuilds the same state with `CampaignFactory.FromSave` and diffs by area (cash, budget, research, construction, upkeep, fuel, crews, fleet movement, diplomacy) — read-only, saves are only ever opened. A soak test runs 60 turns on a data-made campaign (battles auto-resolve internally, `BattleRules` assigned after `CreateFromData`), checks save/reload parity through `RandomSeed` + `RandomDraws`, and pins that every nation starts fleetless until AI fleet generation lands. Runs with `OPENUAD_BATTLE_FIXTURES` set, SKIPs otherwise |
 Each behavioural commit had a Codex review; confirmed findings were fixed before pushing.
 
 Design parity against 400 imported China designs (ours / original, by material weight): part rows, survivability, anti-torpedo, hull, armour (bow and stern rows exact, rechecked), turret, barrels and torpedo 1.000; ammunition 1.004; fuel 0.985; engine 0.989 (was 0.916). Whole-ship price 0.999 (was 0.97).
@@ -113,7 +114,7 @@ Design parity against 400 imported China designs (ours / original, by material w
 - `dotnet run --project src/OpenUad.Core.Tests`: 203 passed, 0 failed, 9 skipped (skips need a local install or captures).
 - `dotnet run --project src/OpenUad.Assets.Tests`: 20 passed, 0 failed.
 - `dotnet run --project src/OpenUad.Data.Tests`: 7 passed, 0 failed.
-- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 212 passed, 0 failed, 0 skipped.
+- With `OPENUAD_BATTLE_FIXTURES` pointing at the local captures and tables: Core 213 passed, 0 failed, 0 skipped (includes the 60-turn soak test; 0 battles expected while campaigns start fleetless — pinned by an assertion).
 - `dotnet build src/OpenUad.Client.Godot`: 0 warnings, 0 errors.
 
 ## Screenshots (in the research repo's `work/shots`, not committed)
