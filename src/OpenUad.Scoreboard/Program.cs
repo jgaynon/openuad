@@ -13,17 +13,19 @@ using OpenUad.Data;
 namespace OpenUad.Scoreboard;
 
 /// <summary>
-/// Headless scoreboard: loads a recorded vanilla campaign save, rebuilds the same campaign in OpenUAD
-/// with <see cref="CampaignFactory.FromSave"/>, and reports how the two states differ by area.
-/// Read-only by design: the save file is only ever opened, never written.
+/// Headless scoreboard: loads recorded vanilla campaign saves, rebuilds the same campaign state
+/// in OpenUAD with <see cref="CampaignFactory.FromSave"/>, and reports truthful snapshot diffs
+/// by area. Areas whose vanilla values are absent from the save format or copied verbatim by
+/// <see cref="CampaignFactory.FromSave"/> are labeled explicitly rather than reported as exact
+/// simulation parity. Read-only by design: save files are only ever opened, never written.
 /// </summary>
 internal static class Program
 {
     private static int Main(string[] args)
     {
-        string install = @"E:\dev\uadrecomp\work\iso-base\game";
-        string saveDir = @"E:\dev\uadrecomp\work\iso-base";
-        string outPath = null!;
+        string? install = null;
+        string? saveDir = null;
+        string? outPath = null;
         bool verbose = false;
 
         for (int i = 0; i < args.Length; i++)
@@ -31,26 +33,38 @@ internal static class Program
             switch (args[i])
             {
                 case "--install":
+                    if (i + 1 >= args.Length) return UsageError("missing value for --install");
                     install = args[++i];
                     break;
                 case "--save-dir":
+                    if (i + 1 >= args.Length) return UsageError("missing value for --save-dir");
                     saveDir = args[++i];
                     break;
                 case "--out":
+                    if (i + 1 >= args.Length) return UsageError("missing value for --out");
                     outPath = args[++i];
                     break;
                 case "--verbose":
                     verbose = true;
                     break;
                 default:
-                    Console.Error.WriteLine($"unknown argument: {args[i]}");
-                    return 2;
+                    return UsageError($"unknown argument: {args[i]}");
             }
         }
 
-        if (outPath is null)
+        if (string.IsNullOrWhiteSpace(install) || string.IsNullOrWhiteSpace(saveDir) || string.IsNullOrWhiteSpace(outPath))
         {
-            Console.Error.WriteLine("usage: OpenUad.Scoreboard --install <dir> --save-dir <dir> --out <file.json> [--verbose]");
+            return UsageError("all of --install, --save-dir, and --out are required");
+        }
+
+        if (!Directory.Exists(install))
+        {
+            Console.Error.WriteLine($"install directory not found: {install}");
+            return 2;
+        }
+        if (!Directory.Exists(saveDir))
+        {
+            Console.Error.WriteLine($"save directory not found: {saveDir}");
             return 2;
         }
 
@@ -97,10 +111,19 @@ internal static class Program
             WriteIndented = true,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         };
-        Directory.CreateDirectory(Path.GetDirectoryName(outPath!) ?? ".");
+        string? outDir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrEmpty(outDir))
+            Directory.CreateDirectory(outDir);
         File.WriteAllText(outPath, JsonSerializer.Serialize(new ScoreboardReport { Saves = results }, options));
         Console.WriteLine($"wrote {results.Count} save results to {outPath}");
         return results.Any(r => r.Error is not null) ? 1 : 0;
+    }
+
+    private static int UsageError(string message)
+    {
+        Console.Error.WriteLine($"error: {message}");
+        Console.Error.WriteLine("usage: OpenUad.Scoreboard --install <dir> --save-dir <dir> --out <file.json> [--verbose]");
+        return 2;
     }
 }
 
@@ -110,7 +133,7 @@ public sealed record ScoreboardReport
     public List<SaveScoreboardResult> Saves { get; init; } = new();
 }
 
-/// <summary>Per-save scoreboard: the areas that differ between the decoded vanilla save and OpenUAD's rebuild.</summary>
+/// <summary>Per-save scoreboard: the areas compared between the decoded vanilla save and OpenUAD's rebuild.</summary>
 public sealed record SaveScoreboardResult
 {
     public string SaveFile { get; init; } = "";
@@ -122,23 +145,34 @@ public sealed record SaveScoreboardResult
     public List<AreaDiff> Areas { get; init; } = new();
 }
 
-/// <summary>One scored area with its per-nation differences.</summary>
+/// <summary>
+/// One scored area with its per-nation/per-relation differences.
+/// <see cref="Status"/> is one of:
+/// <list type="bullet">
+/// <item><description><c>compared</c>: meaningfully compared against decoded save fields.</description></item>
+/// <item><description><c>copy-roundtrip</c>: FromSave copies these values directly from the save (checks round-trip fidelity, not turn simulation parity).</description></item>
+/// <item><description><c>not-in-save</c>: vanilla save snapshot does not store comparable values for these fields.</description></item>
+/// </list>
+/// </summary>
 public sealed record AreaDiff
 {
     public string Area { get; init; } = "";
+    public string Status { get; init; } = "compared";
+    public string? Note { get; init; }
     public int NationCount { get; init; }
+    public int SkippedNationCount { get; init; }
     public int DifferenceCount { get; init; }
     public List<NationDiff> Nations { get; init; } = new();
 }
 
-/// <summary>What differs for one nation inside one area.</summary>
+/// <summary>What differs for one nation (or relation pair) inside one area.</summary>
 public sealed record NationDiff
 {
     public string Nation { get; init; } = "";
     public string Field { get; init; } = "";
     public string VanillaValue { get; init; } = "";
     public string OpenUadValue { get; init; } = "";
-    public double Delta { get; init; }
+    public double? Delta { get; init; }
 }
 
 /// <summary>
@@ -167,59 +201,76 @@ public static class Scoreboard
         foreach (string area in Areas)
         {
             var diffs = new List<NationDiff>();
-            foreach (SavedNation vanillaNation in saved.Nations)
+            int skippedNations = 0;
+            string status = area switch
             {
-                if (!simByName.TryGetValue(vanillaNation.Name, out NationState? simNation))
-                {
-                    diffs.Add(new NationDiff
-                    {
-                        Nation = vanillaNation.Name,
-                        Field = "nation",
-                        VanillaValue = "present",
-                        OpenUadValue = "missing",
-                        Delta = double.NaN,
-                    });
-                    continue;
-                }
+                "construction" or "upkeep" or "fuel" => "not-in-save",
+                "cash" or "crews" or "fleet" or "diplomacy" => "copy-roundtrip",
+                _ => "compared",
+            };
+            string? note = area switch
+            {
+                "construction" or "upkeep" or "fuel" =>
+                    "Vanilla save snapshots do not store these monthly expense totals; compare t(N)->t(N+1) deltas instead.",
+                "cash" or "crews" or "fleet" or "diplomacy" =>
+                    "CampaignFactory.FromSave copies these fields directly from the save; 0 diffs confirms round-trip fidelity, not turn simulation parity.",
+                "budget" =>
+                    "Compares saved research_budget_percent only. SavedNation.BudgetBase is the naval-share adjustment integer (not StateBudget/GDP), and intel/training/shipyard percents are not yet decoded in SavedNation.",
+                _ => null,
+            };
 
-                switch (area)
+            if (status != "not-in-save")
+            {
+                foreach (SavedNation vanillaNation in saved.Nations)
                 {
-                    case "cash":
-                        AddMoney(diffs, vanillaNation.Name, "cash", vanillaNation.Cash, simNation.Cash);
-                        break;
-                    case "budget":
-                        AddMoney(diffs, vanillaNation.Name, "budget_base", vanillaNation.BudgetBase, simNation.StateBudget);
-                        AddFloat(diffs, vanillaNation.Name, "research_budget_percent", vanillaNation.ResearchBudgetPercent ?? 10f, simNation.TechBudgetPercent);
-                        AddFloat(diffs, vanillaNation.Name, "intel_budget_percent", 2f, simNation.IntelBudgetPercent);
-                        AddFloat(diffs, vanillaNation.Name, "training_budget_percent", 5f, simNation.TrainingBudgetPercent);
-                        AddFloat(diffs, vanillaNation.Name, "shipyard_budget_percent", 5f, simNation.ShipyardBudgetPercent);
-                        break;
-                    case "research":
-                        AddResearch(diffs, vanillaNation, simNation);
-                        break;
-                    case "construction":
-                        AddMoney(diffs, vanillaNation.Name, "ship_building_expense", 0, simNation.ShipBuildingExpense);
-                        break;
-                    case "upkeep":
-                        AddMoney(diffs, vanillaNation.Name, "ship_maintenance_expense", 0, simNation.ShipMaintenanceExpense);
-                        AddMoney(diffs, vanillaNation.Name, "ship_repair_expense", 0, simNation.ShipRepairExpense);
-                        AddMoney(diffs, vanillaNation.Name, "ship_commissioning_expense", 0, simNation.ShipCommissioningExpense);
-                        AddMoney(diffs, vanillaNation.Name, "ship_refit_expense", 0, simNation.ShipRefitExpense);
-                        AddMoney(diffs, vanillaNation.Name, "ammunition_expense", 0, simNation.AmmunitionExpense);
-                        break;
-                    case "fuel":
-                        AddMoney(diffs, vanillaNation.Name, "fuel_expense", 0, simNation.FuelExpense);
-                        break;
-                    case "crews":
-                        AddCrews(diffs, vanillaNation, simNation, saved.Ships);
-                        break;
-                    case "fleet":
-                        AddFleetMovement(diffs, vanillaNation, simNation, saved.Ships);
-                        break;
-                    case "diplomacy":
-                        // Scored once per campaign after the nation loop, not per nation.
-                        break;
+                    if (!simByName.TryGetValue(vanillaNation.Name, out NationState? simNation))
+                    {
+                        diffs.Add(new NationDiff
+                        {
+                            Nation = vanillaNation.Name,
+                            Field = "nation",
+                            VanillaValue = "present",
+                            OpenUadValue = "missing",
+                            Delta = null,
+                        });
+                        continue;
+                    }
+
+                    switch (area)
+                    {
+                        case "cash":
+                            AddMoney(diffs, vanillaNation.Name, "cash", vanillaNation.Cash, simNation.Cash);
+                            break;
+                        case "budget":
+                            if (vanillaNation.ResearchBudgetPercent is float savedResearchPct)
+                                AddFloat(diffs, vanillaNation.Name, "research_budget_percent", savedResearchPct, simNation.TechBudgetPercent);
+                            else
+                                skippedNations++;
+                            break;
+                        case "research":
+                            if (!HasSavedResearch(vanillaNation))
+                            {
+                                skippedNations++;
+                                break;
+                            }
+                            AddResearch(diffs, vanillaNation, simNation);
+                            break;
+                        case "crews":
+                            AddCrews(diffs, vanillaNation, simNation, saved.Ships);
+                            break;
+                        case "fleet":
+                            AddFleetMovement(diffs, vanillaNation, simNation, saved.Ships);
+                            break;
+                        case "diplomacy":
+                            // Scored once per campaign after the nation loop, not per nation.
+                            break;
+                    }
                 }
+            }
+
+            if (area == "research" && skippedNations > 0)
+            {
+                note = $"Skipped {skippedNations} nation(s) with no saved research record (vanilla saves only emit research records for major powers; FromSave intentionally leaves minor nations at CreateFromData defaults).";
             }
 
             if (area == "diplomacy")
@@ -238,7 +289,7 @@ public static class Scoreboard
                             Field = "nation",
                             VanillaValue = "missing",
                             OpenUadValue = "present",
-                            Delta = double.NaN,
+                            Delta = null,
                         });
                     }
                 }
@@ -247,7 +298,10 @@ public static class Scoreboard
             result.Areas.Add(new AreaDiff
             {
                 Area = area,
+                Status = status,
+                Note = note,
                 NationCount = saved.Nations.Count,
+                SkippedNationCount = skippedNations,
                 DifferenceCount = diffs.Count,
                 Nations = diffs,
             });
@@ -255,6 +309,9 @@ public static class Scoreboard
 
         return result;
     }
+
+    private static bool HasSavedResearch(SavedNation nation) =>
+        nation.ResearchProgress is { Count: > 0 } || nation.ResearchedTechs.Count > 0;
 
     private static void AddMoney(List<NationDiff> diffs, string nation, string field, double vanilla, double openUad)
     {
@@ -399,16 +456,38 @@ public static class Scoreboard
         AddInt(diffs, vanillaNation.Name, "ships_in_task_force", vanillaInTaskForce, simInTaskForce);
     }
 
+    private static (string A, string B) PairKey(string a, string b)
+    {
+        string la = a.ToLowerInvariant();
+        string lb = b.ToLowerInvariant();
+        return string.CompareOrdinal(la, lb) <= 0 ? (la, lb) : (lb, la);
+    }
+
     private static void AddDiplomacy(List<NationDiff> diffs, SavedCampaign saved, CampaignSimulation sim)
     {
+        var simByPair = new Dictionary<(string, string), DiplomaticRelation>();
+        foreach (var rel in sim.Relations)
+        {
+            simByPair.TryAdd(PairKey(rel.NationA, rel.NationB), rel);
+        }
+
+        var savedPairs = new HashSet<(string, string)>();
         foreach (SavedRelation relation in saved.Relations)
         {
-            var match = sim.Relations.FirstOrDefault(r =>
-                (string.Equals(r.NationA, relation.NationA, StringComparison.OrdinalIgnoreCase) && string.Equals(r.NationB, relation.NationB, StringComparison.OrdinalIgnoreCase)) ||
-                (string.Equals(r.NationA, relation.NationB, StringComparison.OrdinalIgnoreCase) && string.Equals(r.NationB, relation.NationA, StringComparison.OrdinalIgnoreCase)));
-
-            if (match is null)
+            var key = PairKey(relation.NationA, relation.NationB);
+            savedPairs.Add(key);
+            if (!simByPair.TryGetValue(key, out var match))
+            {
+                diffs.Add(new NationDiff
+                {
+                    Nation = $"{relation.NationA}/{relation.NationB}",
+                    Field = "relation",
+                    VanillaValue = "present",
+                    OpenUadValue = "missing",
+                    Delta = null,
+                });
                 continue;
+            }
 
             if (relation.AtWar != match.AtWar)
             {
@@ -418,7 +497,7 @@ public static class Scoreboard
                     Field = "at_war",
                     VanillaValue = relation.AtWar ? "war" : "peace",
                     OpenUadValue = match.AtWar ? "war" : "peace",
-                    Delta = double.NaN,
+                    Delta = null,
                 });
             }
 
@@ -431,6 +510,21 @@ public static class Scoreboard
                     VanillaValue = relation.Score.ToString("F2", CultureInfo.InvariantCulture),
                     OpenUadValue = match.Tension.ToString("F2", CultureInfo.InvariantCulture),
                     Delta = match.Tension - relation.Score,
+                });
+            }
+        }
+
+        foreach (var rel in sim.Relations)
+        {
+            if (!savedPairs.Contains(PairKey(rel.NationA, rel.NationB)))
+            {
+                diffs.Add(new NationDiff
+                {
+                    Nation = $"{rel.NationA}/{rel.NationB}",
+                    Field = "relation",
+                    VanillaValue = "missing",
+                    OpenUadValue = "present",
+                    Delta = null,
                 });
             }
         }

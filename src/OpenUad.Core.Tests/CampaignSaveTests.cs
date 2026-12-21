@@ -779,15 +779,7 @@ internal static class CampaignSaveTests
             OpenUadCampaignSave.Write(path, sim);
             var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
 
-            Assert(reloaded.CurrentTurn == sim.CurrentTurn, $"the reload landed on turn {reloaded.CurrentTurn}, expected {sim.CurrentTurn}");
-            double cashDrift = 0;
-            foreach (var nation in sim.Nations)
-            {
-                var twin = reloaded.Nations.FirstOrDefault(m => m.Id == nation.Id);
-                Assert(twin is not null, $"the reload lost nation {nation.Id}");
-                cashDrift = Math.Max(cashDrift, Math.Abs(nation.Cash - twin!.Cash));
-            }
-            Assert(cashDrift <= 1e-6, $"cash drifted by {cashDrift:N3} across the save/reload round trip");
+            var (cashDrift, budgetDrift, techDrift, popDrift, tensionDrift) = AssertCampaignParity(sim, reloaded, "reload");
 
             // The reloaded campaign must re-serialise to the same bytes: nothing hidden was lost.
             string again = Path.Combine(folder, "soak-again.openuad");
@@ -799,20 +791,84 @@ internal static class CampaignSaveTests
             var before = sim.NextTurn();
             var after = reloaded.NextTurn();
             Assert(after.Turn == before.Turn, $"the continued turns diverge: {after.Turn} vs {before.Turn}");
-            double continuedDrift = 0;
-            foreach (var nation in sim.Nations)
-            {
-                var twin = reloaded.Nations.FirstOrDefault(m => m.Id == nation.Id);
-                Assert(twin is not null, $"the continued reload lost nation {nation.Id}");
-                continuedDrift = Math.Max(continuedDrift, Math.Abs(nation.Cash - twin!.Cash));
-            }
-            Assert(continuedDrift <= 1e-6, $"cash drifted by {continuedDrift:N3} after continuing both sides");
-            Console.WriteLine($"  save/reload parity: turn {sim.CurrentTurn}, cash drift {cashDrift:E1} then {continuedDrift:E1}, re-serialization byte-identical");
+            var (cCash, cBudget, cTech, cPop, cTension) = AssertCampaignParity(sim, reloaded, "continued reload");
+            Console.WriteLine(
+                $"  save/reload parity: turn {sim.CurrentTurn}, " +
+                $"cash {cashDrift:E1}/{cCash:E1}, budget {budgetDrift:E1}/{cBudget:E1}, " +
+                $"tech {techDrift:E1}/{cTech:E1}, pop {popDrift:E1}/{cPop:E1}, tension {tensionDrift:E1}/{cTension:E1}, " +
+                "re-serialization byte-identical");
         }
         finally
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    private static (double Cash, double Budget, double Tech, double Pop, double Tension) AssertCampaignParity(
+        CampaignSimulation expected, CampaignSimulation actual, string stage)
+    {
+        Assert(actual.CurrentTurn == expected.CurrentTurn,
+            $"the {stage} landed on turn {actual.CurrentTurn}, expected {expected.CurrentTurn}");
+        Assert(actual.Nations.Count == expected.Nations.Count,
+            $"the {stage} has {actual.Nations.Count} nations, expected {expected.Nations.Count}");
+
+        var actualNations = actual.Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        double cashDrift = 0, budgetDrift = 0, techDrift = 0;
+        foreach (var nation in expected.Nations)
+        {
+            Assert(actualNations.TryGetValue(nation.Id, out var twin),
+                $"the {stage} lost nation {nation.Id}");
+            cashDrift = Math.Max(cashDrift, Math.Abs(nation.Cash - twin!.Cash));
+            budgetDrift = Math.Max(budgetDrift, Math.Abs(nation.StateBudget - twin.StateBudget));
+            Assert(twin.Fleet.Count == nation.Fleet.Count,
+                $"the {stage} nation {nation.Id} has {twin.Fleet.Count} ships, expected {nation.Fleet.Count}");
+            Assert(twin.Technologies.Count == nation.Technologies.Count,
+                $"the {stage} nation {nation.Id} has {twin.Technologies.Count} technologies, expected {nation.Technologies.Count}");
+            var twinTechs = twin.Technologies.ToDictionary(t => t.Id, StringComparer.Ordinal);
+            foreach (var tech in nation.Technologies)
+            {
+                Assert(twinTechs.TryGetValue(tech.Id, out var twinTech),
+                    $"the {stage} nation {nation.Id} lost technology {tech.Id}");
+                techDrift = Math.Max(techDrift, Math.Abs(tech.Progress - twinTech!.Progress));
+            }
+        }
+        Assert(cashDrift <= 1e-6, $"cash drifted by {cashDrift:N3} at {stage}");
+        Assert(budgetDrift <= 1e-6, $"state budget drifted by {budgetDrift:N3} at {stage}");
+        Assert(techDrift <= 1e-5, $"technology progress drifted by {techDrift:N5} at {stage}");
+
+        Assert(actual.Provinces.Count == expected.Provinces.Count,
+            $"the {stage} has {actual.Provinces.Count} provinces, expected {expected.Provinces.Count}");
+        var actualProvinces = actual.Provinces.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        double popDrift = 0;
+        foreach (var province in expected.Provinces)
+        {
+            Assert(actualProvinces.TryGetValue(province.Id, out var twinProv),
+                $"the {stage} lost province {province.Id}");
+            Assert(twinProv!.ControllerId == province.ControllerId,
+                $"the {stage} province {province.Id} controller is {twinProv.ControllerId}, expected {province.ControllerId}");
+            popDrift = Math.Max(popDrift, Math.Abs(province.Population - twinProv.Population));
+        }
+        Assert(popDrift <= 1e-6, $"province population drifted by {popDrift:N3} at {stage}");
+
+        static (string, string) PairKey(DiplomaticRelation r) =>
+            string.CompareOrdinal(r.NationA, r.NationB) <= 0 ? (r.NationA, r.NationB) : (r.NationB, r.NationA);
+
+        Assert(actual.Relations.Count == expected.Relations.Count,
+            $"the {stage} has {actual.Relations.Count} relations, expected {expected.Relations.Count}");
+        var actualRelations = actual.Relations.ToDictionary(PairKey);
+        double tensionDrift = 0;
+        foreach (var rel in expected.Relations)
+        {
+            var key = PairKey(rel);
+            Assert(actualRelations.TryGetValue(key, out var twinRel),
+                $"the {stage} lost relation {key.Item1}/{key.Item2}");
+            Assert(twinRel!.AtWar == rel.AtWar,
+                $"the {stage} relation {key.Item1}/{key.Item2} AtWar is {twinRel.AtWar}, expected {rel.AtWar}");
+            tensionDrift = Math.Max(tensionDrift, Math.Abs(rel.Tension - twinRel.Tension));
+        }
+        Assert(tensionDrift <= 1e-5, $"relation tension drifted by {tensionDrift:N5} at {stage}");
+
+        return (cashDrift, budgetDrift, techDrift, popDrift, tensionDrift);
     }
 
     private static string? DecadeColumn(int year) => year switch

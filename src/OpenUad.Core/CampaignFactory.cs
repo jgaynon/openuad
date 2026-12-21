@@ -464,7 +464,7 @@ public static class CampaignFactory
                 }
                 continue;
             }
-            if (saved.ResearchedTechs.Count == 0) continue;
+            if (saved.ResearchedTechs.Count == 0) continue; // Vanilla saves omit research records for minor nations; keep CreateFromData defaults.
             var researched = new HashSet<string>(saved.ResearchedTechs, StringComparer.Ordinal);
             foreach (var tech in nation.Technologies)
                 tech.Progress = researched.Contains(tech.Id) ? 100f : 0f;
