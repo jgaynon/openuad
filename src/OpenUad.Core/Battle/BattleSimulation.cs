@@ -1294,7 +1294,12 @@ public sealed class BattleSimulation
             gun.Bearing = Angles.Delta(gun.Spec.RestBearing + Angles.Approach(from, to, (gun.Spec.IsMain ? 3f : 8f) * TickSeconds));
             if (ship.HoldFire || !bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
             if (!(gun.ReloadInterval > 0f && float.IsFinite(gun.ReloadInterval))) continue;
-            if (gun.AimProgress < 1f && gun.FiringSpec.Gun.AimSalvoDelay > 0f && Time < gun.NextRangingSalvoAt) continue;
+            if (gun.AimProgress < 1f && gun.FiringSpec.Gun.AimSalvoDelay > 0f)
+            {
+                if (Time < gun.NextRangingSalvoAt) continue;
+                // Vanilla breaks out after firing one ranging slot per aimSalvoDelay cycle (1f18c90.asm:4030-4098).
+                if (firedGuns is not null && firedGuns.Any(f => f.AimProgress < 1f && SameAimGroup(f.Spec, gun.Spec))) continue;
+            }
             barrelsFired += Fire(ship, gun, target!, distance);
             (firedGuns ??= new List<BattleGunState>()).Add(gun);
         }
@@ -1569,13 +1574,23 @@ public sealed class BattleSimulation
         return MathF.Acos(Math.Clamp(across, 0f, 1f)) * 180f / MathF.PI;
     }
 
+    /// <summary>3D angle between the falling shell vector and the target's side normal (Shell.ImpactForwardToAngleSideForward 1f0ef20).</summary>
+    private static float ImpactAngle(BattleShip ship, float pathBearing, float descentDegrees)
+    {
+        float across = MathF.Abs(MathF.Sin((pathBearing - ship.Heading) * MathF.PI / 180f));
+        float level = MathF.Cos(Math.Clamp(descentDegrees, 0f, 89f) * MathF.PI / 180f);
+        return MathF.Acos(Math.Clamp(across * level, 0f, 1f)) * 180f / MathF.PI;
+    }
+
     private void Strike(ShellInFlight shell)
     {
         var ship = shell.Target;
         var gun = shell.Gun.Gun;
         var armor = ship.Spec.Armor;
         float tonnage = ship.Spec.Tonnage, distance = shell.Arc.DistanceMeters, slope = BattleRules.ImpactSlope(shell.Arc.DescentDegrees);
-        float oblique = shell.Arc.IsInstant ? 0f : Obliquity(ship, Angles.Bearing(shell.EndX - shell.StartX, shell.EndZ - shell.StartZ));
+        float pathBearing = Angles.Bearing(shell.EndX - shell.StartX, shell.EndZ - shell.StartZ);
+        float oblique = shell.Arc.IsInstant ? 0f : Obliquity(ship, pathBearing);
+        float impactAngle = shell.Arc.IsInstant ? 0f : ImpactAngle(ship, pathBearing, shell.Arc.DescentDegrees);
         bool side = _random.Chance(BattleRules.SideHitChance(slope, _rules.DeckHitRatio));
 
         var turret = PickTurret(ship);
@@ -1599,7 +1614,7 @@ public sealed class BattleSimulation
         float raw = MathF.Max(0f, _random.Skewed(_rules.GunDamage(gun, shell.Type, ship.Spec.Type,
             shell.Gun.WeaponDamageBonus, ship.Spec.GunDamageReceived),
             _rules.Param("damage_randomness", 0.2f), _rules.Param("damage_skewing", 0f)));
-        float damage = MathF.Max(0f, raw * BattleRules.HitScale(tonnage) * _rules.DamageFactor(result, shell.Type, oblique));
+        float damage = MathF.Max(0f, raw * BattleRules.HitScale(tonnage) * _rules.DamageFactor(result, shell.Type, impactAngle));
         float facing = Angles.Delta(Angles.Bearing(shell.StartX - ship.X, shell.StartZ - ship.Z) - ship.Heading);
         var (x, z) = ToWorld(ship, side ? MathF.CopySign(ship.Spec.Beam * 0.5f, facing) : 0f, section.CenterZ);
         _events.Add(new BattleEvent(BattleEventKind.Hit, Time, ship, x, section.Row == 1 ? 2f : section.Row == 2 ? 5f : 8f, z)

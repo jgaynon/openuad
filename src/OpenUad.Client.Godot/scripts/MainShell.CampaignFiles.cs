@@ -152,6 +152,13 @@ public partial class MainShell
             {
                 for (int i = 0; i < _tabs.GetTabCount(); i++)
                     if (_tabs.GetChild(i).Name == "Campaign Map") { _tabs.CurrentTab = i; break; }
+                if (OS.GetCmdlineUserArgs().Contains("--vanilla-map-battle") && _battle is not null && _battleRules is not null)
+                {
+                    RefreshImportedCampaignMap();
+                    LaunchImportedBattle();
+                    _battle.AdvanceFleetBattle(15f);
+                    GD.Print($"[OpenUAD] Launched imported tactical battle from Campaign Map ({_enemyNation?.DisplayName ?? "?"})");
+                }
             }
             else if (OS.GetCmdlineUserArgs().Contains("--vanilla-battle") && _battle is not null && _battleRules is not null)
             {

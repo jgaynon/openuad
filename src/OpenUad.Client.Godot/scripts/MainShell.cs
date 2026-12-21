@@ -351,17 +351,29 @@ public partial class MainShell : Control
         if (hull is null) return null;
         try
         {
-            // The vanilla hull lottery: each transport draws its own tonnage inside the hull's range.
+            // The vanilla hull lottery: each transport draws its own tonnage inside the hull's range,
+            // plus speed and operational range when the ship type carries random_speed / random_range.
             float tonnage = random.Range(hull.TonnageMin, hull.TonnageMax);
             if (_outfitter.Outfit(hull, tonnage) is not { } outfit) return null;
             int year = OutfittedDesign.YearOf(hull);
-            var design = OutfittedDesign.Fit(outfit, tonnage, OutfittedDesign.DefaultSpeed(hull, _shipCatalog),
+            float speed = _shipCatalog.ShipTypes.TryGetValue(CampaignBattleType.TransportClass, out var trType) &&
+                trType.RandomSpeed && trType.SpeedMax > trType.SpeedMin
+                ? random.Range(trType.SpeedMin, trType.SpeedMax)
+                : OutfittedDesign.DefaultSpeed(hull, _shipCatalog);
+            int? rangeKm = trType?.RandomRange == true && trType.MaxRangeKm is > 0f
+                ? Math.Max(100, (int)MathF.Round(trType.MaxRangeKm.Value * random.Range(0.75f, 1.25f)))
+                : (int?)null;
+            var design = OutfittedDesign.Fit(outfit, tonnage, speed,
                 DesignTech.ForYear(_gameData, year), _shipCatalog, _sim.Params);
             string name = $"{nation.DisplayName} transport {index + 1}";
             var spec = OutfittedDesign.ToBattleSpec(outfit, design, _shipCatalog, TorpedoTech.ForYear(_gameData, year), 0, name, _shipStats)
                 with { TotalCrew = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params).TotalCrew };
             _transportOutfits[spec] = outfit;
-            return new FleetShip(name, CampaignBattleType.TransportClass, spec);
+            return new FleetShip(name, CampaignBattleType.TransportClass, spec)
+            {
+                RangeKm = rangeKm,
+                CargoTons = MathF.Round(tonnage * 0.6f),
+            };
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)
         {
@@ -543,6 +555,8 @@ public partial class MainShell : Control
         {
             string winner = result.Winner < 0 ? "a draw" : result.Winner == 0 ? human.DisplayName : enemy.DisplayName;
             var lines = new List<string> { $"Battle after {result.Duration / 60f:F0} minutes: {winner}." };
+            if (result.ConvoyCargoTotal > 0f)
+                lines.Add($"Convoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost).");
             foreach (var sunk in result.Sunk) lines.Add($"  {sunk.Name} sank ({sunk.SinkReason}).");
             foreach (var ship in result.Ships.Where(s => !s.Sunk))
                 lines.Add($"  {ship.Name}: {ship.DamageShare:P0} damaged.");

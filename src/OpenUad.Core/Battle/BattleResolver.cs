@@ -22,6 +22,8 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
     public bool IsStartingShip { get; init; }
     /// <summary>A transport built for one convoy battle; it belongs to no fleet and is not written back.</summary>
     public bool IsBattleTransport { get; init; }
+    /// <summary>Cargo tonnage carried by a convoy transport (0 for combatants).</summary>
+    public float CargoTons { get; init; }
     public SavedVesselState? ImportedState { get; init; }
     public SavedShipDesignInputs? ImportedDesignInputs { get; init; }
     /// <summary>
@@ -63,6 +65,10 @@ public sealed record ShipBattleResult(string Name, int Side, bool Sunk, string? 
 public sealed record FleetBattleResult(int Winner, float Duration, IReadOnlyList<ShipBattleResult> Ships)
 {
     public IEnumerable<ShipBattleResult> Sunk => Ships.Where(s => s.Sunk);
+    /// <summary>Total cargo tonnage carried by convoy transports in this battle.</summary>
+    public float ConvoyCargoTotal { get; init; }
+    /// <summary>Cargo tonnage lost with sunk convoy transports in this battle.</summary>
+    public float ConvoyCargoLost { get; init; }
 }
 
 /// <summary>A fleet encounter that can be stepped by a tactical view or driven to completion headlessly.</summary>
@@ -140,8 +146,19 @@ public sealed class FleetEngagement
             Fleet[index].Name, ship.Spec.Side, ship.IsSunk, ship.SinkReason, ship.SunkAt,
             ship.StructureRatio, ship.FloodingRatio, ship.Sections.Sum(s => s.Damage), ship.FuelBurned)
             { DamageDealt = ship.DamageDealt, CrewLost = ship.CrewLost, CrewShareAfter = ship.Spec.TotalCrew > 0f ? ship.CrewPercents : null }).ToArray();
+        float cargoTotal = 0f, cargoLost = 0f;
+        for (int i = 0; i < Fleet.Count; i++)
+        {
+            if (!Fleet[i].IsBattleTransport || !(Fleet[i].CargoTons > 0f)) continue;
+            cargoTotal += Fleet[i].CargoTons;
+            if (outcomes[i].Sunk) cargoLost += Fleet[i].CargoTons;
+        }
         Result = new FleetBattleResult(winner ?? BattleResolver.Decide(Simulation),
-            Simulation.Time, Array.AsReadOnly(outcomes));
+            Simulation.Time, Array.AsReadOnly(outcomes))
+        {
+            ConvoyCargoTotal = cargoTotal,
+            ConvoyCargoLost = cargoLost,
+        };
     }
 }
 

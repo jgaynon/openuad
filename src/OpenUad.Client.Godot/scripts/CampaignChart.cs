@@ -146,10 +146,11 @@ public partial class CampaignChart : Control
         if (_landDirty) PrepareChart();
         if (_chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
         DrawGrid();
-        foreach (var land in _visibleLand) DrawColoredPolygon(land, Land);
+        foreach (var land in _visibleLand)
+            if (land.Length >= 3) DrawColoredPolygon(land, Land);
         foreach (var (shape, color) in _visibleTerritory)
         {
-            DrawColoredPolygon(shape, color.Lerp(Paper, 0.45f));
+            if (shape.Length >= 3) DrawColoredPolygon(shape, color.Lerp(Paper, 0.45f));
             DrawPolyline(shape.Append(shape[0]).ToArray(), Border, 0.8f, true);
         }
         foreach (var land in _visibleLand) DrawPolyline(land.Append(land[0]).ToArray(), Coast, 1f, true);
@@ -248,7 +249,7 @@ public partial class CampaignChart : Control
                 if (!new Rect2(bounds.Position + shift, bounds.Size).Intersects(_geography)) continue;
                 var projected = polygon.Select(p => Project(p + shift)).ToArray();
                 foreach (var clipped in Geometry2D.IntersectPolygons(projected, clip))
-                    if (clipped.Length >= 3) _visibleLand.Add(clipped);
+                    if (clipped.Length >= 3 && Geometry2D.TriangulatePolygon(clipped).Length > 0) _visibleLand.Add(clipped);
             }
         }
         PrepareTerritory();
@@ -286,7 +287,7 @@ public partial class CampaignChart : Control
             {
                 if (!landBounds[k].Intersects(cellBounds)) continue;
                 foreach (var piece in Geometry2D.IntersectPolygons(_visibleLand[k], cell))
-                    if (piece.Length >= 3) _visibleTerritory.Add((piece, tint));
+                    if (piece.Length >= 3 && Geometry2D.TriangulatePolygon(piece).Length > 0) _visibleTerritory.Add((piece, tint));
             }
         }
     }

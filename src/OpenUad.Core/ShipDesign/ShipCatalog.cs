@@ -117,6 +117,10 @@ public sealed record ShipTypeSpec(
     public float TorpedoDamageTaken { get; init; } = 1f;
     /// <summary>Ships of this type can lay a smoke screen (the type's <c>smoke</c> param).</summary>
     public bool CanLaySmoke { get; init; }
+    /// <summary>Transports and hulls with <c>random_speed</c> draw their speed inside [SpeedMin, SpeedMax].</summary>
+    public bool RandomSpeed { get; init; }
+    /// <summary>Transports and hulls with <c>random_range</c> vary their operational range.</summary>
+    public bool RandomRange { get; init; }
     /// <summary>The calibre range, in inches, counted as this type's main battery.</summary>
     public float MainFrom { get; init; }
     public float MainTo { get; init; } = 99f;
@@ -450,6 +454,8 @@ public sealed class ShipCatalog
                     GunDamageTaken = 1f + marks.GetValueOrDefault("gun_damage") / 100f,
                     TorpedoDamageTaken = 1f + marks.GetValueOrDefault("torpedo_damage") / 100f,
                     CanLaySmoke = PartParams.Parse(r.GetValueOrDefault("param", "")).Tags.Contains("smoke"),
+                    RandomSpeed = PartParams.Parse(r.GetValueOrDefault("param", "")).Tags.Contains("random_speed"),
+                    RandomRange = PartParams.Parse(r.GetValueOrDefault("param", "")).Tags.Contains("random_range"),
                     MainFrom = Col("mainFrom", 0f),
                     MainTo = Col("mainTo", 99f),
                     OptimalEnemyDistance = Col("optimalEnemyDistance", 0f),

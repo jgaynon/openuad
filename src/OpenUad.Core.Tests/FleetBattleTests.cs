@@ -19,6 +19,7 @@ internal static class FleetBattleTests
         yield return ("A tactical engagement commits once to the exact ships and awards wartime points", TacticalCampaignHandoff);
         yield return ("A fleet engagement can be cancelled before it starts and resolves at its time limit", TacticalTimeoutAndCancel);
         yield return ("FleetEngagement.Resolve bounds non-finite maxSeconds", ResolveBounded);
+        yield return ("Convoy battle results track total and lost transport cargo tonnage", ConvoyCargoTracking);
         yield return ("A strong fleet beats a weak one", Lopsided);
         yield return ("No battle without ships on both sides", NoFleets);
         yield return ("Ships burn fuel in battle by throttle and size, and the campaign keeps what is left", BattleFuel);
@@ -1047,6 +1048,23 @@ internal static class FleetBattleTests
         var engagement = new FleetEngagement(sim, new[] { a, b }, float.PositiveInfinity);
         var result = engagement.Resolve();
         Assert(result is not null && engagement.Result is not null, "Resolve terminates and sets Result even with non-finite maxSeconds");
+    }
+
+    private static void ConvoyCargoTracking()
+    {
+        var rules = Rules();
+        var trA = Ship("TR-1", 0, 12f, 1f, 2f) with { IsBattleTransport = true, CargoTons = 4500f };
+        var trB = Ship("TR-2", 0, 12f, 1f, 2f) with { IsBattleTransport = true, CargoTons = 3000f };
+        var escort = Ship("DD-1", 1, 12f, 1f, 2f);
+        var sim = new BattleSimulation(rules, 3ul) { AutoOrders = false };
+        var sA = sim.AddShip(trA.Spec, 0f, 0f, 0f, 0f);
+        sim.AddShip(trB.Spec, 400f, 0f, 0f, 0f);
+        sim.AddShip(escort.Spec, 0f, 40000f, 180f, 0f);
+        for (int i = 0; i < sA.Sections.Count; i++) sim.DamageShip(sA, i, 100000f);
+        var engagement = new FleetEngagement(sim, new[] { trA, trB, escort }, 1f);
+        var result = engagement.Resolve();
+        Close(result.ConvoyCargoTotal, 7500.0, 1e-4, "total convoy cargo");
+        Close(result.ConvoyCargoLost, 4500.0, 1e-4, "lost convoy cargo");
     }
 
     private static void LeaveBattle()

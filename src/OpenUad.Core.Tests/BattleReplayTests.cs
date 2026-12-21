@@ -21,7 +21,7 @@ internal static class BattleReplayTests
     public static IEnumerable<(string Name, Action Body)> All()
     {
         yield return ("BattleReplay: Repulse and Schlesien broadside smoke test",
-            () => Replay(RepulseCapture, "Repulse", "Schlesien", 2000f));
+            () => Replay(RepulseCapture, "Repulse", "Schlesien", 4000f));
         yield return ("BattleReplay: Renown and Deutschland broadside smoke test",
             () => Replay(BbCapture, "Renown", "Deutschland", 4000f));
         yield return ("BattleReplay: Repulse and Schlesien tracked comparison",
@@ -46,11 +46,12 @@ internal static class BattleReplayTests
         var secondShip = root.First(s => s.GetProperty("name").GetString() == secondName);
 
         var sim = new BattleSimulation(rules, seed) { AutoOrders = false };
-        var first = AddCapturedShip(sim, firstShip, 0, catalog, 0f, 90f, 12f);
-        var second = AddCapturedShip(sim, secondShip, 1, catalog, distance, 90f, 12f);
+        // Place ships side-by-side along X and sail north (heading 0) so they engage broadside.
+        var first = AddCapturedShip(sim, firstShip, 0, catalog, 0f, 0f, 12f);
+        var second = AddCapturedShip(sim, secondShip, 1, catalog, distance, 0f, 12f);
         foreach (var ship in new[] { first, second })
         {
-            ship.OrderedHeading = 90f;
+            ship.OrderedHeading = 0f;
             ship.OrderedSpeedKnots = 12f;
         }
 
