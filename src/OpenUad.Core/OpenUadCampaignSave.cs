@@ -119,6 +119,44 @@ public static class OpenUadCampaignSave
         return campaign;
     }
 
+    /// <summary>Reads just the header fields needed to list a save (nation, year, turn, provenance) without restoring it.</summary>
+    public static OpenUadSaveInfo ReadSummary(string path)
+    {
+        path = SavePath(path);
+        using var stream = File.OpenRead(path);
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("format", out var format) ||
+            format.ValueKind != JsonValueKind.String || format.GetString() != Format)
+            throw new InvalidDataException("This file is not an OpenUAD campaign.");
+        if (!root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
+            !version.TryGetInt32(out int number) || number is < 1 or > Version)
+            throw new InvalidDataException("This OpenUAD campaign save version is unsupported.");
+
+        int startYear = root.TryGetProperty("startYear", out var sy) && sy.ValueKind == JsonValueKind.Number &&
+            sy.TryGetInt32(out int y) ? y : 0;
+        int turn = root.TryGetProperty("turn", out var t) && t.ValueKind == JsonValueKind.Number &&
+            t.TryGetInt32(out int tn) ? tn : 0;
+        string? nation = null;
+        if (root.TryGetProperty("nations", out var nations) && nations.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var n in nations.EnumerateArray())
+            {
+                if (n.ValueKind != JsonValueKind.Object || !n.TryGetProperty("isHuman", out var human) ||
+                    human.ValueKind != JsonValueKind.True || !human.GetBoolean())
+                    continue;
+                nation = n.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
+                    ? dn.GetString() : null;
+                break;
+            }
+        }
+        bool imported = HasEntries(root, "importedTaskForces") || HasEntries(root, "importedPorts") || HasEntries(root, "importedSeaAreas");
+        return new OpenUadSaveInfo(path, Path.GetFileName(path), startYear, turn, nation, imported, File.GetLastWriteTimeUtc(path));
+    }
+
+    private static bool HasEntries(JsonElement root, string property) =>
+        root.TryGetProperty(property, out var element) && element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > 0;
+
     private static string SavePath(string path)
     {
         if (!string.Equals(Path.GetExtension(path), Extension, StringComparison.OrdinalIgnoreCase))
@@ -281,3 +319,7 @@ public static class OpenUadCampaignSave
         }
     }
 }
+
+/// <summary>Header fields for listing an OpenUAD campaign save without loading it.</summary>
+public sealed record OpenUadSaveInfo(
+    string Path, string FileName, int StartYear, int Turn, string? Nation, bool IsImportedVanilla, DateTime LastWrittenUtc);

@@ -224,6 +224,7 @@ public partial class MainShell
             RefreshAllViews();
             SetCampaignFileStatus($"Loaded vanilla save {Path.GetFileName(sourcePath)} (read-only) · Save creates a new {OpenUadCampaignSave.Extension}");
             HideMainMenu();
+            HideLoadGameScreen();
             ShowCampaignMap();
         }
         catch (Exception ex) when (IsCampaignFileError(ex))
@@ -337,6 +338,7 @@ public partial class MainShell
         RefreshAllViews();
         SetCampaignFileStatus($"Loaded {Path.GetFileName(path)}");
         HideMainMenu();
+        HideLoadGameScreen();
         ShowCampaignMap();
     }
 

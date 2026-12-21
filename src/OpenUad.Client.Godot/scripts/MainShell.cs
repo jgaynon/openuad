@@ -50,6 +50,7 @@ public partial class MainShell : Control
     private BattleRules? _battleRules;
     private NationState? _enemyNation;
     private MainMenu? _menu;
+    private LoadGameScreen? _loadScreen;
 
     // Designer controls + 3D preview
     private TabContainer _tabs = null!;
@@ -121,14 +122,18 @@ public partial class MainShell : Control
         if (ShowMainMenu())
         {
             ShowCampaignMap();
-            BuildMainMenu();
+            if (OS.GetCmdlineUserArgs().Contains("--load-game", StringComparer.Ordinal))
+                ShowLoadGameScreen();
+            else
+                BuildMainMenu();
         }
     }
 
     private bool ShowMainMenu()
     {
         string[] args = OS.GetCmdlineUserArgs();
-        return args.Length == 0 || args.Contains("--menu", StringComparer.Ordinal);
+        return args.Length == 0 || args.Contains("--menu", StringComparer.Ordinal) ||
+            args.Contains("--load-game", StringComparer.Ordinal);
     }
 
     private void BuildMainMenu()
@@ -136,7 +141,8 @@ public partial class MainShell : Control
         _menu = new MainMenu(_dataSourceLabel);
         AddChild(_menu);
         _menu.NewCampaignPressed += OpenNewCampaignDialog;
-        _menu.LoadCampaignPressed += () => OpenCampaignDialog(save: false);
+        _menu.ContinuePressed += ContinueMostRecent;
+        _menu.LoadGamePressed += ShowLoadGameScreen;
         _menu.QuitPressed += () => GetTree().Quit();
     }
 
@@ -145,6 +151,51 @@ public partial class MainShell : Control
         if (_menu is null) return;
         _menu.QueueFree();
         _menu = null;
+    }
+
+    private void ShowLoadGameScreen()
+    {
+        HideMainMenu();
+        if (_loadScreen is not null) return;
+        _loadScreen = new LoadGameScreen(CampaignDirectory);
+        AddChild(_loadScreen);
+        _loadScreen.SaveSelected += LoadCampaign;
+        _loadScreen.BrowsePressed += () => OpenCampaignDialog(save: false);
+        _loadScreen.BackPressed += () =>
+        {
+            HideLoadGameScreen();
+            BuildMainMenu();
+        };
+    }
+
+    private void HideLoadGameScreen()
+    {
+        if (_loadScreen is null) return;
+        _loadScreen.QueueFree();
+        _loadScreen = null;
+    }
+
+    private void ContinueMostRecent()
+    {
+        string? path = MostRecentSavePath(CampaignDirectory);
+        if (path is null)
+        {
+            var dialog = new AcceptDialog { Title = "Continue", DialogText = "No saved campaigns yet. Start a new campaign and save it." };
+            AddChild(dialog);
+            dialog.Confirmed += dialog.QueueFree;
+            dialog.PopupCentered();
+            return;
+        }
+        LoadCampaign(path);
+    }
+
+    private static string? MostRecentSavePath(string campaignDir)
+    {
+        string dir = ProjectSettings.GlobalizePath(campaignDir);
+        if (!Directory.Exists(dir)) return null;
+        return Directory.EnumerateFiles(dir, "*" + OpenUadCampaignSave.Extension)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
     }
 
     /// <summary><c>--battle FIRST:SECOND</c> with optional range, seed, seconds to run first, and camera (0, 1 or 2 for both ships).</summary>

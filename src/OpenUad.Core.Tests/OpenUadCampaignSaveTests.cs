@@ -26,6 +26,7 @@ internal static class OpenUadCampaignSaveTests
         yield return ("OpenUAD load rejects corrupt, unsupported and incompatible campaigns", InvalidFiles);
         yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
         yield return ("The standalone fleet defeat rule offers peace only after an eligible wartime loss", FleetDefeatPeace);
+        yield return ("OpenUAD save summary reads nation, year and turn without restoring the campaign", ReadSummaryMetadata);
     }
 
     private static CampaignSimulation Campaign(BattleRules? battle = null)
@@ -60,6 +61,20 @@ internal static class OpenUadCampaignSaveTests
             VictoryPointsA = 415f, VictoryPointsB = 13f, PeaceOfferCooldownTurns = 2,
         });
         return simulation;
+    }
+
+    private static void ReadSummaryMetadata()
+    {
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "summary.openuad");
+        OpenUadCampaignSave.Write(path, Campaign());
+        var info = OpenUadCampaignSave.ReadSummary(path);
+        Assert(info.FileName == "summary.openuad", "summary keeps the file name");
+        Assert(info.StartYear == 1913, "summary reads the start year");
+        Assert(info.Turn == 14, "summary reads the turn");
+        Assert(info.Nation == "Nation A", "summary reads the human nation's display name");
+        Assert(!info.IsImportedVanilla, "summary flags a fresh campaign as not imported");
+        Assert(string.Equals(info.Path, path, StringComparison.Ordinal), "summary keeps the full path");
     }
 
     private static void ImportedShipyard()

@@ -11,7 +11,8 @@ namespace OpenUad.Client.Godot;
 public partial class MainMenu : Control
 {
     public event Action? NewCampaignPressed;
-    public event Action? LoadCampaignPressed;
+    public event Action? ContinuePressed;
+    public event Action? LoadGamePressed;
     public event Action? QuitPressed;
 
     public MainMenu(string dataSource)
@@ -56,8 +57,12 @@ public partial class MainMenu : Control
         newButton.Pressed += () => NewCampaignPressed?.Invoke();
         column.AddChild(newButton);
 
-        var loadButton = Ui.PrimaryButton("Load Campaign");
-        loadButton.Pressed += () => LoadCampaignPressed?.Invoke();
+        var continueButton = Ui.PrimaryButton("Continue");
+        continueButton.Pressed += () => ContinuePressed?.Invoke();
+        column.AddChild(continueButton);
+
+        var loadButton = Ui.PrimaryButton("Load Game");
+        loadButton.Pressed += () => LoadGamePressed?.Invoke();
         column.AddChild(loadButton);
 
         var quitButton = Ui.PrimaryButton("Quit");
