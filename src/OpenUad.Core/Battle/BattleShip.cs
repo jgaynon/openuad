@@ -270,6 +270,7 @@ public sealed class BattleGunState
     internal float? LastAimRange { get; set; }
     internal bool LastSalvoHit { get; set; }
     internal float LastAimDelta { get; set; }
+    internal float NextRangingSalvoAt { get; set; }
 }
 
 public sealed class TorpedoTubeState

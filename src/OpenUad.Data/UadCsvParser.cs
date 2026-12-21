@@ -89,12 +89,13 @@ public static class UadCsvParser
     /// Campaign map tables that ship beside the queued tables in the game's resources and are keyed by name, the
     /// same way the community override loader reads them.
     /// </summary>
-    public static readonly IReadOnlyList<string> CampaignMapTables = new[] { "provinces", "ports" };
+    public static readonly IReadOnlyList<string> CampaignMapTables = new[] { "provinces", "ports", "areas" };
 
     public static readonly IReadOnlyDictionary<string, TafTableSpec> TafTables =
         new Dictionary<string, TafTableSpec>(StringComparer.Ordinal)
         {
             ["accuraciesEx"] = new("accuraciesEx", new[] { "subname", "name" }, true, "last"),
+            ["areas"] = new("areas", new[] { "name" }, true, "first"),
             ["flags"] = new("flags", new[] { "name" }, false, "first"),
             ["genarmordata"] = new("genarmordata", new[] { "shipType", "year" }, false, "all"),
             ["hullData"] = new("hullData", new[] { "name" }, true, "fails"),

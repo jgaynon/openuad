@@ -219,6 +219,33 @@ public sealed class BattleRules
     /// <summary>The crew remaining below which the game surrenders the ship.</summary>
     public float SurrenderThreshold => Param("crew_percents_surrender_threshold", 0.2f);
 
+    /// <summary>
+    /// Raw damage equivalent for continuous fire crew loss on one upkeep tick (1fb20e0.asm:181fb26d1-181fb2782).
+    /// Returns 0 when the random burst roll is non-positive.
+    /// </summary>
+    internal float FireCrewRawDamage(float fireDamage, float tonnage, float structureRatio, float burstRoll)
+    {
+        if (fireDamage <= 0f || burstRoll <= 0f) return 0f;
+        float hpPerCrew = Param("hp_per_crew", 50f);
+        float fireCrew = Param("crew_fire_damage", 20f);
+        float sizePow = MathF.Pow(SizeRatio(tonnage), Param("crew_damage_section_shipsize_factor", 1.5f));
+        float structScale = Lerp(0.0002f, 1.4f, structureRatio);
+        return hpPerCrew * fireDamage * fireCrew * burstRoll * sizePow * structScale;
+    }
+
+    /// <summary>
+    /// Raw damage equivalent for continuous flooding crew loss on one upkeep tick (1fb20e0.asm:181fb2a55-181fb2b4f).
+    /// Returns 0 below <c>crew_damage_section_flood_threshold</c> or when the random burst roll is non-positive.
+    /// </summary>
+    internal float FloodCrewRawDamage(float sectionWater, float tonnage, float burstRoll)
+    {
+        if (burstRoll <= 0f || sectionWater <= Param("crew_damage_section_flood_threshold", 20f)) return 0f;
+        float hpPerCrew = Param("hp_per_crew", 50f);
+        float floodCrew = Param("section_total_flood_crew_damage", 10f);
+        float sizePow = MathF.Pow(SizeRatio(tonnage), Param("crew_damage_section_shipsize_factor", 1.5f));
+        return floodCrew * hpPerCrew * (sectionWater * 0.01f) * burstRoll * sizePow;
+    }
+
     public float Penetration(GunSpec gun, int mark, bool sideHit, float distanceMeters, ShellType shell, float? impactVelocity = null)
     {
         float pen = PenetrationTable.Lookup(gun.CaliberInch, distanceMeters / 1000f, sideHit)

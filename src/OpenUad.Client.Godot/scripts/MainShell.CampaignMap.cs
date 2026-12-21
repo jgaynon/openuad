@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Linq;
 using Godot;
 using OpenUad.Core;
+using OpenUad.Core.Battle;
 
 namespace OpenUad.Client.Godot;
 
@@ -19,8 +21,18 @@ public partial class MainShell
     private Button _mapCancel = null!;
     private Label _mapRival = null!;
     private Label _mapBlockades = null!;
+    private VBoxContainer _importedPanel = null!;
+    private OptionButton _importedPlacePicker = null!;
+    private OptionButton _importedTfPicker = null!;
+    private Label _importedDetails = null!;
+    private OptionButton _importedOpponentPicker = null!;
+    private OptionButton _importedCapPicker = null!;
+    private Button _importedBattleButton = null!;
     private CampaignMap? _listedMap;
     private string? _selectedPlace;
+    private string? _selectedImportedTf;
+    private int _importedTaskForceCount = -1;
+    private int _importedTurn = -1;
 
     private Control BuildCampaignMap()
     {
@@ -49,6 +61,7 @@ public partial class MainShell
             ClipContents = true,
         };
         _campaignChart.PlaceSelected += SelectMapPlace;
+        _campaignChart.TaskForceSelected += SelectImportedTaskForce;
         atlas.AddChild(_campaignChart);
 
         var sidebar = new PanelContainer { CustomMinimumSize = new Vector2(275, 0) };
@@ -89,7 +102,50 @@ public partial class MainShell
         controls.AddChild(_mapCancel);
         _mapRival = ChartLabel(controls);
         _mapBlockades = ChartLabel(controls);
+
+        _importedPanel = new VBoxContainer { Visible = false };
+        _importedPanel.AddThemeConstantOverride("separation", 8);
+        controls.AddChild(_importedPanel);
+        _importedTfPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Imported task forces" };
+        _importedTfPicker.ItemSelected += i => SelectImportedTaskForce(_importedTfPicker.GetItemMetadata((int)i).AsString());
+        _importedPanel.AddChild(_importedTfPicker);
+        _importedPlacePicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Imported ports and sea areas" };
+        _importedPlacePicker.ItemSelected += i => SelectMapPlace(_importedPlacePicker.GetItemMetadata((int)i).AsString());
+        _importedPanel.AddChild(_importedPlacePicker);
+        _importedDetails = ChartLabel(_importedPanel, 14);
+        _importedPanel.AddChild(new HSeparator());
+        _importedOpponentPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Opponent nation" };
+        _importedOpponentPicker.ItemSelected += _ => RefreshImportedBattleButton();
+        _importedPanel.AddChild(_importedOpponentPicker);
+        _importedCapPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Ships per side" };
+        _importedCapPicker.AddItem("3 ships per side");
+        _importedCapPicker.SetItemMetadata(0, 3);
+        _importedCapPicker.AddItem("6 ships per side");
+        _importedCapPicker.SetItemMetadata(1, 6);
+        _importedCapPicker.AddItem("All sailable ships");
+        _importedCapPicker.SetItemMetadata(2, 0);
+        _importedPanel.AddChild(_importedCapPicker);
+        _importedBattleButton = new Button { Text = "Launch tactical battle" };
+        _importedBattleButton.Pressed += LaunchImportedBattle;
+        _importedPanel.AddChild(_importedBattleButton);
         return frame;
+    }
+
+    private void SelectImportedTaskForce(string id)
+    {
+        _selectedImportedTf = id;
+        _selectedPlace = null;
+        if (_sim.ImportedTaskForces.FirstOrDefault(tf => tf.Id == id) is { } tf &&
+            !_sim.Nations.Any(n => n.Id == tf.Nation && n.IsHuman))
+        {
+            for (int i = 0; i < _importedOpponentPicker.ItemCount; i++)
+                if (_importedOpponentPicker.GetItemMetadata(i).AsString() == tf.Nation)
+                {
+                    _importedOpponentPicker.Select(i);
+                    break;
+                }
+        }
+        RefreshCampaignMap();
     }
 
     private void SelectMapPlace(string id)
@@ -101,6 +157,7 @@ public partial class MainShell
             SelectWaypoint(order is { } route && route.DestinationId == id ? route.WaypointId : null);
         }
         _selectedPlace = id;
+        _selectedImportedTf = null;
         RefreshCampaignMap();
     }
 
@@ -121,6 +178,12 @@ public partial class MainShell
 
     private void RefreshCampaignMap()
     {
+        if (_sim.FleetTheatre is null && HasImportedMapData())
+        {
+            RefreshImportedCampaignMap();
+            return;
+        }
+        _importedPanel.Hide();
         if (_sim.FleetTheatre is not { } theatre || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player ||
             theatre.StationFor(player.Id) is not { } station)
         {
@@ -269,6 +332,245 @@ public partial class MainShell
         label.AddThemeFontSizeOverride("font_size", size);
         parent.AddChild(label);
         return label;
+    }
+
+    private bool HasImportedMapData() =>
+        _gameData is not null && (_sim.ImportedPorts.Count > 0 || _sim.ImportedSeaAreas.Count > 0 || _sim.ImportedTaskForces.Count > 0);
+
+    private static bool CanSailImported(FleetShip s) =>
+        !s.IsSunk && s.Condition > 0f &&
+        s.ImportedState is null or { Status: SavedVesselStatus.InPort or SavedVesselStatus.AtSea };
+
+    private (List<CampaignChart.ImportedPlace> Places, List<CampaignChart.ImportedTaskForce> TaskForces,
+        Dictionary<string, SavedPort> PortsById, Dictionary<string, SavedSeaArea> AreasById) BuildImportedMapModel()
+    {
+        var places = new List<CampaignChart.ImportedPlace>();
+        var placeCoords = new Dictionary<string, (double Lon, double Lat)>(StringComparer.Ordinal);
+        var portOwners = new Dictionary<string, string>(StringComparer.Ordinal);
+        var provinceHolders = _sim.Provinces.ToDictionary(p => p.Id, p => p.ControllerId, StringComparer.Ordinal);
+        var portsById = _sim.ImportedPorts.GroupBy(p => p.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var areasById = _sim.ImportedSeaAreas.GroupBy(a => a.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        static bool TryCoord(OpenUad.Data.CsvTable? table, string id, out double lat, out double lon, out string name)
+        {
+            lat = 0; lon = 0; name = id;
+            if (table?.Rows.TryGetValue(id, out var row) != true || row is null) return false;
+            name = row.GetValueOrDefault("nameUi", "").Trim();
+            if (name.Length == 0) name = id;
+            return double.TryParse(row.GetValueOrDefault("latitude", ""), System.Globalization.NumberStyles.Float,
+                       System.Globalization.CultureInfo.InvariantCulture, out lat) &&
+                   double.TryParse(row.GetValueOrDefault("longitude", ""), System.Globalization.NumberStyles.Float,
+                       System.Globalization.CultureInfo.InvariantCulture, out lon) &&
+                   double.IsFinite(lat) && double.IsFinite(lon) && Math.Abs(lat) <= 90 && Math.Abs(lon) <= 180;
+        }
+
+        var portsTable = _gameData?.GetTable("ports");
+        var areasTable = _gameData?.GetTable("areas");
+        foreach (var port in portsById.Values)
+        {
+            if (!TryCoord(portsTable, port.Id, out double lat, out double lon, out string name)) continue;
+            string? owner = port.ProvinceId is not null ? provinceHolders.GetValueOrDefault(port.ProvinceId) : null;
+            places.Add(new CampaignChart.ImportedPlace(port.Id, name, CampaignPlaceKind.Port, lon, lat, owner));
+            placeCoords[port.Id] = (lon, lat);
+            if (owner is not null) portOwners[port.Id] = owner;
+        }
+        foreach (var area in areasById.Values)
+        {
+            if (TryCoord(areasTable, area.Id, out double lat, out double lon, out string name))
+            {
+                places.Add(new CampaignChart.ImportedPlace(area.Id, name, CampaignPlaceKind.SeaArea, lon, lat));
+                placeCoords[area.Id] = (lon, lat);
+            }
+            else if (area.ProvinceIds.Count > 0 && _gameData?.GetTable("provinces") is { } provTable)
+            {
+                double sumLat = 0, sumLon = 0; int count = 0;
+                foreach (string pid in area.ProvinceIds)
+                {
+                    if (!TryCoord(provTable, pid, out double pLat, out double pLon, out _)) continue;
+                    sumLat += pLat; sumLon += pLon; count++;
+                }
+                if (count > 0)
+                {
+                    places.Add(new CampaignChart.ImportedPlace(area.Id, area.Id, CampaignPlaceKind.SeaArea, sumLon / count, sumLat / count));
+                    placeCoords[area.Id] = (sumLon / count, sumLat / count);
+                }
+            }
+        }
+
+        string? playerId = _sim.Nations.FirstOrDefault(n => n.IsHuman)?.Id;
+        var nations = _sim.Nations.ToDictionary(n => n.Id, n => n.DisplayName, StringComparer.Ordinal);
+        var taskForces = new List<CampaignChart.ImportedTaskForce>();
+        foreach (var tf in _sim.ImportedTaskForces)
+        {
+            if (tf.VesselIds.Count == 0) continue;
+            (double Lon, double Lat)? coord = null;
+            if (tf.OriginPort is not null && placeCoords.TryGetValue(tf.OriginPort, out var p)) coord = p;
+            else if (tf.Origin is not null && placeCoords.TryGetValue(tf.Origin, out var o)) coord = o;
+            else if (tf.Destination is not null && placeCoords.TryGetValue(tf.Destination, out var d)) coord = d;
+            if (coord is not { } c) continue;
+            string nationName = nations.GetValueOrDefault(tf.Nation, tf.Nation);
+            taskForces.Add(new CampaignChart.ImportedTaskForce(tf.Id, tf.Nation, $"{nationName} TF", c.Lon, c.Lat, tf.Nation == playerId, tf.VesselIds.Count));
+        }
+        return (places, taskForces, portsById, areasById);
+    }
+
+    private void RefreshImportedCampaignMap()
+    {
+        var (places, taskForces, portsById, areasById) = BuildImportedMapModel();
+        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        _mapPlaces.Hide();
+        _mapWaypoints.Hide();
+        _mapPatrol.Hide();
+        _mapReturn.Hide();
+        _mapCancel.Hide();
+        _mapRival.Hide();
+        _mapBlockades.Hide();
+        _importedPanel.Show();
+
+        if (_importedTaskForceCount != taskForces.Count || _importedTurn != _sim.CurrentTurn)
+        {
+            _importedTaskForceCount = taskForces.Count;
+            _importedTurn = _sim.CurrentTurn;
+            _importedPlacePicker.Clear();
+            foreach (var p in places.OrderBy(p => p.Name, StringComparer.Ordinal))
+            {
+                _importedPlacePicker.AddItem($"{(p.Kind == CampaignPlaceKind.Port ? "[Port] " : "[Sea] ")}{p.Name}");
+                _importedPlacePicker.SetItemMetadata(_importedPlacePicker.ItemCount - 1, p.Id);
+            }
+            _importedTfPicker.Clear();
+            foreach (var tf in taskForces.OrderByDescending(t => t.IsPlayer).ThenByDescending(t => t.ShipCount))
+            {
+                _importedTfPicker.AddItem($"{tf.Name} ({tf.ShipCount})");
+                _importedTfPicker.SetItemMetadata(_importedTfPicker.ItemCount - 1, tf.Id);
+            }
+            _importedOpponentPicker.Clear();
+            var warNations = _sim.Relations.Where(r => r.AtWar && player is not null && (r.NationA == player.Id || r.NationB == player.Id))
+                .Select(r => r.NationA == player!.Id ? r.NationB : r.NationA).ToHashSet(StringComparer.Ordinal);
+            foreach (var n in _sim.Nations.Where(n => !n.IsHuman && n.IsMajorPower && n.Fleet.Any(CanSailImported))
+                .OrderByDescending(n => warNations.Contains(n.Id)).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
+            {
+                int ready = n.Fleet.Count(CanSailImported);
+                _importedOpponentPicker.AddItem($"{n.DisplayName}{(warNations.Contains(n.Id) ? " [WAR]" : "")} · {ready}");
+                _importedOpponentPicker.SetItemMetadata(_importedOpponentPicker.ItemCount - 1, n.Id);
+            }
+            if (_selectedImportedTf is null && taskForces.FirstOrDefault(item => item.IsPlayer) is { Id: not null } firstTf)
+                _selectedImportedTf = firstTf.Id;
+        }
+
+        for (int i = 0; i < _importedPlacePicker.ItemCount; i++)
+            if (_importedPlacePicker.GetItemMetadata(i).AsString() == _selectedPlace) _importedPlacePicker.Select(i);
+        for (int i = 0; i < _importedTfPicker.ItemCount; i++)
+            if (_importedTfPicker.GetItemMetadata(i).AsString() == _selectedImportedTf) _importedTfPicker.Select(i);
+
+        int portCount = places.Count(p => p.Kind == CampaignPlaceKind.Port);
+        int seaCount = places.Count(p => p.Kind == CampaignPlaceKind.SeaArea);
+        _mapFleet.Text = $"Imported map · {portCount} ports · {seaCount} sea areas";
+        _mapRoute.Text = $"{taskForces.Count} task forces plotted ({taskForces.Count(t => t.IsPlayer)} yours)";
+        _mapDestination.Text = "";
+        _mapDestination.Hide();
+
+        var lines = new List<string>();
+        if (_selectedImportedTf is not null && _sim.ImportedTaskForces.FirstOrDefault(t => t.Id == _selectedImportedTf) is { } selectedTf)
+        {
+            string nationName = _sim.Nations.Find(n => n.Id == selectedTf.Nation)?.DisplayName ?? selectedTf.Nation;
+            lines.Add($"{nationName} task force · {selectedTf.VesselIds.Count} ships");
+            if (!string.IsNullOrEmpty(selectedTf.OriginPort)) lines.Add($"Port: {selectedTf.OriginPort}");
+            else if (!string.IsNullOrEmpty(selectedTf.Origin)) lines.Add($"Origin: {selectedTf.Origin}");
+            if (!string.IsNullOrEmpty(selectedTf.Destination)) lines.Add($"Destination: {selectedTf.Destination}");
+        }
+        else if (_selectedPlace is not null && places.FirstOrDefault(p => p.Id == _selectedPlace) is { Id: not null } sel)
+        {
+            lines.Add($"{sel.Name} ({sel.Kind})");
+            if (sel.OwnerId is { } oid)
+                lines.Add($"Owner: {_sim.Nations.Find(n => n.Id == oid)?.DisplayName ?? oid}");
+            if (portsById.TryGetValue(sel.Id, out var sp))
+            {
+                lines.Add($"Vessels: {sp.VesselCount} · Subs: {sp.SubmarineCount}");
+                if (sp.EffectiveCapacity is { } cap) lines.Add($"Capacity: {cap:N0}");
+            }
+            else if (areasById.TryGetValue(sel.Id, out var sa))
+            {
+                lines.Add($"Provinces: {sa.ProvinceIds.Count}");
+            }
+        }
+        _importedDetails.Text = string.Join("\n", lines);
+        _worldChart.Disabled = false;
+        _worldChart.Text = _worldChart.ButtonPressed ? "Show region" : "Show world";
+        RefreshImportedBattleButton();
+        _campaignChart.SetTerritories(Territories());
+        _campaignChart.SetImportedState(places, taskForces, _selectedPlace, _selectedImportedTf, _worldChart.ButtonPressed);
+    }
+
+    private void RefreshImportedBattleButton()
+    {
+        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        bool ready = _battle is not null && _battleRules is not null && _sim.IsAtTurnBoundary &&
+                     player is not null && player.Fleet.Any(CanSailImported) && _importedOpponentPicker.ItemCount > 0;
+        _importedBattleButton.Disabled = !ready;
+    }
+
+    private void LaunchImportedBattle()
+    {
+        if (_battle is null || _battleRules is null || !_sim.IsAtTurnBoundary) return;
+        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (player is null || _importedOpponentPicker.ItemCount == 0) return;
+        string oppId = _importedOpponentPicker.GetItemMetadata(_importedOpponentPicker.Selected).AsString();
+        var opponent = _sim.Nations.FirstOrDefault(n => n.Id == oppId);
+        if (opponent is null) return;
+
+        int cap = _importedCapPicker.GetItemMetadata(_importedCapPicker.Selected).AsInt32();
+        var selectedTf = _selectedImportedTf is not null ? _sim.ImportedTaskForces.FirstOrDefault(t => t.Id == _selectedImportedTf) : null;
+        var playerPreferred = selectedTf is not null && selectedTf.Nation == player.Id
+            ? selectedTf.VesselIds.ToHashSet(StringComparer.Ordinal) : null;
+        var oppPreferred = selectedTf is not null && selectedTf.Nation == opponent.Id
+            ? selectedTf.VesselIds.ToHashSet(StringComparer.Ordinal) : null;
+
+        List<FleetShip> PickShips(NationState nation, HashSet<string>? preferred)
+        {
+            var sailable = nation.Fleet.Where(CanSailImported)
+                .OrderByDescending(s => preferred?.Contains(s.Name) == true)
+                .ThenByDescending(s => s.Spec.Tonnage)
+                .ToList();
+            return cap > 0 ? sailable.Take(cap).ToList() : sailable;
+        }
+
+        var playerSlice = PickShips(player, playerPreferred);
+        var oppSlice = PickShips(opponent, oppPreferred);
+        if (playerSlice.Count == 0 || oppSlice.Count == 0) return;
+
+        var keepP = player.Fleet.ToList();
+        var keepO = opponent.Fleet.ToList();
+        FleetEngagement? encounter;
+        try
+        {
+            player.Fleet.Clear(); player.Fleet.AddRange(playerSlice);
+            opponent.Fleet.Clear(); opponent.Fleet.AddRange(oppSlice);
+            encounter = _sim.BeginFleetBattle(player, opponent, _battleRules, 6000f, (ulong)(_sim.CurrentTurn + 1));
+        }
+        finally
+        {
+            player.Fleet.Clear(); player.Fleet.AddRange(keepP);
+            opponent.Fleet.Clear(); opponent.Fleet.AddRange(keepO);
+        }
+        if (encounter is null) return;
+
+        _enemyNation = opponent;
+        try
+        {
+            _battle.StartFleetBattle(encounter, _fleetOutfits);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)
+        {
+            _sim.CancelUnstartedFleetBattle(encounter);
+            _battleLog.Text = $"Cannot open the tactical battle: {ex.Message}";
+            return;
+        }
+
+        int tacticalTab = _battle.GetIndex();
+        _tabs.CurrentTab = tacticalTab;
+        for (int i = 0; i < _tabs.GetTabCount(); i++)
+            if (i != tacticalTab) _tabs.SetTabDisabled(i, true);
+        RefreshAllViews();
     }
 
     private static void AddLegend(Control parent, string label, string color)

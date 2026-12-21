@@ -661,6 +661,7 @@ public sealed class BattleSimulation
             gun.LastAimRange = null;
             gun.LastSalvoHit = false;
             gun.LastAimDelta = 0f;
+            gun.NextRangingSalvoAt = 0f;
         }
     }
 
@@ -1293,6 +1294,7 @@ public sealed class BattleSimulation
             gun.Bearing = Angles.Delta(gun.Spec.RestBearing + Angles.Approach(from, to, (gun.Spec.IsMain ? 3f : 8f) * TickSeconds));
             if (ship.HoldFire || !bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
             if (!(gun.ReloadInterval > 0f && float.IsFinite(gun.ReloadInterval))) continue;
+            if (gun.AimProgress < 1f && gun.FiringSpec.Gun.AimSalvoDelay > 0f && Time < gun.NextRangingSalvoAt) continue;
             barrelsFired += Fire(ship, gun, target!, distance);
             (firedGuns ??= new List<BattleGunState>()).Add(gun);
         }
@@ -1371,6 +1373,9 @@ public sealed class BattleSimulation
         }
 
         float stepDelta = updated - old;
+        float nextRanging = old < 1f && representative.FiringSpec.Gun.AimSalvoDelay > 0f
+            ? Time + representative.FiringSpec.Gun.AimSalvoDelay
+            : 0f;
         foreach (var g in ship.Guns)
         {
             if (g.IsDestroyed || !SameAimGroup(g.Spec, representative.Spec)) continue;
@@ -1379,6 +1384,8 @@ public sealed class BattleSimulation
             g.LastSalvoHit = false;
             g.LastAimBearing = nextBearing;
             g.LastAimRange = nextRange;
+            if (old < 1f && representative.FiringSpec.Gun.AimSalvoDelay > 0f)
+                g.NextRangingSalvoAt = nextRanging;
         }
     }
 
@@ -1611,6 +1618,7 @@ public sealed class BattleSimulation
                 if (!g.IsDestroyed && SameAimGroup(g.Spec, shell.Gun))
                     g.LastSalvoHit = true;
         }
+        bool turretHit = turret is not null;
         if (turret is not null) damage = DamageGun(ship, turret, damage);
         else if (!section.IsLower && damage > 0f && result is (HitResult.Penetration or HitResult.OverPenetration))
         {
@@ -1623,8 +1631,12 @@ public sealed class BattleSimulation
         }
         DamageSections(ship, section.Index, damage);
         if (ship.Spec.TotalCrew > 0f)
-            ship.LoseCrewAt(section.Index, _rules.CrewLoss(damage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()),
+        {
+            // Gun/torpedo hits apply crew_damage_gun_torpedo_multiplier to leftover crew damage (1f39190.c).
+            float crewDamage = turretHit ? damage * _rules.Param("crew_damage_gun_torpedo_multiplier", 1.5f) : damage;
+            ship.LoseCrewAt(section.Index, _rules.CrewLoss(crewDamage, shell.Type == ShellType.HE, ship.CrewPercents, ship.Spec.TotalCrew, tonnage, _random.NextFloat()),
                 _rules.CrewStationDamageMultiplier);
+        }
         Ignite(ship, section, _rules.FireChance(result, shell.Type, damage, tonnage, ship.Spec.AntiFire, section.IsDeck));
         Flood(ship, section, _rules.FloodingChance(result, tonnage, section.Underwater, section.DamageRatio, ship.Spec.FloodingChance));
         DamageModule(ship, section, GunModuleChance(result));
@@ -1975,7 +1987,15 @@ public sealed class BattleSimulation
 
     private void Burn(BattleShip ship, BattleSection section)
     {
-        section.AddDamage(_rules.FireDamage(ship.Spec.Tonnage, ship.Spec.Survivability));
+        float fireDamage = _rules.FireDamage(ship.Spec.Tonnage, ship.Spec.Survivability);
+        section.AddDamage(fireDamage);
+        if (ship.Spec.TotalCrew > 0f)
+        {
+            float raw = _rules.FireCrewRawDamage(fireDamage, ship.Spec.Tonnage, ship.StructureRatio, _random.Range(-1f, 1.75f));
+            if (raw >= 0.01f)
+                ship.LoseCrewAt(section.Index, _rules.CrewLoss(raw, false, ship.CrewPercents, ship.Spec.TotalCrew, ship.Spec.Tonnage, _random.NextFloat()),
+                    _rules.CrewStationDamageMultiplier);
+        }
         // Deep water puts a fire out at once.
         if (Time - section.FireStart >= _rules.Param("fire_min_dur", 15f) &&
             (section.Water >= _rules.Param("water_stop_fire", 80f) || Due(section.FireStart, 10f) &&
@@ -1996,6 +2016,13 @@ public sealed class BattleSimulation
     {
         float surv = ship.Spec.Survivability;
         section.Water = MathF.Min(100f, section.Water + _rules.FloodingWater(ship.Spec.Tonnage, surv, structure));
+        if (ship.Spec.TotalCrew > 0f)
+        {
+            float raw = _rules.FloodCrewRawDamage(section.Water, ship.Spec.Tonnage, _random.Range(-1f, 1.75f));
+            if (raw >= 0.01f)
+                ship.LoseCrewAt(section.Index, _rules.CrewLoss(raw, false, ship.CrewPercents, ship.Spec.TotalCrew, ship.Spec.Tonnage, _random.NextFloat()),
+                    _rules.CrewStationDamageMultiplier);
+        }
         if (Time - section.FloodStart >= _rules.Param("flooding_min_dur", 15f) && Due(section.FloodStart, 30f) &&
             _random.Chance(_rules.Param("flooding_stop_chance", 10f) + (0.5f + 0.5f * surv) * _rules.Param("surv_flooding_stop", 10f)))
             section.Flooding = false;
@@ -2172,6 +2199,7 @@ public sealed class BattleSimulation
                 Add(g.LastSalvoHit ? 1UL : 0UL);
                 AddFloat(g.LastAimBearing ?? float.NaN);
                 AddFloat(g.LastAimRange ?? float.NaN);
+                AddFloat(g.NextRangingSalvoAt);
             }
             foreach (var t in s.Torpedoes)
             {

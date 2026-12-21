@@ -148,7 +148,12 @@ public partial class MainShell
                 throw new InvalidDataException("This vanilla save cannot be loaded as an active campaign.");
             LoadVanillaTrial(save, fullPath);
             GD.Print($"[OpenUAD] Loaded vanilla save read-only: {fullPath} (turn {_sim.CurrentTurn}, {_sim.Nations.Count} nations)");
-            if (OS.GetCmdlineUserArgs().Contains("--vanilla-battle") && _battle is not null && _battleRules is not null)
+            if (OS.GetCmdlineUserArgs().Contains("--vanilla-map"))
+            {
+                for (int i = 0; i < _tabs.GetTabCount(); i++)
+                    if (_tabs.GetChild(i).Name == "Campaign Map") { _tabs.CurrentTab = i; break; }
+            }
+            else if (OS.GetCmdlineUserArgs().Contains("--vanilla-battle") && _battle is not null && _battleRules is not null)
             {
                 static bool CanSail(FleetShip s) =>
                     !s.IsSunk && s.Condition > 0f &&
@@ -203,6 +208,11 @@ public partial class MainShell
             _fleetOutfits.Clear();
             _enemyNation = null;
             _battleLog.Text = "";
+            _selectedPlace = null;
+            _selectedImportedTf = null;
+            _importedTaskForceCount = -1;
+            _importedTurn = -1;
+            _worldChart.SetPressedNoSignal(true);
             RefreshAllViews();
             SetCampaignFileStatus($"Loaded vanilla save {Path.GetFileName(sourcePath)} (read-only) · Save creates a new {OpenUadCampaignSave.Extension}");
         }

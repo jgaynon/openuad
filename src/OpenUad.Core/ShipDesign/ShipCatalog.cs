@@ -79,6 +79,8 @@ public sealed record GunSpec(
     public float AimProgress { get; init; } = 0.05f;
     /// <summary>Multiplier for target-locked aim progress updates (&gt;= 1).</summary>
     public float LockedProgress { get; init; } = 50f;
+    /// <summary>Minimum delay between ranging salvos while aim progress is below 1, in seconds (0 disables).</summary>
+    public float AimSalvoDelay { get; init; }
     /// <summary>One column per gun mark, 1 to 5.</summary>
     public IReadOnlyList<GunMark> Marks { get; init; } = Array.Empty<GunMark>();
 
@@ -331,6 +333,7 @@ public sealed class ShipCatalog
                     DragX = ParseFloat(r.GetValueOrDefault("dragX", ""), 1f),
                     AimProgress = ParseFloat(r.GetValueOrDefault("aimProgress", ""), 0.05f),
                     LockedProgress = ParseFloat(r.GetValueOrDefault("lockedProgress", ""), 50f),
+                    AimSalvoDelay = ParseFloat(r.GetValueOrDefault("aimSalvoDelay", ""), 0f),
                     Marks = Enumerable.Range(1, 5).Select(g => new GunMark(
                         ParseFloat(r.GetValueOrDefault($"barrelW_{g}", ""), 0f),
                         ParseFloat(r.GetValueOrDefault($"firerate_{g}", ""), 0f),

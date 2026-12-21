@@ -37,11 +37,21 @@ public partial class CampaignChart : Control
     private bool _landDirty = true;
     private Rect2 _geography;
     private Rect2 _chart;
+    private IReadOnlyList<ImportedPlace> _importedPlaces = Array.Empty<ImportedPlace>();
+    private IReadOnlyList<ImportedTaskForce> _importedTaskForces = Array.Empty<ImportedTaskForce>();
+    private string? _selectedTaskForce;
 
     public event Action<string>? PlaceSelected;
+    public event Action<string>? TaskForceSelected;
 
     /// <summary>A province's position and the colour of the nation that holds it.</summary>
     public readonly record struct Territory(float Longitude, float Latitude, Color Color);
+
+    /// <summary>A port or sea area from an imported vanilla campaign save.</summary>
+    public readonly record struct ImportedPlace(string Id, string Name, CampaignPlaceKind Kind, double Longitude, double Latitude, string? OwnerId = null);
+
+    /// <summary>A task force marker from an imported vanilla campaign save.</summary>
+    public readonly record struct ImportedTaskForce(string Id, string NationId, string Name, double Longitude, double Latitude, bool IsPlayer, int ShipCount);
 
     /// <summary>Shades the land by the nearest province's holder. Redraws only when something changed.</summary>
     public void SetTerritories(IReadOnlyList<Territory> territories)
@@ -61,8 +71,11 @@ public partial class CampaignChart : Control
     public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route, bool world,
         IReadOnlySet<string>? nationsWithShips = null)
     {
-        if (!ReferenceEquals(_map, theatre?.Map) || _world != world || (!world && _selected != selected))
+        if (!ReferenceEquals(_map, theatre?.Map) || _world != world || (!world && _selected != selected) || _importedPlaces.Count > 0)
             _landDirty = true;
+        _importedPlaces = Array.Empty<ImportedPlace>();
+        _importedTaskForces = Array.Empty<ImportedTaskForce>();
+        _selectedTaskForce = null;
         _theatre = theatre;
         _map = theatre?.Map;
         _playerId = playerId;
@@ -73,12 +86,51 @@ public partial class CampaignChart : Control
         QueueRedraw();
     }
 
+    public void SetImportedState(IReadOnlyList<ImportedPlace> places, IReadOnlyList<ImportedTaskForce> taskForces,
+        string? selectedPlace, string? selectedTaskForce, bool world)
+    {
+        bool dirty = _map is not null || _world != world || _importedPlaces.Count != places.Count ||
+                     (!world && (_selected != selectedPlace || _selectedTaskForce != selectedTaskForce));
+        _map = null;
+        _theatre = null;
+        _route = null;
+        _importedPlaces = places;
+        _importedTaskForces = taskForces;
+        _selected = selectedPlace;
+        _selectedTaskForce = selectedTaskForce;
+        _world = world;
+        if (dirty) _landDirty = true;
+        QueueRedraw();
+    }
+
     public override void _GuiInput(InputEvent input)
     {
-        if (_map is null || input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click ||
+        if (input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click ||
             !_chart.HasPoint(click.Position))
             return;
         const float hitRadius = 24;
+        if (_map is null)
+        {
+            if (_importedPlaces.Count == 0 && _importedTaskForces.Count == 0) return;
+            var hitTf = _importedTaskForces.Where(tf => _chart.HasPoint(ProjectCoord(tf.Longitude, tf.Latitude)))
+                .Select(tf => (ImportedTaskForce?)tf)
+                .MinBy(tf => ProjectCoord(tf!.Value.Longitude, tf.Value.Latitude).DistanceSquaredTo(click.Position));
+            if (hitTf is { } matchedTf && ProjectCoord(matchedTf.Longitude, matchedTf.Latitude).DistanceSquaredTo(click.Position) <= 18 * 18)
+            {
+                TaskForceSelected?.Invoke(matchedTf.Id);
+                AcceptEvent();
+                return;
+            }
+            var hitPlace = _importedPlaces.Where(p => _chart.HasPoint(ProjectCoord(p.Longitude, p.Latitude)))
+                .Select(p => (ImportedPlace?)p)
+                .MinBy(p => ProjectCoord(p!.Value.Longitude, p.Value.Latitude).DistanceSquaredTo(click.Position));
+            if (hitPlace is { } matchedPlace && ProjectCoord(matchedPlace.Longitude, matchedPlace.Latitude).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
+            {
+                PlaceSelected?.Invoke(matchedPlace.Id);
+                AcceptEvent();
+            }
+            return;
+        }
         var place = _map.Places.Where(p => _chart.HasPoint(Project(p)))
             .MinBy(p => Project(p).DistanceSquaredTo(click.Position));
         if (place is not null && Project(place).DistanceSquaredTo(click.Position) <= hitRadius * hitRadius)
@@ -111,14 +163,71 @@ public partial class CampaignChart : Control
             foreach (var place in map.Places) DrawPlace(place);
             DrawFleets(map);
         }
+        else if (_importedPlaces.Count > 0 || _importedTaskForces.Count > 0)
+        {
+            DrawImportedMap();
+        }
         DrawRect(_chart, Grid, false, 1f);
+    }
+
+    private void DrawImportedMap()
+    {
+        var font = GetThemeDefaultFont();
+        bool worldScale = _world || _geography.Size.X > 90f;
+        foreach (var place in _importedPlaces)
+        {
+            var point = ProjectCoord(place.Longitude, place.Latitude);
+            if (!_chart.HasPoint(point)) continue;
+            bool selected = place.Id == _selected;
+            var color = place.Kind == CampaignPlaceKind.Port ? Port : Ink;
+            if (selected) DrawArc(point, 10, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
+            if (place.Kind == CampaignPlaceKind.Port)
+                DrawRect(new Rect2(point - new Vector2(2.5f, 2.5f), new Vector2(5, 5)), color);
+            else
+                DrawCircle(point, 3.5f, new Color(Ink, 0.7f));
+            if (selected || (!worldScale && place.Kind == CampaignPlaceKind.SeaArea))
+            {
+                const int fontSize = 13;
+                float width = font.GetStringSize(place.Name, fontSize: fontSize).X;
+                float minX = _chart.Position.X + 2;
+                float x = Math.Clamp(point.X + 8, minX, MathF.Max(minX, _chart.End.X - width - 2));
+                float minY = _chart.Position.Y + font.GetAscent(fontSize) + 2;
+                float y = Math.Clamp(point.Y - 6, minY, MathF.Max(minY, _chart.End.Y - font.GetDescent(fontSize) - 2));
+                DrawString(font, new Vector2(x, y), place.Name, fontSize: fontSize, modulate: color);
+            }
+        }
+        var grouped = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var tf in _importedTaskForces)
+        {
+            var home = ProjectCoord(tf.Longitude, tf.Latitude);
+            if (!_chart.HasPoint(home)) continue;
+            string bucket = $"{(int)(tf.Longitude * 2)}:{(int)(tf.Latitude * 2)}";
+            int index = grouped.GetValueOrDefault(bucket);
+            grouped[bucket] = index + 1;
+            var token = home + new Vector2(index % 3 * 10f, 8f + index / 3 * 10f);
+            var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
+            token = token.Clamp(inset.Position, inset.End);
+            bool selected = tf.Id == _selectedTaskForce;
+            if (selected) DrawArc(token, 9, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
+            DrawCircle(token, 5.5f, Water);
+            DrawCircle(token, 4f, tf.IsPlayer ? SelectedRoute : Rival);
+            if (selected || (!worldScale && tf.ShipCount > 0))
+            {
+                const int fontSize = 12;
+                string label = selected ? $"{tf.Name} ({tf.ShipCount})" : tf.ShipCount.ToString();
+                DrawString(font, token + new Vector2(7, 4), label, fontSize: fontSize,
+                    modulate: tf.IsPlayer ? SelectedRoute : Rival);
+            }
+        }
     }
 
     private void PrepareChart()
     {
         _landDirty = false;
         _visibleLand.Clear();
-        _geography = _world || _map is null ? new Rect2(-180, -73, 360, 157) : RegionalBounds(_map, _selected);
+        _geography = _world ? new Rect2(-180, -73, 360, 157)
+            : _map is not null ? RegionalBounds(_map, _selected)
+            : ImportedRegionalBounds();
         var available = Size - new Vector2(24, 24);
         if (available.X < 1 || available.Y < 1)
         {
@@ -203,8 +312,24 @@ public partial class CampaignChart : Control
         return bounds;
     }
 
-    private Vector2 Project(CampaignPlace place) => Project(new Vector2(
-        LongitudeNear((float)place.Longitude, _geography.GetCenter().X), (float)place.Latitude));
+    private Rect2 ImportedRegionalBounds()
+    {
+        if (_selectedTaskForce is not null && _importedTaskForces.FirstOrDefault(tf => tf.Id == _selectedTaskForce) is { Id: not null } focusTf)
+            return FocusBounds((float)focusTf.Longitude, (float)focusTf.Latitude, 44f, 28f);
+        if (_selected is not null && _importedPlaces.FirstOrDefault(p => p.Id == _selected) is { Id: not null } focusPlace)
+            return FocusBounds((float)focusPlace.Longitude, (float)focusPlace.Latitude, 44f, 28f);
+        if (_importedTaskForces.FirstOrDefault(tf => tf.IsPlayer) is { Id: not null } playerTf)
+            return FocusBounds((float)playerTf.Longitude, (float)playerTf.Latitude, 52f, 34f);
+        return new Rect2(-180, -73, 360, 157);
+    }
+
+    private static Rect2 FocusBounds(float lon, float lat, float width, float height) =>
+        new(lon - width * 0.5f, Mathf.Clamp(lat - height * 0.5f, -90, 90 - height), width, height);
+
+    private Vector2 ProjectCoord(double longitude, double latitude) => Project(new Vector2(
+        LongitudeNear((float)longitude, _geography.GetCenter().X), (float)latitude));
+
+    private Vector2 Project(CampaignPlace place) => ProjectCoord(place.Longitude, place.Latitude);
 
     private static float LongitudeNear(float longitude, float reference) =>
         reference + Mathf.Wrap(longitude - reference, -180f, 180f);
@@ -259,7 +384,7 @@ public partial class CampaignChart : Control
 
     private void DrawGrid()
     {
-        int interval = _world ? 30 : 2;
+        int interval = _world || _geography.Size.X > 90f ? 30 : 2;
         for (float x = MathF.Ceiling(_geography.Position.X / interval) * interval; x < _geography.End.X; x += interval)
             DrawLine(Project(new Vector2(x, _geography.Position.Y)), Project(new Vector2(x, _geography.End.Y)), Grid);
         for (float y = MathF.Ceiling(_geography.Position.Y / interval) * interval; y < _geography.End.Y; y += interval)

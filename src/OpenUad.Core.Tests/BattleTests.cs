@@ -561,6 +561,8 @@ internal static class BattleTests
         yield return ("BattleSimulation structure sink", TestSimStructureSink);
         yield return ("A ship is burning or flooding while any section is", TestShipStatus);
         yield return ("Gun aim groups range per caliber, double-add while locked, and decay on maneuver", TestGunAimModel);
+        yield return ("Continuous fire and flooding damage crew, and turret hits scale crew damage", TestPerTickCrewLossAndTurretMultiplier);
+        yield return ("Ranging gun groups pace salvos by aimSalvoDelay until locked", TestAimSalvoDelay);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -3780,5 +3782,85 @@ internal static class BattleTests
         shooter.Guns[1].ReloadLeft = 0f;
         sim.NextTick();
         Assert(shooter.Guns[0].AimProgress < 50000f, $"large bearing+range change decays locked progress: {shooter.Guns[0].AimProgress}");
+    }
+
+    private static void TestPerTickCrewLossAndTurretMultiplier()
+    {
+        var p = ParamValues();
+        p["hp_per_crew"] = "12";
+        p["crew_fire_damage"] = "0.59";
+        p["section_total_flood_crew_damage"] = "0.62";
+        p["crew_damage_section_shipsize_factor"] = "0.12";
+        p["crew_damage_section_flood_threshold"] = "20";
+        p["crew_damage_gun_torpedo_multiplier"] = "8";
+        var rules = new BattleRules(new ParamStore(p), Table());
+
+        // Raw damage helpers match 1fb20e0.asm gating and scaling.
+        Assert(rules.FireCrewRawDamage(5f, 30000f, 0.5f, 0f) == 0f, "non-positive burst roll deals no fire crew loss");
+        Assert(rules.FireCrewRawDamage(5f, 30000f, 0.5f, -0.5f) == 0f, "negative burst roll deals no fire crew loss");
+        Assert(rules.FireCrewRawDamage(5f, 30000f, 0.8f, 1f) > rules.FireCrewRawDamage(5f, 30000f, 0.1f, 1f),
+            "fire crew damage scales up with structure damage ratio");
+        Assert(rules.FloodCrewRawDamage(20f, 30000f, 1f) == 0f, "flooding at threshold deals no crew loss");
+        Assert(rules.FloodCrewRawDamage(20.1f, 30000f, 1f) > 0f, "flooding above threshold deals crew loss");
+        Assert(rules.FloodCrewRawDamage(80f, 30000f, -0.2f) == 0f, "negative flood burst roll deals no crew loss");
+
+        // Upkeep ticks kill crew on burning and heavily flooded ships.
+        var sim = new BattleSimulation(rules, 7ul) { AutoOrders = false };
+        var ship = sim.AddShip(SimShip("burning", 0) with { TotalCrew = 1000f }, 0f, 0f, 0f, 0f);
+        ship.Sections[15].OnFire = true;
+        ship.Sections[15].FireStart = sim.Time;
+        ship.Sections[5].Flooding = true;
+        ship.Sections[5].FloodStart = sim.Time;
+        ship.Sections[5].Water = 85f;
+        float startCrew = ship.Crew;
+        for (int i = 0; i < 20; i++) sim.Upkeep(ship);
+        Assert(ship.Crew < startCrew, $"burning and flooded upkeep ticks must reduce crew: {ship.Crew} vs {startCrew}");
+
+        // CrewLoss scales linearly with incoming damage below the cap, confirming turret multiplier path increases loss.
+        float baseLoss = rules.CrewLoss(10f, false, 1f, 1000f, 30000f, 0.5f);
+        float multLoss = rules.CrewLoss(10f * rules.Param("crew_damage_gun_torpedo_multiplier", 1.5f), false, 1f, 1000f, 30000f, 0.5f);
+        Close(multLoss, baseLoss * 8.0, 1e-4, $"turret crew damage multiplier scales crew loss 8x: {baseLoss} vs {multLoss}");
+    }
+
+    private static void TestAimSalvoDelay()
+    {
+        var p = ParamValues();
+        p["aim_close_modifier"] = "1";
+        p["aim_far_modifier"] = "1";
+        p["aim_decrease_base"] = "7.35";
+        p["aim_decrease_factor"] = "21";
+        p["aim_convertion_lock"] = "9900000";
+        p["aim_convertion_lock_to_unlocked"] = "15800";
+        var rules = new BattleRules(new ParamStore(p), Table());
+        var gun = Gun("paced", caliberInch: 12f, damageMod: 1f, hitChanceMult: 1f, k: 0.0001f, b: 1f,
+            ammo: 100, muzzleVelocity: 800f, rangeMeters: 20000f, penetration: 1f, fireRate: 60f)
+            with { AimProgress = 0.6f, LockedProgress = 50f, AimSalvoDelay = 5f };
+        var type = ShipType("bb", gunDamage: 1f, torpedoDamage: 1f);
+        var armor = new ArmorScheme(BeltInches: 10f, DeckInches: 2f);
+        var sim = new BattleSimulation(rules, 19ul) { AutoOrders = false };
+        var shooter = sim.AddShip(Battleship("a", 0, type, 30000f, armor, new[] { BattleGun("g1", gun, 0f, 0f, 180f) }), 0f, 0f, 0f, 0f);
+        var target = sim.AddShip(Battleship("b", 1, type, 30000f, armor, Array.Empty<BattleGunSpec>()), 0f, 8000f, 180f, 0f);
+        shooter.Target = target;
+
+        // Tick 1 fires the first ranging salvo (aim 0 -> 0.6) and sets NextRangingSalvoAt = Time + 5s.
+        int ammo0 = shooter.Guns[0].Ammo;
+        sim.NextTick();
+        Assert(shooter.Guns[0].Ammo < ammo0, "first ranging salvo fires immediately");
+        int ammoAfterFirst = shooter.Guns[0].Ammo;
+        Assert(shooter.Guns[0].AimProgress < 1f, $"still ranging after first salvo: {shooter.Guns[0].AimProgress}");
+
+        // Over the next 4 seconds (16 ticks at 0.25s/tick), reload (1s) elapses multiple times, but aimSalvoDelay (5s) blocks firing.
+        for (int i = 0; i < 16; i++) sim.NextTick();
+        Assert(shooter.Guns[0].Ammo == ammoAfterFirst, $"aimSalvoDelay holds second ranging salvo: {shooter.Guns[0].Ammo} vs {ammoAfterFirst}");
+
+        // Once 5s elapses, the second ranging salvo fires and pushes aim >= 1.0 (locked).
+        for (int i = 0; i < 10; i++) sim.NextTick();
+        Assert(shooter.Guns[0].Ammo < ammoAfterFirst && shooter.Guns[0].AimProgress >= 1f,
+            $"second ranging salvo fires after aimSalvoDelay and locks: ammo={shooter.Guns[0].Ammo} aim={shooter.Guns[0].AimProgress}");
+
+        // Once locked, the gun fires again at its normal reload rate (1s), ignoring aimSalvoDelay (5s).
+        int ammoAtLock = shooter.Guns[0].Ammo;
+        for (int i = 0; i < 10; i++) sim.NextTick();
+        Assert(shooter.Guns[0].Ammo < ammoAtLock, "locked gun bypasses aimSalvoDelay and fires on normal reload");
     }
 }
