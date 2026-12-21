@@ -10,6 +10,9 @@ namespace OpenUad.Client.Godot;
 public partial class MainShell
 {
     private CampaignChart _campaignChart = null!;
+    private MapMinimap _minimap = null!;
+    private VanillaWorldMap? _vanillaWorldMap;
+    private bool _vanillaWorldMapTried;
     private Button _worldChart = null!;
     private OptionButton _mapPlaces = null!;
     private OptionButton _mapWaypoints = null!;
@@ -46,6 +49,7 @@ public partial class MainShell
     {
         var frame = new Control { Name = "Campaign Map", ClipContents = true };
         _campaignChart = new CampaignChart();
+        _campaignChart.WorldMapLoader = LoadVanillaWorldMap;
         _campaignChart.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         _campaignChart.PlaceSelected += SelectMapPlace;
         _campaignChart.TaskForceSelected += SelectImportedTaskForce;
@@ -64,11 +68,24 @@ public partial class MainShell
         key.AddThemeConstantOverride("separation", 14);
         topLeft.AddChild(key);
         _worldChart = new Button { Text = "Show world", ToggleMode = true, TooltipText = "Switch between the region and the whole world." };
+        if (OS.GetCmdlineUserArgs().Contains("--world-map")) _worldChart.ButtonPressed = true;
         key.AddChild(_worldChart);
         _worldChart.Toggled += _ => RefreshCampaignMap();
         AddLegend(key, "Your fleet", "#d9b877");
         AddLegend(key, "Other fleets", "#d0624f");
         AddLegend(key, "Ports", "#c99a45");
+
+        // Top-left overview map, below the toggle and legend, with the current region framed.
+        var minimapCard = new PanelContainer();
+        minimapCard.SetAnchorsPreset(LayoutPreset.TopLeft);
+        minimapCard.OffsetLeft = 12;
+        minimapCard.OffsetTop = 60;
+        minimapCard.OffsetRight = 236;
+        minimapCard.OffsetBottom = 240;
+        frame.AddChild(minimapCard);
+        _minimap = new MapMinimap { WorldMapLoader = LoadVanillaWorldMap };
+        minimapCard.AddChild(_minimap);
+        _campaignChart.ViewChanged += geography => _minimap.SetView(geography);
 
         // Top-right: nation info card over the fleet orders card, as floating panels over the map.
         var right = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
@@ -198,6 +215,22 @@ public partial class MainShell
         logBox.AddChild(_mapLogText);
         RefreshMapLog();
         return frame;
+    }
+
+    /// <summary>Loads the vanilla world map once and shares it between the chart and the overview minimap.</summary>
+    private VanillaWorldMap? LoadVanillaWorldMap()
+    {
+        if (_vanillaWorldMapTried) return _vanillaWorldMap;
+        _vanillaWorldMapTried = true;
+        try
+        {
+            _vanillaWorldMap = VanillaWorldMap.TryLoad(_assetsReader);
+        }
+        catch (Exception ex)
+        {
+            GD.PushWarning($"[OpenUAD] Vanilla world map unavailable: {ex.Message}");
+        }
+        return _vanillaWorldMap;
     }
 
     /// <summary>Appends a dated event line to the campaign map's log card.</summary>

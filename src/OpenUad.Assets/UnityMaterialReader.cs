@@ -37,6 +37,7 @@ public enum UnityTextureFormat
     Rgba32 = 4,
     Dxt1 = 10,
     Dxt5 = 12,
+    Bc7 = 25,
 }
 
 public sealed record UnityTextureData(
@@ -48,8 +49,23 @@ public sealed record UnityTextureData(
     bool IsExternal,
     byte[] Rgba32Pixels)
 {
-    public bool IsSupportedFormat => Enum.IsDefined(typeof(UnityTextureFormat), TextureFormat);
+    public bool IsSupportedFormat =>
+        TextureFormat == (int)UnityTextureFormat.Alpha8 || TextureFormat == (int)UnityTextureFormat.Rgb24 ||
+        TextureFormat == (int)UnityTextureFormat.Rgba32 || TextureFormat == (int)UnityTextureFormat.Dxt1 ||
+        TextureFormat == (int)UnityTextureFormat.Dxt5;
 }
+
+/// <summary>One raw mip level of a Texture2D, still in its source format (for example BC7 for Godot to decompress).</summary>
+public sealed record UnityTextureMip(
+    string Name,
+    int Width,
+    int Height,
+    int TextureFormat,
+    int MipCount,
+    int MipLevel,
+    int MipWidth,
+    int MipHeight,
+    byte[] Data);
 
 /// <summary>
 /// Clean-room parsers for Unity 2020.3.11f1 <c>Material</c> (classID 21) and
@@ -248,6 +264,79 @@ public static class UnityTextureDecoder
         return new UnityTextureData(header.Name, header.Width, header.Height,
             header.TextureFormat, header.MipCount, external, rgba);
     }
+
+    /// <summary>
+    /// Reads only the requested mip level (the largest with both sides at most <paramref name="maxDimension"/>,
+    /// or mip 0 when zero) without decoding; large streamed BC7 textures never need to be loaded whole.
+    /// </summary>
+    public static UnityTextureMip ReadMip(byte[] objectBuffer, string? assetsDirectory, int maxDimension = 0)
+    {
+        var header = UnityMaterialReader.ParseTextureHeader(objectBuffer);
+        if (header.Width <= 0 || header.Height <= 0 || header.Width > 16384 || header.Height > 16384 ||
+            header.MipCount < 1 || header.TextureFormat <= 0 || header.TextureFormat > 200)
+        {
+            throw new InvalidDataException($"Invalid Texture2D '{header.Name}' dimensions or mip count.");
+        }
+
+        int chosen = -1;
+        for (int level = 0; level < header.MipCount; level++)
+        {
+            int w = MipDimension(header.Width, level), h = MipDimension(header.Height, level);
+            if (maxDimension <= 0 || Math.Max(w, h) <= maxDimension)
+            {
+                chosen = level;
+                break;
+            }
+        }
+        if (chosen < 0) chosen = header.MipCount - 1;
+        int mipWidth = MipDimension(header.Width, chosen), mipHeight = MipDimension(header.Height, chosen);
+        long offset = 0;
+        for (int level = 0; level < chosen; level++)
+            offset = checked(offset + MipSize(MipDimension(header.Width, level), MipDimension(header.Height, level), header.TextureFormat));
+        long size = MipSize(mipWidth, mipHeight, header.TextureFormat);
+
+        byte[] data = new byte[size];
+        if (!string.IsNullOrEmpty(header.StreamPath))
+        {
+            if (string.IsNullOrEmpty(assetsDirectory))
+                throw new InvalidDataException($"Texture '{header.Name}' references external stream '{header.StreamPath}'.");
+            string file = Path.Combine(assetsDirectory, Path.GetFileName(header.StreamPath));
+            if (!File.Exists(file)) throw new FileNotFoundException($"Texture stream '{file}' not found.");
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (header.StreamOffset < 0 || header.StreamSize <= 0 || header.StreamOffset > fs.Length - header.StreamSize ||
+                offset + size > header.StreamSize)
+                throw new InvalidDataException($"Texture '{header.Name}' mip stream range is outside '{file}'.");
+            fs.Seek(header.StreamOffset + offset, SeekOrigin.Begin);
+            int read = 0;
+            while (read < data.Length)
+            {
+                int n = fs.Read(data, read, data.Length - read);
+                if (n <= 0) throw new EndOfStreamException($"Unexpected EOF reading texture '{header.Name}'.");
+                read += n;
+            }
+        }
+        else
+        {
+            long start = header.DataStart + offset;
+            if (start < 0 || start + size > objectBuffer.Length)
+                throw new InvalidDataException($"Texture '{header.Name}' embedded mip data is truncated.");
+            Buffer.BlockCopy(objectBuffer, (int)start, data, 0, (int)size);
+        }
+        return new UnityTextureMip(header.Name, header.Width, header.Height, header.TextureFormat,
+            header.MipCount, chosen, mipWidth, mipHeight, data);
+    }
+
+    private static int MipDimension(int size, int level) => Math.Max(1, size >> Math.Min(level, 30));
+
+    internal static long MipSize(int width, int height, int format) => (UnityTextureFormat)format switch
+    {
+        UnityTextureFormat.Rgba32 => (long)width * height * 4,
+        UnityTextureFormat.Rgb24 => (long)width * height * 3,
+        UnityTextureFormat.Alpha8 => (long)width * height,
+        UnityTextureFormat.Dxt1 => (long)((width + 3) / 4) * ((height + 3) / 4) * 8,
+        UnityTextureFormat.Dxt5 or UnityTextureFormat.Bc7 => (long)((width + 3) / 4) * ((height + 3) / 4) * 16,
+        _ => throw new NotSupportedException($"Unity Texture2D format {format} raw mip extraction is not supported."),
+    };
 
     public static byte[] DecodePixels(byte[] source, int width, int height, int format)
     {

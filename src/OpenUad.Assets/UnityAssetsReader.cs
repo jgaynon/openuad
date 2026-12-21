@@ -148,6 +148,12 @@ public sealed class UnityAssetsReader : IDisposable
     public UnityTextureData ReadTexture(TextureEntry entry) =>
         UnityTextureDecoder.Decode(ReadObjectBytes(entry.Name, entry.AbsoluteObjectOffset, entry.ObjectSize), _assetsDirectory);
 
+    public UnityTextureMip ReadTextureMip(TextureEntry entry, int maxDimension = 0) =>
+        UnityTextureDecoder.ReadMip(ReadObjectBytes(entry.Name, entry.AbsoluteObjectOffset, entry.ObjectSize), _assetsDirectory, maxDimension);
+
+    public UnityTextureMip? TryReadTextureMip(string name, int maxDimension = 0) =>
+        _texturesByName.TryGetValue(name, out var entry) ? ReadTextureMip(entry, maxDimension) : null;
+
     public UnityMaterialData? TryReadMaterial(string name) =>
         _materialsByName.TryGetValue(name, out var entry) ? ReadMaterial(entry) : null;
 

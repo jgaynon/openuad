@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using Godot;
 using OpenUad.Core;
 
@@ -10,11 +9,9 @@ namespace OpenUad.Client.Godot;
 /// <summary>Geographic chart. Projection and viewport never affect route timing.</summary>
 public partial class CampaignChart : Control
 {
-    // A pale paper chart, as the original's campaign map: grey-green sea, muted earth-toned nations, thin dark borders.
+    // Vanilla's world_map_16k terrain is the map surface; tint territories and markers over it.
     private static readonly Color Water = new("#c3cfcb");
     private static readonly Color Grid = new("#b3c0bc");
-    private static readonly Color Land = new("#c9c2a8");
-    private static readonly Color Coast = new("#5d5a4f");
     private static readonly Color RouteColor = new("#7d8c90");
     private static readonly Color SelectedRoute = new("#1f8f80");
     private static readonly Color Port = new("#9a6a1f");
@@ -23,9 +20,18 @@ public partial class CampaignChart : Control
     private static readonly Color Border = new(0.22f, 0.2f, 0.16f, 0.6f);
     // Nation colours are toned down toward the paper so the chart reads like the original's.
     private static readonly Color Paper = new("#cfc6a8");
-    private static readonly Lazy<Vector2[][]> Coastline = new(ReadLand);
-    private readonly List<Vector2[]> _visibleLand = new();
-    private readonly List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
+    private static readonly float WorldSeamLongitude = (float)WorldMapProjection.SeamLongitude;
+    private static readonly float WorldTopLatitude = (float)WorldMapProjection.TopLatitude;
+    private static readonly float WorldBottomLatitude = (float)WorldMapProjection.BottomLatitude;
+    private static readonly float WorldMercatorTop = MercatorY(WorldTopLatitude);
+    private static readonly float WorldMercatorBottom = MercatorY(WorldBottomLatitude);
+    private const float TerritoryTintAlpha = 0.42f;
+    private IReadOnlyList<Vector2[]> _landPolygons = Array.Empty<Vector2[]>();
+    private List<Vector2[]> _visibleLand = new();
+    private List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
+    private VanillaWorldMap? _worldMap;
+    private bool _worldMapResolved;
+    private Func<VanillaWorldMap?>? _worldMapLoader;
     private IReadOnlyList<Territory> _territories = Array.Empty<Territory>();
     private CampaignMap? _map;
     private FleetTheatre? _theatre;
@@ -45,6 +51,23 @@ public partial class CampaignChart : Control
     public event Action<string>? PlaceSelected;
     public event Action<string>? TaskForceSelected;
     public event Action<string>? ProvinceSelected;
+    /// <summary>Raised after layout when the visible geographic rectangle (longitude/latitude) changes.</summary>
+    public event Action<Rect2>? ViewChanged;
+
+    /// <summary>Supplies the vanilla world map the first time the chart draws (null or unavailable falls back to a plain chart).</summary>
+    public Func<VanillaWorldMap?>? WorldMapLoader
+    {
+        get => _worldMapLoader;
+        set
+        {
+            _worldMapLoader = value;
+            _worldMapResolved = false;
+            _worldMap = null;
+            _landPolygons = Array.Empty<Vector2[]>();
+            _landDirty = true;
+            QueueRedraw();
+        }
+    }
 
     /// <summary>A province's id, display name, position and the colour of the nation that holds it.</summary>
     public readonly record struct Territory(string Id, string Name, float Longitude, float Latitude, Color Color);
@@ -71,6 +94,8 @@ public partial class CampaignChart : Control
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Stop;
+        TextureFilter = TextureFilterEnum.LinearWithMipmapsAnisotropic;
+        TextureRepeat = TextureRepeatEnum.Disabled;
         Resized += () => { _landDirty = true; QueueRedraw(); };
     }
 
@@ -191,17 +216,19 @@ public partial class CampaignChart : Control
     public override void _Draw()
     {
         DrawRect(new Rect2(Vector2.Zero, Size), Water);
+        EnsureWorldMap();
         if (_landDirty) PrepareChart();
         if (_chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
-        DrawGrid();
-        foreach (var land in _visibleLand)
-            if (land.Length >= 3) DrawColoredPolygon(land, Land);
+        if (_worldMap?.Texture is { } mapTexture)
+            DrawWorldMap(mapTexture);
+        else
+            DrawGrid();
         foreach (var (shape, color) in _visibleTerritory)
         {
-            if (shape.Length >= 3) DrawColoredPolygon(shape, color.Lerp(Paper, 0.45f));
+            if (shape.Length >= 3) DrawColoredPolygon(shape, color);
             DrawPolyline(shape.Append(shape[0]).ToArray(), Border, 0.8f, true);
         }
-        foreach (var land in _visibleLand) DrawPolyline(land.Append(land[0]).ToArray(), Coast, 1f, true);
+        DrawProvinceLabels();
         if (_selectedProvince is not null)
         {
             foreach (var t in _territories)
@@ -277,9 +304,7 @@ public partial class CampaignChart : Control
             var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
             token = token.Clamp(inset.Position, inset.End);
             bool selected = tf.Id == _selectedTaskForce;
-            if (selected) DrawArc(token, 9, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
-            DrawCircle(token, 5.5f, Water);
-            DrawCircle(token, 4f, tf.IsPlayer ? SelectedRoute : Rival);
+            DrawShipToken(token, tf.IsPlayer ? SelectedRoute : Rival, selected, 0.9f);
             if (selected || (!worldScale && tf.ShipCount > 0))
             {
                 const int fontSize = 12;
@@ -290,25 +315,81 @@ public partial class CampaignChart : Control
         }
     }
 
+    private void EnsureWorldMap()
+    {
+        if (_worldMapResolved) return;
+        _worldMapResolved = true;
+        try
+        {
+            _worldMap = _worldMapLoader?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            GD.PushWarning($"[OpenUAD] Vanilla world map unavailable: {ex.Message}");
+            _worldMap = null;
+        }
+        _landPolygons = _worldMap?.LandPolygons ?? Array.Empty<Vector2[]>();
+        if (_worldMap is not null)
+            TextureFilter = _worldMap.HasMipmaps ? TextureFilterEnum.LinearWithMipmapsAnisotropic : TextureFilterEnum.Linear;
+        _landDirty = true;
+    }
+
+    /// <summary>Draws the north-up vanilla world map cropped to the visible geography, wrapping at its seam.</summary>
+    private void DrawWorldMap(Texture2D texture)
+    {
+        float top = MercatorY(_geography.End.Y), bottom = MercatorY(_geography.Position.Y);
+        float worldSpan = WorldMercatorTop - WorldMercatorBottom;
+        if (worldSpan <= 0 || top - bottom <= 0) return;
+        float u0 = Frac((_geography.Position.X - WorldSeamLongitude) / 360f);
+        float uSpan = _geography.Size.X / 360f;
+        float v0 = Mathf.Clamp((WorldMercatorTop - top) / worldSpan, 0f, 1f);
+        float vSpan = Mathf.Min((top - bottom) / worldSpan, 1f - v0);
+        int textureWidth = texture.GetWidth(), textureHeight = texture.GetHeight();
+        float sourceX = u0 * textureWidth, sourceWidth = uSpan * textureWidth;
+        float sourceY = v0 * textureHeight, sourceHeight = vSpan * textureHeight;
+        if (sourceWidth <= 0 || sourceHeight <= 0) return;
+        if (sourceX + sourceWidth <= textureWidth + 0.5f)
+        {
+            DrawTextureRectRegion(texture, _chart, new Rect2(sourceX, sourceY, sourceWidth, sourceHeight), Colors.White);
+            return;
+        }
+        // The view crosses the map seam: draw the tail of the texture on the left and its head on the right.
+        float headWidth = textureWidth - sourceX;
+        float firstFraction = Mathf.Clamp(headWidth / sourceWidth, 0f, 1f);
+        if (firstFraction > 0)
+        {
+            var left = new Rect2(_chart.Position, new Vector2(_chart.Size.X * firstFraction, _chart.Size.Y));
+            DrawTextureRectRegion(texture, left, new Rect2(sourceX, sourceY, headWidth, sourceHeight), Colors.White);
+        }
+        if (firstFraction < 1)
+        {
+            var right = new Rect2(_chart.Position + new Vector2(_chart.Size.X * firstFraction, 0),
+                new Vector2(_chart.Size.X * (1f - firstFraction), _chart.Size.Y));
+            DrawTextureRectRegion(texture, right, new Rect2(0, sourceY, sourceWidth - headWidth, sourceHeight), Colors.White);
+        }
+    }
+
+    private static float Frac(float value) => value - MathF.Floor(value);
+
     private void PrepareChart()
     {
         _landDirty = false;
         _visibleLand.Clear();
-        _geography = _world ? new Rect2(-180, -73, 360, 157)
+        _geography = ClampToWorldLatitude(_world ? WorldBounds()
             : _map is not null ? RegionalBounds(_map, _selected)
-            : ImportedRegionalBounds();
+            : ImportedRegionalBounds());
         var available = Size - new Vector2(24, 24);
         if (available.X < 1 || available.Y < 1)
         {
             _chart = new Rect2();
             return;
         }
-        float scaleLongitude = MathF.Cos(Mathf.DegToRad(_geography.GetCenter().Y));
-        var proportion = new Vector2(_geography.Size.X * scaleLongitude, _geography.Size.Y);
+        float mercatorSpan = MathF.Max(1e-4f, (MercatorY(_geography.End.Y) - MercatorY(_geography.Position.Y)) * Mathf.RadToDeg(1f));
+        var proportion = new Vector2(_geography.Size.X, mercatorSpan);
         var size = proportion * MathF.Min(available.X / proportion.X, available.Y / proportion.Y);
         _chart = new Rect2((Size - size) * 0.5f, size);
         Vector2[] clip = { _chart.Position, new(_chart.End.X, _chart.Position.Y), _chart.End, new(_chart.Position.X, _chart.End.Y) };
-        foreach (var polygon in Coastline.Value)
+        foreach (var polygon in _landPolygons)
         {
             var bounds = Bounds(polygon);
             for (int copy = -1; copy <= 1; copy++)
@@ -321,6 +402,16 @@ public partial class CampaignChart : Control
             }
         }
         PrepareTerritory();
+        ViewChanged?.Invoke(_geography);
+    }
+
+    private static Rect2 WorldBounds() => new(WorldSeamLongitude, WorldBottomLatitude, 360f, WorldTopLatitude - WorldBottomLatitude);
+
+    private static Rect2 ClampToWorldLatitude(Rect2 bounds)
+    {
+        float height = MathF.Min(bounds.Size.Y, WorldTopLatitude - WorldBottomLatitude);
+        float bottom = Mathf.Clamp(bounds.Position.Y, WorldBottomLatitude, WorldTopLatitude - height);
+        return new Rect2(bounds.Position.X, bottom, bounds.Size.X, height);
     }
 
     /// <summary>Splits the visible land into each province's nearest-point cell, tinted by its holder.</summary>
@@ -350,7 +441,8 @@ public partial class CampaignChart : Control
             if (cells[i].Length < 3) continue;
             var cell = cells[i].Select(v => new Vector2(v.X, v.Y)).ToArray();
             var cellBounds = Bounds(cell);
-            var tint = Land.Lerp(colors[i], 0.6f);
+            var tint = colors[i].Lerp(Paper, 0.15f);
+            tint.A = TerritoryTintAlpha;
             for (int k = 0; k < _visibleLand.Count; k++)
             {
                 if (!landBounds[k].Intersects(cellBounds)) continue;
@@ -369,7 +461,7 @@ public partial class CampaignChart : Control
             selected is not null && map.FindPlace(selected) is { } focus)
             center = new Vector2((float)focus.Longitude, (float)focus.Latitude);
         return new Rect2(center.X - extent.X * 0.5f,
-            Mathf.Clamp(center.Y - extent.Y * 0.5f, -90, 90 - extent.Y), extent.X, extent.Y);
+            Mathf.Clamp(center.Y - extent.Y * 0.5f, WorldBottomLatitude, WorldTopLatitude - extent.Y), extent.X, extent.Y);
     }
 
     private static Rect2 Bounds(IEnumerable<Vector2> coordinates)
@@ -389,11 +481,11 @@ public partial class CampaignChart : Control
             return FocusBounds((float)focusPlace.Longitude, (float)focusPlace.Latitude, 44f, 28f);
         if (_importedTaskForces.FirstOrDefault(tf => tf.IsPlayer) is { Id: not null } playerTf)
             return FocusBounds((float)playerTf.Longitude, (float)playerTf.Latitude, 52f, 34f);
-        return new Rect2(-180, -73, 360, 157);
+        return WorldBounds();
     }
 
     private static Rect2 FocusBounds(float lon, float lat, float width, float height) =>
-        new(lon - width * 0.5f, Mathf.Clamp(lat - height * 0.5f, -90, 90 - height), width, height);
+        new(lon - width * 0.5f, Mathf.Clamp(lat - height * 0.5f, WorldBottomLatitude, WorldTopLatitude - height), width, height);
 
     private Vector2 ProjectCoord(double longitude, double latitude) => Project(new Vector2(
         LongitudeNear((float)longitude, _geography.GetCenter().X), (float)latitude));
@@ -403,8 +495,16 @@ public partial class CampaignChart : Control
     private static float LongitudeNear(float longitude, float reference) =>
         reference + Mathf.Wrap(longitude - reference, -180f, 180f);
 
-    private Vector2 Project(Vector2 point) => _chart.Position + _chart.Size * new Vector2(
-        (point.X - _geography.Position.X) / _geography.Size.X, (_geography.End.Y - point.Y) / _geography.Size.Y);
+    private Vector2 Project(Vector2 point)
+    {
+        float mercatorTop = MercatorY(_geography.End.Y), mercatorBottom = MercatorY(_geography.Position.Y);
+        float mercatorSpan = MathF.Max(1e-5f, mercatorTop - mercatorBottom);
+        float x = (point.X - _geography.Position.X) / _geography.Size.X;
+        float y = (mercatorTop - MercatorY(point.Y)) / mercatorSpan;
+        return _chart.Position + new Vector2(x * _chart.Size.X, y * _chart.Size.Y);
+    }
+
+    private static float MercatorY(float latitude) => (float)WorldMapProjection.MercatorY(latitude);
 
     private Vector2[] ProjectPassage(CampaignMap map, SeaPassage passage)
     {
@@ -517,27 +617,47 @@ public partial class CampaignChart : Control
             var token = home + new Vector2(1 + index * 15, 13);
             var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
             token = token.Clamp(inset.Position, inset.End);
-            DrawCircle(token, 7, Water);
-            DrawCircle(token, 5, station.NationId == _playerId ? SelectedRoute : Rival);
+            DrawShipToken(token, station.NationId == _playerId ? SelectedRoute : Rival, false, 0.9f);
         }
     }
 
-    private static Vector2[][] ReadLand()
+    /// <summary>A small cream ship silhouette with an owner stripe, like the original's task-force tokens.</summary>
+    private void DrawShipToken(Vector2 center, Color owner, bool selected, float scale = 1f)
     {
-        using var stream = typeof(CampaignChart).Assembly.GetManifestResourceStream("OpenUad.NaturalEarth.Land")!;
-        using var document = JsonDocument.Parse(stream);
-        var land = new List<Vector2[]>();
-        foreach (var feature in document.RootElement.GetProperty("features").EnumerateArray())
-        {
-            var geometry = feature.GetProperty("geometry");
-            var coordinates = geometry.GetProperty("coordinates");
-            if (geometry.GetProperty("type").GetString() == "Polygon") land.Add(OuterRing(coordinates));
-            else
-                foreach (var polygon in coordinates.EnumerateArray()) land.Add(OuterRing(polygon));
-        }
-        return land.ToArray();
+        if (selected) DrawArc(center, 11 * scale, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
+        Vector2 P(float x, float y) => center + new Vector2(x, y) * scale;
+        var hull = new[] { P(-8, 1), P(-4, 4), P(4.5f, 4), P(8.5f, 1), P(4.5f, -1.5f), P(-4, -1.5f) };
+        DrawColoredPolygon(hull, new Color("#f3eee1"));
+        DrawPolyline(hull.Append(hull[0]).ToArray(), new Color("#24251f"), 1.1f, true);
+        DrawRect(new Rect2(P(-2.5f, -4f), new Vector2(5, 3) * scale), new Color("#ddd6c4"));
+        DrawRect(new Rect2(P(-2.5f, -4f), new Vector2(5, 3) * scale), new Color("#24251f"), false, 0.8f);
+        DrawRect(new Rect2(P(-8f, -2.6f), new Vector2(3.4f, 2.6f) * scale), owner);
     }
 
-    private static Vector2[] OuterRing(JsonElement polygon) =>
-        polygon[0].EnumerateArray().Select(p => new Vector2(p[0].GetSingle(), p[1].GetSingle())).ToArray();
+    /// <summary>Faint province names on regional views, skipped where they would overlap.</summary>
+    private void DrawProvinceLabels()
+    {
+        if (_world || _territories.Count == 0 || _geography.Size.X > 120f) return;
+        const int fontSize = 11;
+        var font = GetThemeDefaultFont();
+        var occupied = new List<Rect2>();
+        var color = new Color(Ink, 0.48f);
+        foreach (var territory in _territories)
+        {
+            float longitude = LongitudeNear(territory.Longitude, _geography.GetCenter().X);
+            var point = Project(new Vector2(longitude, territory.Latitude));
+            if (!_chart.HasPoint(point)) continue;
+            string name = territory.Name;
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var size = font.GetStringSize(name, fontSize: fontSize);
+            var at = new Vector2(point.X - size.X * 0.5f, point.Y - size.Y * 0.5f);
+            var label = new Rect2(at, size);
+            if (!_chart.Encloses(label)) continue;
+            var padded = label.Grow(3f);
+            if (occupied.Any(other => other.Intersects(padded))) continue;
+            occupied.Add(padded);
+            DrawString(font, at + new Vector2(0, font.GetAscent(fontSize)), name, fontSize: fontSize, modulate: color);
+        }
+    }
+
 }

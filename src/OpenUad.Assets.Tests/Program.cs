@@ -16,6 +16,8 @@ internal static class Program
     private static int Main()
     {
         Run("Unity Material and Texture2D parsers decode synthetic and real painted hull assets", TestMaterialTextureImport);
+        Run("UnityTextureDecoder extracts the requested BC7 mip without decoding the full texture", TestRawMipExtraction);
+        Run("UnityAssetsReader extracts vanilla world_map_16k BC7 mip from local resources.assets if present", TestVanillaWorldMapMipIfPresent);
         Run("Deck component discovery and lazy decoding", TestDeckComponents);
         Run("DeckComponentCatalog decodes real UAD superstructures, funnels and turrets from local resources.assets if present", TestRealDeckComponentsIfPresent);
         Run("DeckTurretAssembler combines Hood gun house and twin barrels from local resources.assets if present", TestDeckTurretAssembler);
@@ -111,6 +113,70 @@ internal static class Program
         var mesh = reader.ReadMesh(stern!).ToGodotSpace();
         Assert(mesh.Uvs is not null && mesh.Uvs.Length == mesh.Vertices.Length, "Hood stern mesh UV0 missing");
         Assert(mesh.Uvs!.Any(u => u.X != 0f || u.Y != 0f), "Hood stern UVs all zero");
+    }
+
+    private static void TestRawMipExtraction()
+    {
+        // 64x32 BC7 with four mips: 2048, 512, 128 and 32 bytes.
+        int[] sizes = [2048, 512, 128, 32];
+        byte[] data = new byte[sizes.Sum()];
+        int at = 0;
+        for (int level = 0; level < sizes.Length; level++)
+        {
+            Array.Fill(data, (byte)(0x20 + level), at, sizes[level]);
+            at += sizes[level];
+        }
+        byte[] obj = SyntheticEmbeddedTexture("WorldMapTest", 64, 32, 25, 4, data);
+
+        var mip0 = UnityTextureDecoder.ReadMip(obj, null);
+        Assert(mip0 is { MipLevel: 0, MipWidth: 64, MipHeight: 32 } && mip0.Data.Length == 2048 && mip0.Data[0] == 0x20,
+            "mip 0 extraction");
+        var mip2 = UnityTextureDecoder.ReadMip(obj, null, 16);
+        Assert(mip2 is { MipLevel: 2, MipWidth: 16, MipHeight: 8 } && mip2.Width == 64 && mip2.Height == 32 &&
+            mip2.MipCount == 4 && mip2.TextureFormat == 25, "mip for max 16");
+        Assert(mip2.Data.Length == 128 && mip2.Data[0] == 0x22 && mip2.Data[^1] == 0x22, "mip 2 byte range");
+        var mip3 = UnityTextureDecoder.ReadMip(obj, null, 8);
+        Assert(mip3 is { MipLevel: 3, MipWidth: 8, MipHeight: 4 } && mip3.Data.Length == 32 && mip3.Data[0] == 0x23,
+            "smallest mip for max 8");
+        Console.WriteLine("Raw BC7 mip extraction matched mip offsets and dimensions");
+    }
+
+    private static byte[] SyntheticEmbeddedTexture(string name, int width, int height, int format, int mipCount, byte[] data)
+    {
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
+        void Str(string s)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(s);
+            bw.Write(b.Length); bw.Write(b);
+            while ((ms.Position & 3) != 0) bw.Write((byte)0);
+        }
+        Str(name);
+        bw.Write(0); bw.Write((byte)0); bw.Write((byte)0);
+        while ((ms.Position & 3) != 0) bw.Write((byte)0);
+        bw.Write(width); bw.Write(height); bw.Write(data.Length); bw.Write(0); bw.Write(format); bw.Write(mipCount);
+        for (int i = 0; i < 14; i++) bw.Write(0);
+        bw.Write(0L); bw.Write((uint)data.Length);
+        Str("");
+        bw.Write(data);
+        return ms.ToArray();
+    }
+
+    private static void TestVanillaWorldMapMipIfPresent()
+    {
+        string? resPath = Environment.GetEnvironmentVariable("OPENUAD_UAD_RESOURCES");
+        if (string.IsNullOrEmpty(resPath))
+            resPath = Path.Combine(UadInstallLocator.DefaultSteamPath, "Ultimate Admiral Dreadnoughts_Data", "resources.assets");
+        if (!File.Exists(resPath)) return;
+        using var reader = UnityAssetsReader.Open(resPath);
+        Assert(reader.TryGetTexture("world_map_16k", out var entry), "world_map_16k texture missing from resources.assets");
+        var mip = reader.ReadTextureMip(entry, 4096);
+        Assert(mip.Width == 16384 && mip.Height == 16384 && mip.TextureFormat == 25 && mip.MipCount == 15,
+            $"unexpected world_map_16k header: {mip.Width}x{mip.Height} fmt={mip.TextureFormat} mips={mip.MipCount}");
+        Assert(mip.MipLevel == 2 && mip.MipWidth == 4096 && mip.MipHeight == 4096 && mip.Data.Length == 4096 * 4096,
+            $"unexpected world_map_16k 4k mip: level={mip.MipLevel} {mip.MipWidth}x{mip.MipHeight} bytes={mip.Data.Length}");
+        Assert(mip.Data.Distinct().Take(64).Count() > 8, "world_map_16k mip data looks uniform");
+        Console.WriteLine($"world_map_16k mip {mip.MipLevel}: {mip.MipWidth}x{mip.MipHeight} fmt={mip.TextureFormat}, {mip.Data.Length} bytes");
     }
 
     private static void TestDeckComponents()

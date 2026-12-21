@@ -8,7 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="maps/ne_110m_land.json" LogicalName="OpenUad.NaturalEarth.Land" />
     <ProjectReference Include="..\OpenUad.Core\OpenUad.Core.csproj" />
     <ProjectReference Include="..\OpenUad.Data\OpenUad.Data.csproj" />
     <ProjectReference Include="..\OpenUad.Assets\OpenUad.Assets.csproj" />
