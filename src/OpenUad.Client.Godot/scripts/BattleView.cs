@@ -511,7 +511,10 @@ public sealed partial class BattleView : HSplitContainer
         try
         {
             for (int i = 0; i < encounter.Fleet.Count; i++)
-                AddVisual(sim.Ships[i], outfits[encounter.Fleet[i].Spec]);
+            {
+                outfits.TryGetValue(encounter.Fleet[i].Spec, out var outfit);
+                AddVisual(sim.Ships[i], outfit);
+            }
         }
         catch
         {
@@ -617,37 +620,59 @@ public sealed partial class BattleView : HSplitContainer
         AddVisual(ship, outfit);
     }
 
-    private void AddVisual(BattleShip ship, OutfittedShip outfit)
+    private void AddVisual(BattleShip ship, OutfittedShip? outfit)
     {
-        var node = _renderer.Build(outfit, out var fittings);
-        _world.AddChild(node);
+        float beam = ship.Spec.Beam;
+        Node3D node;
+        Node3D[] smoke;
+        Node3D[] gunNodes;
+        (Node3D, Transform3D)[][] barrels;
+        float hullMinZ, hullMaxZ, deckY;
+
+        if (outfit is not null)
+        {
+            node = _renderer.Build(outfit, out var fittings);
+            _world.AddChild(node);
+            var nodes = fittings.ToDictionary(f => f.Fitting, f => f.Node, ReferenceEqualityComparer.Instance as IEqualityComparer<ShipFitting>);
+            hullMinZ = outfit.HullModel.Min.Z;
+            hullMaxZ = outfit.HullModel.Max.Z;
+            deckY = outfit.HullModel.Max.Y;
+            smoke = fittings.Where(f => f.Fitting.Role == FittingRole.Funnel).Select(f =>
+            {
+                var (min, max) = (f.Fitting.Model.Min, f.Fitting.Model.Max);
+                var puff = ShipEffects.FunnelSmoke(MathF.Max(2f, MathF.Min(max.X - min.X, max.Z - min.Z) * 0.8f));
+                puff.Position = new Vector3(-(min.X + max.X) * 0.5f, max.Y, (min.Z + max.Z) * 0.5f);
+                f.Node.AddChild(puff);
+                return (Node3D)puff;
+            }).ToArray();
+            gunNodes = OutfittedDesign.Guns(outfit, _catalog).Select(g => nodes[g.Fitting]).ToArray();
+            barrels = gunNodes.Select(g => g.FindChildren("*", nameof(MeshInstance3D), true, false).OfType<MeshInstance3D>()
+                .Where(m => m.HasMeta(ShipRenderer.PieceMeta) && m.GetMeta(ShipRenderer.PieceMeta).AsString().Contains("barrel", StringComparison.OrdinalIgnoreCase))
+                .Select(m => ((Node3D)m, m.Transform)).ToArray()).ToArray();
+        }
+        else
+        {
+            (node, smoke, gunNodes, hullMinZ, hullMaxZ, deckY) = BuildFallbackShip(ship);
+            _world.AddChild(node);
+            barrels = gunNodes.Select(_ => Array.Empty<(Node3D, Transform3D)>()).ToArray();
+        }
+
         // Measured before the effects are added, so only the ship's own meshes shape the damage panel's outline.
         var profile = ShipProfile.Measure(node);
-        var nodes = fittings.ToDictionary(f => f.Fitting, f => f.Node, ReferenceEqualityComparer.Instance as IEqualityComparer<ShipFitting>);
-        float beam = ship.Spec.Beam;
         // Applied before the effects are added, so only the ship's own meshes carry soot.
         var scorch = ShipEffects.Scorch(Enumerable.Range(0, 10).Select(i => ship.Sections[i].CenterZ).ToArray());
         ShipEffects.Overlay(node, scorch);
         var fires = Enumerable.Range(0, 10).Select(i =>
         {
             var fire = ShipEffects.Fire(beam * 0.5f);
-            fire.Position = new Vector3(0f, outfit.HullModel.Max.Y, ship.Sections[i].CenterZ);
+            fire.Position = new Vector3(0f, deckY, ship.Sections[i].CenterZ);
             node.AddChild(fire);
             ShipEffects.SetEmitting(fire, false);
             return fire;
         }).ToArray();
-        // Smoke rises from the top of every funnel.
-        var smoke = fittings.Where(f => f.Fitting.Role == FittingRole.Funnel).Select(f =>
-        {
-            var (min, max) = (f.Fitting.Model.Min, f.Fitting.Model.Max);
-            var puff = ShipEffects.FunnelSmoke(MathF.Max(2f, MathF.Min(max.X - min.X, max.Z - min.Z) * 0.8f));
-            puff.Position = new Vector3(-(min.X + max.X) * 0.5f, max.Y, (min.Z + max.Z) * 0.5f);
-            f.Node.AddChild(puff);
-            return (Node3D)puff;
-        }).ToArray();
         // A smoke screen pours from the stern while the ship lays it.
         var screenSmoke = ShipEffects.SmokeScreen(beam);
-        screenSmoke.Position = new Vector3(0f, 4f, outfit.HullModel.Min.Z + 5f);
+        screenSmoke.Position = new Vector3(0f, 4f, hullMinZ + 5f);
         node.AddChild(screenSmoke);
         ShipEffects.SetEmitting(screenSmoke, false);
         // The wake lies on the sea rather than following the hull's trim and list, so it is placed in the world each frame.
@@ -702,14 +727,83 @@ public sealed partial class BattleView : HSplitContainer
         var torpedoRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.5f, 1f, 0.75f, 0.5f) : new Color(1f, 0.8f, 0.4f, 0.5f));
         _world.AddChild(gunRing);
         _world.AddChild(torpedoRing);
-        var gunNodes = OutfittedDesign.Guns(outfit, _catalog).Select(g => nodes[g.Fitting]).ToArray();
-        var barrels = gunNodes.Select(g => g.FindChildren("*", nameof(MeshInstance3D), true, false).OfType<MeshInstance3D>()
-            .Where(m => m.HasMeta(ShipRenderer.PieceMeta) && m.GetMeta(ShipRenderer.PieceMeta).AsString().Contains("barrel", StringComparison.OrdinalIgnoreCase))
-            .Select(m => ((Node3D)m, m.Transform)).ToArray()).ToArray();
-        var visual = new ShipVisual { Barrels = barrels, Elevation = new float[gunNodes.Length], WantedElevation = new float[gunNodes.Length], FiredAt = Enumerable.Repeat(float.NegativeInfinity, gunNodes.Length).ToArray(), RecoilMeters = new float[gunNodes.Length], Recoiling = new bool[gunNodes.Length], GunRing = gunRing, TorpedoRing = torpedoRing, Ship = ship, Node = node, Guns = gunNodes, Fires = fires, Burning = new bool[fires.Length], Scorch = scorch, ScorchLevels = new float[10], GunWrecked = new bool[ship.Guns.Count], Smoke = smoke, ScreenSmoke = screenSmoke, Wake = wake, Profile = profile, SternZ = outfit.HullModel.Min.Z + 2f, BowWave = bowWave, BowZ = outfit.HullModel.Max.Z - beam * 0.4f, Label = label };
+        var visual = new ShipVisual { Barrels = barrels, Elevation = new float[gunNodes.Length], WantedElevation = new float[gunNodes.Length], FiredAt = Enumerable.Repeat(float.NegativeInfinity, gunNodes.Length).ToArray(), RecoilMeters = new float[gunNodes.Length], Recoiling = new bool[gunNodes.Length], GunRing = gunRing, TorpedoRing = torpedoRing, Ship = ship, Node = node, Guns = gunNodes, Fires = fires, Burning = new bool[fires.Length], Scorch = scorch, ScorchLevels = new float[10], GunWrecked = new bool[ship.Guns.Count], Smoke = smoke, ScreenSmoke = screenSmoke, Wake = wake, Profile = profile, SternZ = hullMinZ + 2f, BowWave = bowWave, BowZ = hullMaxZ - beam * 0.4f, Label = label };
         visual.FromPosition = visual.ToPosition = Place(ship.X, 0f, ship.Z);
         visual.FromHeading = visual.ToHeading = ship.Heading;
         _ships.Add(visual);
+    }
+
+    /// <summary>Procedural stand-in hull for imported vanilla or headless AI-built ships that carry no prefab outfit.</summary>
+    private static (Node3D Root, Node3D[] Smoke, Node3D[] Guns, float MinZ, float MaxZ, float DeckY) BuildFallbackShip(BattleShip ship)
+    {
+        float length = MathF.Max(30f, ship.Spec.Length);
+        float beam = MathF.Max(6f, ship.Spec.Beam);
+        float freeboard = MathF.Max(3.5f, beam * 0.25f);
+        float draft = MathF.Max(2.5f, beam * 0.2f);
+        var root = new Node3D { Name = ship.Spec.Name };
+        var hullMat = new StandardMaterial3D { AlbedoColor = ship.Spec.Side == 0 ? new Color(0.46f, 0.50f, 0.54f) : new Color(0.38f, 0.40f, 0.44f), Roughness = 0.7f };
+        var upperMat = new StandardMaterial3D { AlbedoColor = ship.Spec.Side == 0 ? new Color(0.55f, 0.58f, 0.61f) : new Color(0.46f, 0.48f, 0.51f), Roughness = 0.75f };
+
+        // Main hull block plus tapered bow/stern wedges.
+        float midLen = length * 0.65f;
+        float endLen = (length - midLen) * 0.5f;
+        root.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(beam, freeboard + draft, midLen) },
+            Position = new Vector3(0f, (freeboard - draft) * 0.5f, 0f),
+            MaterialOverride = hullMat,
+        });
+        root.AddChild(new MeshInstance3D
+        {
+            Mesh = new PrismMesh { Size = new Vector3(beam, endLen, freeboard + draft) },
+            Position = new Vector3(0f, (freeboard - draft) * 0.5f, midLen * 0.5f + endLen * 0.5f),
+            Rotation = new Vector3(MathF.PI * 0.5f, 0f, 0f),
+            MaterialOverride = hullMat,
+        });
+        root.AddChild(new MeshInstance3D
+        {
+            Mesh = new PrismMesh { Size = new Vector3(beam, endLen, freeboard + draft) },
+            Position = new Vector3(0f, (freeboard - draft) * 0.5f, -(midLen * 0.5f + endLen * 0.5f)),
+            Rotation = new Vector3(-MathF.PI * 0.5f, 0f, 0f),
+            MaterialOverride = hullMat,
+        });
+        // Superstructure / bridge block.
+        float towerH = MathF.Max(4f, beam * 0.45f);
+        root.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(beam * 0.55f, towerH, length * 0.14f) },
+            Position = new Vector3(0f, freeboard + towerH * 0.5f, length * 0.12f),
+            MaterialOverride = upperMat,
+        });
+        // Funnel with smoke emitter.
+        float funnelR = MathF.Max(1.0f, beam * 0.14f);
+        float funnelH = MathF.Max(5f, towerH * 1.15f);
+        var funnel = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = funnelR, BottomRadius = funnelR * 1.05f, Height = funnelH },
+            Position = new Vector3(0f, freeboard + funnelH * 0.5f, -length * 0.02f),
+            MaterialOverride = upperMat,
+        };
+        root.AddChild(funnel);
+        var puff = ShipEffects.FunnelSmoke(MathF.Max(2f, funnelR * 1.8f));
+        puff.Position = new Vector3(0f, funnelH * 0.5f, 0f);
+        funnel.AddChild(puff);
+
+        var gunNodes = new Node3D[ship.Guns.Count];
+        for (int i = 0; i < ship.Guns.Count; i++)
+        {
+            var g = ship.Guns[i].Spec;
+            float turretSize = MathF.Max(1.2f, MathF.Min(beam * 0.4f, g.Gun.CaliberInch * 0.45f));
+            var gunRoot = new Node3D { Position = Place(g.X, freeboard + turretSize * 0.35f, g.Z) };
+            gunRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(turretSize, turretSize * 0.65f, turretSize * 1.2f) },
+                MaterialOverride = upperMat,
+            });
+            root.AddChild(gunRoot);
+            gunNodes[i] = gunRoot;
+        }
+        return (root, new Node3D[] { puff }, gunNodes, -length * 0.5f, length * 0.5f, freeboard);
     }
 
     private static Vector3 Place(float x, float y, float z) => new(-x, y, z);
