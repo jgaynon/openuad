@@ -76,6 +76,11 @@ public partial class MainShell : Control
     private readonly HashSet<string> _selectedComponents = new(StringComparer.Ordinal);
     private RichTextLabel _designCrewText = null!;
     private int _selectedComponentTypeIndex = -1;
+    private Button _undoButton = null!, _redoButton = null!;
+    private readonly List<DesignerState> _undoStack = new(), _redoStack = new();
+    private DesignerState _lastDesignerState = new(0, 0f, 0f, 0f, 0, 0, 0, true, -1);
+    private sealed record DesignerState(int HullIndex, float Displacement, float Speed, float Belt, int Range, int Bulkheads,
+        int Quarters, bool Fittings, int ComponentType);
     private static readonly string[] LevelNames = { "Very Low", "Low", "Medium", "High", "Very High" };
     private static readonly string[] QuarterNames = { "Cramped", "Standard", "Spacious" };
     private Node3D _shipRoot = null!;
@@ -104,12 +109,61 @@ public partial class MainShell : Control
         ParseCliArgs();
         ScreenFade.Enabled = string.IsNullOrEmpty(_screenshotPath);
         _autoSaveEnabled = OS.GetCmdlineUserArgs().Length == 0;
+        BuildLoadingOverlay();
+        CallDeferred(nameof(BeginStartup));
+    }
+
+    private Control? _loadingOverlay;
+    private Label? _loadingStatus;
+
+    private void BuildLoadingOverlay()
+    {
+        var overlay = new ColorRect { Color = UiTheme.Background, ZIndex = 100, MouseFilter = MouseFilterEnum.Stop };
+        overlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        AddChild(overlay);
+        var center = new CenterContainer();
+        center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        overlay.AddChild(center);
+        var box = new VBoxContainer { CustomMinimumSize = new Vector2(460, 0) };
+        box.AddThemeConstantOverride("separation", 10);
+        center.AddChild(box);
+        var title = Ui.Label("OpenUAD", 46, UiTheme.Accent);
+        title.HorizontalAlignment = HorizontalAlignment.Center;
+        box.AddChild(title);
+        var subtitle = Ui.Label("Ultimate Admiral: Dreadnoughts, reimplemented", 16, UiTheme.TextSecondary);
+        subtitle.HorizontalAlignment = HorizontalAlignment.Center;
+        box.AddChild(subtitle);
+        var rule = new ColorRect { Color = UiTheme.Border, CustomMinimumSize = new Vector2(0, 1) };
+        box.AddChild(rule);
+        _loadingStatus = Ui.Label("Loading game data and vanilla map…", 15, UiTheme.TextPrimary);
+        _loadingStatus.HorizontalAlignment = HorizontalAlignment.Center;
+        box.AddChild(_loadingStatus);
+        var hint = Ui.Label("Reading your local install read-only. No game assets are copied.", 12, UiTheme.TextSecondary);
+        hint.HorizontalAlignment = HorizontalAlignment.Center;
+        box.AddChild(hint);
+        _loadingOverlay = overlay;
+    }
+
+    private async void BeginStartup()
+    {
+        // Let the loading screen paint before the heavy table/asset/map work starts.
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        if (_loadingStatus is not null) _loadingStatus.Text = "Loading game data…";
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         BootstrapSimulation();
+        if (_loadingStatus is not null) _loadingStatus.Text = "Building interface…";
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         BuildUi();
+        if (_loadingStatus is not null) _loadingStatus.Text = "Loading vanilla map…";
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        LoadVanillaWorldMap();
+        if (_loadingStatus is not null) _loadingStatus.Text = "Preparing shipyard…";
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         Rebuild3DShipPreview();
         SuggestDesign();
         RefreshAllViews();
-        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — Campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? "—"}, turn {_sim.CurrentTurn}.");
+        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} - Campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? "-"}, turn {_sim.CurrentTurn}.");
 
         if (!string.IsNullOrEmpty(_screenshotPath))
         {
@@ -140,6 +194,11 @@ public partial class MainShell : Control
                 ShowLoadGameScreen();
             else
                 BuildMainMenu();
+        }
+        if (_loadingOverlay is not null)
+        {
+            _loadingOverlay.QueueFree();
+            _loadingOverlay = null;
         }
     }
 
@@ -958,7 +1017,7 @@ public partial class MainShell : Control
         controls.AddThemeConstantOverride("separation", 3);
 
         controls.AddChild(new Label { Text = "Hull" });
-        _hullMeshSelector = new OptionButton { FitToLongestItem = false, ClipText = true };
+        _hullMeshSelector = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Choose the hull to build from." };
         _hullMeshSelector.AddItem("(Demo hull without game assets)");
         foreach (var hull in _hulls)
             _hullMeshSelector.AddItem($"{hull.Params.ShipType.ToUpperInvariant()}  {hull.DisplayName}  [{hull.Name}]");
@@ -971,12 +1030,12 @@ public partial class MainShell : Control
 
         _hullInfoLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.WordSmart };
         controls.AddChild(_hullInfoLabel);
-        _fittingsToggle = new CheckButton { Text = "Superstructure and guns", ButtonPressed = !OS.GetCmdlineUserArgs().Contains("--bare-hull") };
-        _fittingsToggle.Toggled += _ => Rebuild3DShipPreview();
+        _fittingsToggle = new CheckButton { Text = "Superstructure and guns", ButtonPressed = !OS.GetCmdlineUserArgs().Contains("--bare-hull"), TooltipText = "Show or hide superstructure and gun preview." };
+        _fittingsToggle.Toggled += _ => { Rebuild3DShipPreview(); CommitDesignerState(); };
         controls.AddChild(_fittingsToggle);
 
         controls.AddChild(new Label { Text = "Target Displacement (tons)" });
-        _displacementSlider = new HSlider { MinValue = 10000, MaxValue = 28000, Step = 250, Value = 18000 };
+        _displacementSlider = new HSlider { MinValue = 10000, MaxValue = 28000, Step = 250, Value = 18000, TooltipText = "Target displacement in tons; midsections are added or removed to fit." };
         _displacementSlider.ValueChanged += _ =>
         {
             // The game adds or removes midsections as tonnage changes, so only rebuild when that count changes.
@@ -984,26 +1043,28 @@ public partial class MainShell : Control
                     != ShipModelBuilder.MiddleSectionCount(h, _ship.Tonnage)))
                 Rebuild3DShipPreview();
             RefreshDesignerStats();
+            CommitDesignerState();
         };
         controls.AddChild(_displacementSlider);
 
         controls.AddChild(new Label { Text = "Design Speed (knots)" });
-        _speedSlider = new HSlider { MinValue = 10, MaxValue = 45, Step = 0.5, Value = 21 };
-        _speedSlider.ValueChanged += _ => RefreshDesignerStats();
+        _speedSlider = new HSlider { MinValue = 10, MaxValue = 45, Step = 0.5, Value = 21, TooltipText = "Design speed in knots; sets required engine power and weight." };
+        _speedSlider.ValueChanged += _ => { RefreshDesignerStats(); CommitDesignerState(); };
         controls.AddChild(_speedSlider);
 
         controls.AddChild(new Label { Text = "Main Belt Armor (inches)" });
-        _beltSlider = new HSlider { MinValue = 0, MaxValue = 18, Step = 0.25, Value = 11 };
-        _beltSlider.ValueChanged += _ => RefreshDesignerStats();
+        _beltSlider = new HSlider { MinValue = 0, MaxValue = 18, Step = 0.25, Value = 11, TooltipText = "Main belt thickness in inches; drives armour weight and cost." };
+        _beltSlider.ValueChanged += _ => { RefreshDesignerStats(); CommitDesignerState(); };
         controls.AddChild(_beltSlider);
 
         // The game's characteristics: operating range, bulkheads and crew quarters, each a named step.
         HSlider Step(VBoxContainer parent, string title, string[] names, int start)
         {
             var label = new Label();
-            var slider = new HSlider { MinValue = 0, MaxValue = names.Length - 1, Step = 1, Value = start, TickCount = names.Length, TicksOnBorders = true };
+            var slider = new HSlider { MinValue = 0, MaxValue = names.Length - 1, Step = 1, Value = start, TickCount = names.Length, TicksOnBorders = true,
+                TooltipText = $"Choose {title.ToLowerInvariant()}: {string.Join(", ", names)}." };
             void Show() => label.Text = $"{title}: {names[(int)slider.Value]}";
-            slider.ValueChanged += _ => { Show(); RefreshDesignerStats(); };
+            slider.ValueChanged += _ => { Show(); RefreshDesignerStats(); CommitDesignerState(); };
             Show();
             parent.AddChild(label);
             parent.AddChild(slider);
@@ -1076,7 +1137,7 @@ public partial class MainShell : Control
         var (orderCard, orderBox) = Ui.Panel("Order");
         orderCard.MouseFilter = MouseFilterEnum.Stop;
         right.AddChild(orderCard);
-        _addToFleetButton = new Button { Text = "Order ship", Disabled = true };
+        _addToFleetButton = new Button { Text = "Order ship", Disabled = true, TooltipText = "Order the current design from a shipyard." };
         _addToFleetButton.Pressed += OrderConstructorDesign;
         orderBox.AddChild(_addToFleetButton);
         _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -1086,8 +1147,8 @@ public partial class MainShell : Control
         var (toolbar, toolbarBox) = Ui.Panel();
         toolbar.AnchorLeft = 0.5f;
         toolbar.AnchorRight = 0.5f;
-        toolbar.OffsetLeft = -190f;
-        toolbar.OffsetRight = 190f;
+        toolbar.OffsetLeft = -280f;
+        toolbar.OffsetRight = 280f;
         toolbar.OffsetTop = 8f;
         toolbar.OffsetBottom = 48f;
         toolbar.MouseFilter = MouseFilterEnum.Stop;
@@ -1098,7 +1159,13 @@ public partial class MainShell : Control
         var exitButton = new Button { Text = "◀ Exit", TooltipText = "Return to the campaign map." };
         exitButton.Pressed += () => SelectTab("Campaign Map");
         toolbarRow.AddChild(exitButton);
-        var saveButton = new Button { Text = "Save Design", TooltipText = "Save the current design to the Designs list." };
+        _undoButton = new Button { Text = "Undo", TooltipText = "Undo the last constructor change (Ctrl+Z)." };
+        _undoButton.Pressed += UndoDesignerChange;
+        toolbarRow.AddChild(_undoButton);
+        _redoButton = new Button { Text = "Redo", TooltipText = "Redo the last undone change (Ctrl+Y or Ctrl+Shift+Z)." };
+        _redoButton.Pressed += RedoDesignerChange;
+        toolbarRow.AddChild(_redoButton);
+        var saveButton = new Button { Text = "Save Design", TooltipText = "Save the current design to the Designs list (Ctrl+S)." };
         saveButton.Pressed += SaveCurrentDesign;
         toolbarRow.AddChild(saveButton);
         var toolbarTitle = Ui.Label("Ship Constructor", 15, UiTheme.Accent);
@@ -1132,6 +1199,8 @@ public partial class MainShell : Control
             _displacementSlider.SetValueNoSignal(tons);
         if (CliValue("--camera") is { } angle && float.TryParse(angle, System.Globalization.CultureInfo.InvariantCulture, out float degrees))
             _cameraAngle = Mathf.DegToRad(degrees);
+        _lastDesignerState = CaptureDesignerState();
+        UpdateHistoryButtons();
         return frame;
     }
 
@@ -1151,6 +1220,92 @@ public partial class MainShell : Control
         Rebuild3DShipPreview();
         SuggestDesign();
         RefreshDesignerStats();
+        CommitDesignerState();
+    }
+
+    private DesignerState CaptureDesignerState() => new(
+        _hullMeshSelector.Selected,
+        (float)_displacementSlider.Value,
+        (float)_speedSlider.Value,
+        (float)_beltSlider.Value,
+        (int)_rangeSlider.Value,
+        (int)_bulkheadsSlider.Value,
+        (int)_quartersSlider.Value,
+        _fittingsToggle.ButtonPressed,
+        _selectedComponentTypeIndex);
+
+    private void CommitDesignerState()
+    {
+        if (_displacementSlider is null) return;
+        var state = CaptureDesignerState();
+        if (state == _lastDesignerState) return;
+        _undoStack.Add(_lastDesignerState);
+        if (_undoStack.Count > 40) _undoStack.RemoveAt(0);
+        _redoStack.Clear();
+        _lastDesignerState = state;
+        UpdateHistoryButtons();
+    }
+
+    private void ApplyDesignerState(DesignerState state)
+    {
+        bool hullChanged = _hullMeshSelector.Selected != state.HullIndex;
+        if (hullChanged)
+        {
+            _hullMeshSelector.Select(state.HullIndex);
+            ApplyHullLimits();
+        }
+        _displacementSlider.SetValueNoSignal(state.Displacement);
+        _speedSlider.SetValueNoSignal(state.Speed);
+        _beltSlider.SetValueNoSignal(state.Belt);
+        _rangeSlider.SetValueNoSignal(state.Range);
+        _bulkheadsSlider.SetValueNoSignal(state.Bulkheads);
+        _quartersSlider.SetValueNoSignal(state.Quarters);
+        _fittingsToggle.SetPressedNoSignal(state.Fittings);
+        _selectedComponentTypeIndex = state.ComponentType;
+        Rebuild3DShipPreview();
+        RefreshComponentsPanel();
+        RefreshDesignerStats();
+        _lastDesignerState = CaptureDesignerState();
+        UpdateHistoryButtons();
+    }
+
+    private void UndoDesignerChange()
+    {
+        if (_undoStack.Count == 0) return;
+        _redoStack.Add(CaptureDesignerState());
+        var state = _undoStack[^1];
+        _undoStack.RemoveAt(_undoStack.Count - 1);
+        ApplyDesignerState(state);
+    }
+
+    private void RedoDesignerChange()
+    {
+        if (_redoStack.Count == 0) return;
+        _undoStack.Add(CaptureDesignerState());
+        var state = _redoStack[^1];
+        _redoStack.RemoveAt(_redoStack.Count - 1);
+        ApplyDesignerState(state);
+    }
+
+    private void UpdateHistoryButtons()
+    {
+        if (_undoButton is not null) _undoButton.Disabled = _undoStack.Count == 0;
+        if (_redoButton is not null) _redoButton.Disabled = _redoStack.Count == 0;
+    }
+
+    public override void _UnhandledKeyInput(InputEvent input)
+    {
+        if (_tabs is null || input is not InputEventKey { Pressed: true, Echo: false } key) return;
+        int current = _tabs.GetCurrentTab();
+        if (current < 0 || _tabs.GetChild(current).Name != "3D Ship Constructor") return;
+        if (!(key.CtrlPressed || key.MetaPressed)) return;
+        bool handled = true;
+        if (key.Keycode == Key.Z && key.ShiftPressed) RedoDesignerChange();
+        else if (key.Keycode == Key.Z) UndoDesignerChange();
+        else if (key.Keycode == Key.Y) RedoDesignerChange();
+        else if (key.Keycode == Key.S) SaveCurrentDesign();
+        else handled = false;
+        if (handled) GetViewport().SetInputAsHandled();
     }
 
     private DesignTech TechFor(PartSpec hull) => _gameData is null ? new DesignTech() : DesignTech.ForYear(_gameData, OutfittedDesign.YearOf(hull));
@@ -1516,6 +1671,7 @@ public partial class MainShell : Control
             {
                 _selectedComponentTypeIndex = index;
                 RefreshComponentsPanel();
+                CommitDesignerState();
             };
             _componentsGrid.AddChild(tile);
         }

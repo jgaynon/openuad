@@ -135,5 +135,6 @@ public partial class MainShell
         _quartersSlider.SetValueNoSignal(design.Quarters);
         RefreshComponentsPanel();
         RefreshDesignerStats();
+        CommitDesignerState();
     }
 }

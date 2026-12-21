@@ -222,8 +222,45 @@ public partial class MainShell
         RefreshTurnProgress(_sim.ResumeInteractiveTurn());
     }
 
+    private void AppendTurnSummaryEvents(TurnSummary summary)
+    {
+        string period = new DateTime(summary.Year, summary.Month, 1).ToString("MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var (nationA, nationB, reason) in summary.PeaceTriggers)
+            AppendMapLog("Diplomacy", period, $"Peace between {NationName(nationA)} and {NationName(nationB)} ({reason}).", true);
+        foreach (var (attacker, defender, result) in summary.Battles)
+        {
+            string winner = result.Winner < 0 ? "draw" : result.Winner == 0 ? NationName(attacker) : NationName(defender);
+            int sunk = result.Sunk.Count();
+            AppendMapLog("Battle", period,
+                $"{NationName(attacker)} vs {NationName(defender)}: {winner}{(result.Winner < 0 ? "" : " wins")}, {sunk} ship(s) sunk ({result.Duration / 60f:F0} min).", true);
+        }
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        var snapshot = human is null ? null : summary.Nations.FirstOrDefault(n => n.NationId == human.Id);
+        if (snapshot is null) return;
+        if (_lastPlayerSnapshot is { } previous)
+        {
+            double delta = snapshot.Cash - previous.Cash;
+            AppendMapLog("Economy", period,
+                $"Treasury ${snapshot.Cash:N0} ({delta:+#,##0;-#,##0;0} this turn), net {snapshot.NetIncome:+#,##0;-#,##0;0}/mo.");
+        }
+        else
+        {
+            AppendMapLog("Economy", period, $"Treasury ${snapshot.Cash:N0}, net {snapshot.NetIncome:+#,##0;-#,##0;0}/mo.");
+        }
+        foreach (string tech in snapshot.CompletedTechs)
+        {
+            string name = "";
+            if (_gameData?.GetTable("technologies") is { } table && table.Rows.TryGetValue(tech, out var row))
+                name = row.GetValueOrDefault("nameUi", "").Trim();
+            if (name.StartsWith("$")) name = "";
+            AppendMapLog("Research", period, $"Research completed: {(name.Length > 0 ? name : tech)}.", true);
+        }
+        _lastPlayerSnapshot = snapshot;
+    }
+
     private void RefreshTurnProgress(TurnSummary? summary)
     {
+        if (summary is not null) AppendTurnSummaryEvents(summary);
         RefreshAllViews(summary);
         if (_sim.PendingWartimeEncounter is not null || FindPeaceOffer() is not null)
             _tabs.CurrentTab = _tabs.GetChildren().OfType<Control>().First(c => c.Name == "Fleet & Battles").GetIndex();

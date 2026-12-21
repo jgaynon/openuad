@@ -42,7 +42,8 @@ public partial class MainShell
     private Label _mapProvince = null!;
     private VBoxContainer _mapInfoBox = null!;
     private RichTextLabel _mapLogText = null!;
-    private readonly List<string> _mapLog = new();
+    private readonly EventFeed _eventFeed = new();
+    private NationTurnSnapshot? _lastPlayerSnapshot;
 
     private Control BuildCampaignMap()
     {
@@ -230,28 +231,35 @@ public partial class MainShell
         return _vanillaWorldMap;
     }
 
-    /// <summary>Appends a dated event line to the campaign map's log card.</summary>
+    /// <summary>Appends an event line to the map log, inferring period and category from its text.</summary>
     private void AppendMapLog(string entry)
     {
         if (string.IsNullOrWhiteSpace(entry)) return;
-        _mapLog.Add(entry);
+        _eventFeed.AddLine(entry);
+        RefreshMapLog();
+    }
+
+    private void AppendMapLog(string category, string period, string text, bool important = false)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _eventFeed.Add(period, category, text, important);
         RefreshMapLog();
     }
 
     private void ResetMapLog(string firstEntry, params string[] more)
     {
-        _mapLog.Clear();
-        if (!string.IsNullOrWhiteSpace(firstEntry)) _mapLog.Add(firstEntry);
-        _mapLog.AddRange(more.Where(line => !string.IsNullOrWhiteSpace(line)));
+        _eventFeed.Clear();
+        _lastPlayerSnapshot = null;
+        if (!string.IsNullOrWhiteSpace(firstEntry)) _eventFeed.AddLine(firstEntry);
+        foreach (string line in more)
+            if (!string.IsNullOrWhiteSpace(line)) _eventFeed.AddLine(line);
         RefreshMapLog();
     }
 
     private void RefreshMapLog()
     {
         if (_mapLogText is null) return;
-        _mapLogText.Text = _mapLog.Count == 0
-            ? "[color=#b7ad99]No dispatches yet.[/color]"
-            : string.Join("\n", _mapLog.Skip(Math.Max(0, _mapLog.Count - 40)));
+        _mapLogText.Text = _eventFeed.ToBbcode();
     }
 
     private void SelectImportedTaskForce(string id)
