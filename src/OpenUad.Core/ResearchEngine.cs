@@ -62,9 +62,9 @@ public static class ResearchEngine
             priorityMod = (typeCount * typeWeight) / (typeCount + penalty * nation.PriorityTechTypes.Count);
         }
 
-        // 5. Tech-type modifier and cost divisor
+        // 5. Tech-type modifier and cost divisor (GetResearchSpeed 2ed5a0 multiplies AI branch by literal 1.1f = 0x3f8ccccd)
         float typeMod = nation.TechModifiers.TryGetValue(tech.TechType, out float tm) ? tm : 1.0f;
-        float diffMult = nation.IsHuman ? 1.0f : Math.Max(0f, aiResearchMultiplier);
+        float diffMult = nation.IsHuman ? 1.0f : Math.Max(0f, aiResearchMultiplier * 1.1f);
 
         float speed = progressBase * 100f * dateMod * budgetMod * spendMod * priorityMod * typeMod * diffMult / tech.Cost;
         return Math.Clamp(speed, 0.001f, 1000f);

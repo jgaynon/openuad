@@ -189,6 +189,7 @@ public sealed partial class CampaignSimulation
         var nationSnapshots = new List<NationTurnSnapshot>(Nations.Count);
         foreach (var nation in Nations)
         {
+            if (!nation.IsMajorPower) continue;
             var econ = EconomyEngine.ApplyMonthlyTick(nation, Params, diffMult.AiIncome);
             AdvanceImportedShipyard(nation);
             var completed = ResearchEngine.AdvanceOneMonth(

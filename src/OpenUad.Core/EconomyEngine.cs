@@ -47,21 +47,21 @@ public static class EconomyEngine
                 AiIncome: parameters.GetFloat("ai_difficulty_easy_income_multiplier", 1.0f),
                 AiAggression: parameters.GetFloat("ai_difficulty_easy_aggression_multiplier", 1.0f),
                 AiTension: parameters.GetFloat("ai_difficulty_easy_tension_multiplier", 1.0f),
-                AiResearch: 1.0f),
+                AiResearch: 1.03f), // ApplyDifficulty (2cf6b0): literal 0x3f83d70a
             CampaignDifficulty.Normal => new DifficultyMultipliers(
                 AiIncome: parameters.GetFloat("ai_difficulty_normal_income_multiplier", 1.0f),
                 AiAggression: parameters.GetFloat("ai_difficulty_normal_aggression_multiplier", 1.0f),
-                AiTension: 1.0f,
-                AiResearch: 1.0f),
+                AiTension: parameters.GetFloat("ai_difficulty_normal_tension_multiplier", 1.0f),
+                AiResearch: 1.0625f), // ApplyDifficulty (2cf6b0): literal 0x3f880000
             CampaignDifficulty.Hard => new DifficultyMultipliers(
                 AiIncome: parameters.GetFloat("ai_difficulty_hard_income_multiplier", 1.0f),
                 AiAggression: parameters.GetFloat("ai_difficulty_hard_aggression_multiplier", 1.0f),
-                AiTension: 1.0f,
+                AiTension: parameters.GetFloat("ai_difficulty_hard_tension_multiplier", 1.0f),
                 AiResearch: parameters.GetFloat("ai_difficulty_hard_tech_multiplier", 1.0f)),
             CampaignDifficulty.Legendary => new DifficultyMultipliers(
                 AiIncome: parameters.GetFloat("ai_difficulty_legendary_income_multiplier", 1.0f),
                 AiAggression: parameters.GetFloat("ai_difficulty_legendary_aggression_multiplier", 1.0f),
-                AiTension: 1.0f,
+                AiTension: parameters.GetFloat("ai_difficulty_legendary_tension_multiplier", 1.0f),
                 AiResearch: parameters.GetFloat("ai_difficulty_legendary_tech_multiplier", 1.0f)),
             _ => new DifficultyMultipliers(1f, 1f, 1f, 1f),
         };
