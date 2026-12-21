@@ -510,9 +510,11 @@ public sealed partial class BattleView : HSplitContainer
         var sim = encounter.Simulation;
         try
         {
+            bool forceFallback = OS.GetCmdlineUserArgs().Contains("--fallback-hulls");
             for (int i = 0; i < encounter.Fleet.Count; i++)
             {
-                outfits.TryGetValue(encounter.Fleet[i].Spec, out var outfit);
+                OutfittedShip? outfit = null;
+                if (!forceFallback) outfits.TryGetValue(encounter.Fleet[i].Spec, out outfit);
                 AddVisual(sim.Ships[i], outfit);
             }
         }
