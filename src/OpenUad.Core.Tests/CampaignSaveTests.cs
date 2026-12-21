@@ -700,6 +700,8 @@ internal static class CampaignSaveTests
         var china = continued.Nations.First(n => n.Id == "china");
         Assert(Math.Abs(china.Cash - saved.Nations.First(n => n.Name == "china").Cash) < 1.0, "the saved cash must be restored");
         Assert(china.Fleet.Count == chinese.Count, $"the saved fleet must load, {china.Fleet.Count} of {chinese.Count}");
+        Assert(china.Fleet.All(s => !string.IsNullOrEmpty(s.HullPartName)), "imported ships must retain HullPartName for prefab rendering");
+        Assert(china.Fleet.Any(s => s.SavedParts is { Count: > 0 }), "imported ships must retain SavedParts for exact prefab placement");
         var savedRelation = saved.Relations.First(r => (r.NationA == "japan" && r.NationB == "russia") || (r.NationA == "russia" && r.NationB == "japan"));
         var ourRelation = continued.Relations.First(r => (r.NationA == "japan" && r.NationB == "russia") || (r.NationA == "russia" && r.NationB == "japan"));
         Assert(Math.Abs(ourRelation.Tension - savedRelation.Score) < 1e-3f && ourRelation.AtWar == savedRelation.AtWar, "the saved relation must be restored");

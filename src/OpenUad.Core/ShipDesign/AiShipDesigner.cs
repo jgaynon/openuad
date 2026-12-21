@@ -136,6 +136,7 @@ public static class AiShipDesigner
         int? rangeKm = shipType.MaxRangeKm is > 0f and var maxRange ? (int)MathF.Round(maxRange) : null;
         var ship = new FleetShip(shipName, shipClass, spec)
         {
+            HullPartName = hull.Name,
             RangeKm = rangeKm,
             DesignCost = cost,
             Fuel = 100f,

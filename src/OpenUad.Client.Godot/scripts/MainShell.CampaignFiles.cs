@@ -148,6 +148,34 @@ public partial class MainShell
                 throw new InvalidDataException("This vanilla save cannot be loaded as an active campaign.");
             LoadVanillaTrial(save, fullPath);
             GD.Print($"[OpenUAD] Loaded vanilla save read-only: {fullPath} (turn {_sim.CurrentTurn}, {_sim.Nations.Count} nations)");
+            if (OS.GetCmdlineUserArgs().Contains("--vanilla-battle") && _battle is not null && _battleRules is not null)
+            {
+                static bool CanSail(FleetShip s) =>
+                    !s.IsSunk && s.Condition > 0f &&
+                    s.ImportedState is null or { Status: SavedVesselStatus.InPort or SavedVesselStatus.AtSea };
+                var human = _sim.Nations.FirstOrDefault(n => n.IsHuman && n.Fleet.Any(CanSail));
+                var rival = _sim.Nations.FirstOrDefault(n => !n.IsHuman && n.IsMajorPower && n.Fleet.Any(CanSail));
+                if (human is not null && rival is not null)
+                {
+                    // Cap the CLI preview battle to 3 ships per side so all 200+ saved vessels aren't loaded at once.
+                    var keepH = human.Fleet.ToList();
+                    var keepR = rival.Fleet.ToList();
+                    var sampleH = keepH.Where(CanSail).Take(3).ToList();
+                    var sampleR = keepR.Where(CanSail).Take(3).ToList();
+                    human.Fleet.Clear(); human.Fleet.AddRange(sampleH);
+                    rival.Fleet.Clear(); rival.Fleet.AddRange(sampleR);
+                    var encounter = _sim.BeginFleetBattle(human, rival, _battleRules, 6000f, 42UL);
+                    human.Fleet.Clear(); human.Fleet.AddRange(keepH);
+                    rival.Fleet.Clear(); rival.Fleet.AddRange(keepR);
+                    if (encounter is not null)
+                    {
+                        _battle.StartFleetBattle(encounter, _fleetOutfits);
+                        _tabs.CurrentTab = _battle.GetIndex();
+                        _battle.AdvanceFleetBattle(30f);
+                        GD.Print($"[OpenUAD] Vanilla battle opened: {human.DisplayName} vs {rival.DisplayName} ({encounter.Fleet.Count} ships)");
+                    }
+                }
+            }
         }
         catch (Exception ex) when (IsCampaignFileError(ex) || ex is OverflowException)
         {

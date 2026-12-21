@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using OpenUad.Core;
 using OpenUad.Core.ShipDesign;
 
 namespace OpenUad.Assets;
@@ -97,6 +98,65 @@ public sealed class ShipOutfitter
             if (best.IsComplete) break;
         }
         return new OutfittedShip(hull, tonnage, hullModel, best!.Fittings);
+    }
+
+    /// <summary>
+    /// Reconstructs a real prefab-backed <see cref="OutfittedShip"/> directly from an imported vanilla save's
+    /// hull and saved part placements <c>(Name, X, Y, Z, Yaw)</c>.
+    /// </summary>
+    public OutfittedShip? BuildFromSavedParts(PartSpec hull, float tonnage, IReadOnlyList<SavedShipPart> parts, string country = "")
+    {
+        if (_builder.BuildHull(hull, tonnage) is not { } hullModel) return null;
+        string nation = country.Length > 0 ? country : hull.Countries.FirstOrDefault() ?? "";
+        int grade = Math.Clamp(hull.Params.Generation, 1, 5);
+        float maxGunInches = parts
+            .Select(p => _catalog.Parts.TryGetValue(p.Name, out var spec) && spec.Type == "gun" ? spec.CaliberInches : 0f)
+            .DefaultIfEmpty(0f)
+            .Max();
+
+        var fittings = new List<ShipFitting>(parts.Count);
+        for (int i = 0; i < parts.Count; i++)
+        {
+            var saved = parts[i];
+            if (!_catalog.Parts.TryGetValue(saved.Name, out var part)) continue;
+
+            ShipModel? model = null;
+            GunModelGrade? gunGrade = null;
+            FittingRole role;
+            if (part.Type == "gun")
+            {
+                var found = _catalog.FindGunModel(part.Name, nation, hull.Params.ShipType, grade);
+                if (found is not null)
+                {
+                    gunGrade = found;
+                    model = _builder.BuildPart(found.Model, found.Scale);
+                }
+                model ??= _builder.BuildPart(part.Model, part.Scale);
+                role = part.MountPoints.Contains("casemate") ? FittingRole.Casemate
+                    : part.CaliberInches >= maxGunInches - 0.05f ? FittingRole.MainGun
+                    : FittingRole.SecondaryGun;
+            }
+            else
+            {
+                model = _builder.BuildPart(part.Model, part.Scale);
+                role = part.Type switch
+                {
+                    "tower_main" => FittingRole.MainTower,
+                    "tower_sec" => FittingRole.SecondaryTower,
+                    "funnel" => FittingRole.Funnel,
+                    "barbette" => FittingRole.Barbette,
+                    "torpedo" => FittingRole.Torpedo,
+                    _ => FittingRole.MainTower,
+                };
+            }
+            if (model is null) continue;
+
+            var world = Matrix4x4.CreateRotationY(saved.Yaw * MathF.PI / 180f) *
+                        Matrix4x4.CreateTranslation(saved.X, saved.Y, saved.Z);
+            fittings.Add(new ShipFitting(role, part, model, $"saved/{i}", world, gunGrade));
+        }
+
+        return new OutfittedShip(hull, tonnage, hullModel, fittings);
     }
 
     private sealed class Job

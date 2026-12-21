@@ -513,9 +513,8 @@ public sealed partial class BattleView : HSplitContainer
             bool forceFallback = OS.GetCmdlineUserArgs().Contains("--fallback-hulls");
             for (int i = 0; i < encounter.Fleet.Count; i++)
             {
-                OutfittedShip? outfit = null;
-                if (!forceFallback) outfits.TryGetValue(encounter.Fleet[i].Spec, out outfit);
-                AddVisual(sim.Ships[i], outfit);
+                var (outfit, exactGunMap) = ResolveOutfit(encounter.Fleet[i], outfits, forceFallback);
+                AddVisual(sim.Ships[i], outfit, exactGunMap);
             }
         }
         catch
@@ -622,7 +621,32 @@ public sealed partial class BattleView : HSplitContainer
         AddVisual(ship, outfit);
     }
 
-    private void AddVisual(BattleShip ship, OutfittedShip? outfit)
+    private (OutfittedShip? Outfit, bool ExactGunMap) ResolveOutfit(
+        FleetShip fleetShip,
+        IReadOnlyDictionary<BattleShipSpec, OutfittedShip> outfits,
+        bool forceFallback)
+    {
+        if (forceFallback) return (null, false);
+        if (outfits.TryGetValue(fleetShip.Spec, out var existing)) return (existing, true);
+        if (fleetShip.HullPartName is { Length: > 0 } hullName &&
+            _catalog.Parts.TryGetValue(hullName, out var hull))
+        {
+            if (fleetShip.SavedParts is { Count: > 0 } savedParts &&
+                _outfitter.BuildFromSavedParts(hull, fleetShip.Spec.Tonnage, savedParts) is { } imported)
+            {
+                GD.Print($"[OpenUAD] Prefab from save for {fleetShip.Name}: {hullName} ({imported.Fittings.Count} parts)");
+                return (imported, false);
+            }
+            if (_outfitter.Outfit(hull, fleetShip.Spec.Tonnage) is { } aiBuilt)
+            {
+                GD.Print($"[OpenUAD] Prefab for AI ship {fleetShip.Name}: {hullName} ({aiBuilt.Fittings.Count} parts)");
+                return (aiBuilt, false);
+            }
+        }
+        return (null, false);
+    }
+
+    private void AddVisual(BattleShip ship, OutfittedShip? outfit, bool exactGunMap = true)
     {
         float beam = ship.Spec.Beam;
         Node3D node;
@@ -647,7 +671,44 @@ public sealed partial class BattleView : HSplitContainer
                 f.Node.AddChild(puff);
                 return (Node3D)puff;
             }).ToArray();
-            gunNodes = OutfittedDesign.Guns(outfit, _catalog).Select(g => nodes[g.Fitting]).ToArray();
+            if (exactGunMap)
+            {
+                gunNodes = OutfittedDesign.Guns(outfit, _catalog).Select(g => nodes[g.Fitting]).ToArray();
+            }
+            else
+            {
+                // On-demand prefab outfits (imported vanilla / AI-built) may not match OutfittedDesign gun order 1:1.
+                var candidates = fittings
+                    .Where(f => f.Fitting.Role is FittingRole.MainGun or FittingRole.SecondaryGun or FittingRole.Casemate)
+                    .ToList();
+                var used = new HashSet<int>();
+                gunNodes = new Node3D[ship.Guns.Count];
+                for (int i = 0; i < ship.Guns.Count; i++)
+                {
+                    var g = ship.Guns[i].Spec;
+                    int bestIdx = -1;
+                    float bestDist = float.MaxValue;
+                    for (int c = 0; c < candidates.Count; c++)
+                    {
+                        if (used.Contains(c)) continue;
+                        var pos = candidates[c].Fitting.Position;
+                        float dx = pos.X - g.X, dz = pos.Z - g.Z;
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 < bestDist) { bestDist = d2; bestIdx = c; }
+                    }
+                    if (bestIdx >= 0)
+                    {
+                        used.Add(bestIdx);
+                        gunNodes[i] = candidates[bestIdx].Node;
+                    }
+                    else
+                    {
+                        var marker = new Node3D { Position = Place(g.X, deckY, g.Z) };
+                        node.AddChild(marker);
+                        gunNodes[i] = marker;
+                    }
+                }
+            }
             barrels = gunNodes.Select(g => g.FindChildren("*", nameof(MeshInstance3D), true, false).OfType<MeshInstance3D>()
                 .Where(m => m.HasMeta(ShipRenderer.PieceMeta) && m.GetMeta(ShipRenderer.PieceMeta).AsString().Contains("barrel", StringComparison.OrdinalIgnoreCase))
                 .Select(m => ((Node3D)m, m.Transform)).ToArray()).ToArray();

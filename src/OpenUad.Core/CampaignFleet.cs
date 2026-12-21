@@ -113,6 +113,8 @@ public static class CampaignFleet
         };
         var ship = new FleetShip(saved.Name, saved.ShipClass, battle)
         {
+            HullPartName = saved.HullDesign.Length > 0 ? saved.HullDesign : null,
+            SavedParts = saved.Parts.Count > 0 ? saved.Parts : null,
             ImportedState = saved.VesselState is { } imported
                 ? imported with { ConstructionDisplacement = ConstructionDisplacement(saved, catalog) }
                 : null,

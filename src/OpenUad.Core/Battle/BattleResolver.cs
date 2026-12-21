@@ -10,6 +10,10 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
 {
     /// <summary>The original design retained for rebuilding the ship's tactical outfit.</summary>
     public ShipBlueprint? Blueprint { get; init; }
+    /// <summary>The <c>parts.csv</c> hull name, retained so AI-built and imported vanilla ships render with real hull prefabs.</summary>
+    public string? HullPartName { get; init; }
+    /// <summary>Saved part placements for an imported vanilla ship, enabling exact prefab reconstruction in battle.</summary>
+    public IReadOnlyList<SavedShipPart>? SavedParts { get; init; }
     /// <summary>
     /// Crew training, 0 to 100, for a ship OpenUAD built, once the campaign has trained it. Kept here rather than in
     /// <see cref="Spec"/>, whose identity the client uses to find the ship's outfit.

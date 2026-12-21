@@ -45,6 +45,7 @@ internal static class AiFleetTests
             Assert(designed is not null, $"expected a valid design for class '{shipClass}'");
             var (ship, cost) = designed!.Value;
             Assert(ship.Name == ship.Spec.Name && ship.ShipClass == shipClass, $"ship identity mismatch for {shipClass}");
+            Assert(!string.IsNullOrEmpty(ship.HullPartName), $"expected HullPartName for AI-built {shipClass}");
             Assert(ship.Spec.Tonnage > 0f && float.IsFinite(ship.Spec.Tonnage), $"invalid tonnage for {shipClass}");
             Assert(ship.Spec.Length > 0f && ship.Spec.Beam > 0f, $"invalid dimensions for {shipClass}");
             Assert(ship.Spec.Guns.Count > 0, $"expected guns on {shipClass}");
