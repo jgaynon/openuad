@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using OpenUad.Assets;
 using OpenUad.Core;
 
 namespace OpenUad.Client.Godot;
@@ -26,9 +27,8 @@ public partial class CampaignChart : Control
     private static readonly float WorldMercatorTop = MercatorY(WorldTopLatitude);
     private static readonly float WorldMercatorBottom = MercatorY(WorldBottomLatitude);
     private const float TerritoryTintAlpha = 0.42f;
-    private IReadOnlyList<Vector2[]> _landPolygons = Array.Empty<Vector2[]>();
-    private List<Vector2[]> _visibleLand = new();
-    private List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
+    private IReadOnlyList<CampaignProvinceRegion> _provinces = Array.Empty<CampaignProvinceRegion>();
+    private readonly List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
     private VanillaWorldMap? _worldMap;
     private bool _worldMapResolved;
     private Func<VanillaWorldMap?>? _worldMapLoader;
@@ -63,7 +63,7 @@ public partial class CampaignChart : Control
             _worldMapLoader = value;
             _worldMapResolved = false;
             _worldMap = null;
-            _landPolygons = Array.Empty<Vector2[]>();
+            _provinces = Array.Empty<CampaignProvinceRegion>();
             _landDirty = true;
             QueueRedraw();
         }
@@ -328,7 +328,7 @@ public partial class CampaignChart : Control
             GD.PushWarning($"[OpenUAD] Vanilla world map unavailable: {ex.Message}");
             _worldMap = null;
         }
-        _landPolygons = _worldMap?.LandPolygons ?? Array.Empty<Vector2[]>();
+        _provinces = _worldMap?.Provinces ?? Array.Empty<CampaignProvinceRegion>();
         if (_worldMap is not null)
             TextureFilter = _worldMap.HasMipmaps ? TextureFilterEnum.LinearWithMipmapsAnisotropic : TextureFilterEnum.Linear;
         _landDirty = true;
@@ -374,7 +374,6 @@ public partial class CampaignChart : Control
     private void PrepareChart()
     {
         _landDirty = false;
-        _visibleLand.Clear();
         _geography = ClampToWorldLatitude(_world ? WorldBounds()
             : _map is not null ? RegionalBounds(_map, _selected)
             : ImportedRegionalBounds());
@@ -389,19 +388,7 @@ public partial class CampaignChart : Control
         var size = proportion * MathF.Min(available.X / proportion.X, available.Y / proportion.Y);
         _chart = new Rect2((Size - size) * 0.5f, size);
         Vector2[] clip = { _chart.Position, new(_chart.End.X, _chart.Position.Y), _chart.End, new(_chart.Position.X, _chart.End.Y) };
-        foreach (var polygon in _landPolygons)
-        {
-            var bounds = Bounds(polygon);
-            for (int copy = -1; copy <= 1; copy++)
-            {
-                var shift = new Vector2(copy * 360, 0);
-                if (!new Rect2(bounds.Position + shift, bounds.Size).Intersects(_geography)) continue;
-                var projected = polygon.Select(p => Project(p + shift)).ToArray();
-                foreach (var clipped in Geometry2D.IntersectPolygons(projected, clip))
-                    if (clipped.Length >= 3 && Geometry2D.TriangulatePolygon(clipped).Length > 0) _visibleLand.Add(clipped);
-            }
-        }
-        PrepareTerritory();
+        PrepareTerritory(clip);
         ViewChanged?.Invoke(_geography);
     }
 
@@ -410,44 +397,37 @@ public partial class CampaignChart : Control
     private static Rect2 ClampToWorldLatitude(Rect2 bounds)
     {
         float height = MathF.Min(bounds.Size.Y, WorldTopLatitude - WorldBottomLatitude);
-        float bottom = Mathf.Clamp(bounds.Position.Y, WorldBottomLatitude, WorldTopLatitude - height);
+        float maxBottom = MathF.Max(WorldBottomLatitude, WorldTopLatitude - height);
+        float bottom = Math.Clamp(bounds.Position.Y, WorldBottomLatitude, maxBottom);
         return new Rect2(bounds.Position.X, bottom, bounds.Size.X, height);
     }
 
-    /// <summary>Splits the visible land into each province's nearest-point cell, tinted by its holder.</summary>
-    private void PrepareTerritory()
+    /// <summary>Draws each vanilla province polygon (clipped to the view) tinted by its holder.</summary>
+    private void PrepareTerritory(Vector2[] clip)
     {
         _visibleTerritory.Clear();
-        if (_territories.Count == 0 || _visibleLand.Count == 0) return;
-        // Every province takes part, with copies a world to either side, so the nearest holder always wins,
-        // even across the edge of the view or the antimeridian.
-        var points = new List<System.Numerics.Vector2>();
-        var colors = new List<Color>();
-        foreach (var territory in _territories)
+        if (_territories.Count == 0 || _provinces.Count == 0) return;
+        var colors = new Dictionary<string, Color>(_territories.Count, StringComparer.Ordinal);
+        foreach (var territory in _territories) colors[territory.Id] = territory.Color;
+        var neutral = new Color("#c9c2a8");
+        foreach (var region in _provinces)
         {
-            float longitude = LongitudeNear(territory.Longitude, _geography.GetCenter().X);
-            for (int copy = -1; copy <= 1; copy++)
-            {
-                var projected = Project(new Vector2(longitude + copy * 360f, territory.Latitude));
-                points.Add(new System.Numerics.Vector2(projected.X, projected.Y));
-                colors.Add(territory.Color);
-            }
-        }
-        var cells = CampaignTerritory.VoronoiCells(points, new System.Numerics.Vector2(_chart.Position.X, _chart.Position.Y),
-            new System.Numerics.Vector2(_chart.End.X, _chart.End.Y));
-        var landBounds = _visibleLand.Select(land => Bounds(land)).ToArray();
-        for (int i = 0; i < cells.Count; i++)
-        {
-            if (cells[i].Length < 3) continue;
-            var cell = cells[i].Select(v => new Vector2(v.X, v.Y)).ToArray();
-            var cellBounds = Bounds(cell);
-            var tint = colors[i].Lerp(Paper, 0.15f);
+            var color = colors.GetValueOrDefault(region.ProvinceId, neutral);
+            var tint = color.Lerp(Paper, 0.15f);
             tint.A = TerritoryTintAlpha;
-            for (int k = 0; k < _visibleLand.Count; k++)
+            foreach (var polygon in region.Polygons)
             {
-                if (!landBounds[k].Intersects(cellBounds)) continue;
-                foreach (var piece in Geometry2D.IntersectPolygons(_visibleLand[k], cell))
-                    if (piece.Length >= 3 && Geometry2D.TriangulatePolygon(piece).Length > 0) _visibleTerritory.Add((piece, tint));
+                if (polygon.Length < 3) continue;
+                var bounds = Bounds(polygon.Select(p => new Vector2(p.X, p.Y)));
+                for (int copy = -1; copy <= 1; copy++)
+                {
+                    var shift = new Vector2(copy * 360, 0);
+                    if (!new Rect2(bounds.Position + shift, bounds.Size).Intersects(_geography)) continue;
+                    var projected = polygon.Select(p => Project(new Vector2(p.X + copy * 360f, p.Y))).ToArray();
+                    foreach (var piece in Geometry2D.IntersectPolygons(projected, clip))
+                        if (piece.Length >= 3 && Geometry2D.TriangulatePolygon(piece).Length > 0)
+                            _visibleTerritory.Add((piece, tint));
+                }
             }
         }
     }

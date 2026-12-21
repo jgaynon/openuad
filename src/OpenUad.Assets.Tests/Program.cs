@@ -18,6 +18,7 @@ internal static class Program
         Run("Unity Material and Texture2D parsers decode synthetic and real painted hull assets", TestMaterialTextureImport);
         Run("UnityTextureDecoder extracts the requested BC7 mip without decoding the full texture", TestRawMipExtraction);
         Run("UnityAssetsReader extracts vanilla world_map_16k BC7 mip from local resources.assets if present", TestVanillaWorldMapMipIfPresent);
+        Run("UnityCampaignMapReader reads vanilla province polygons and CampaignMap settings if present", TestVanillaCampaignMapGeometryIfPresent);
         Run("Deck component discovery and lazy decoding", TestDeckComponents);
         Run("DeckComponentCatalog decodes real UAD superstructures, funnels and turrets from local resources.assets if present", TestRealDeckComponentsIfPresent);
         Run("DeckTurretAssembler combines Hood gun house and twin barrels from local resources.assets if present", TestDeckTurretAssembler);
@@ -177,6 +178,48 @@ internal static class Program
             $"unexpected world_map_16k 4k mip: level={mip.MipLevel} {mip.MipWidth}x{mip.MipHeight} bytes={mip.Data.Length}");
         Assert(mip.Data.Distinct().Take(64).Count() > 8, "world_map_16k mip data looks uniform");
         Console.WriteLine($"world_map_16k mip {mip.MipLevel}: {mip.MipWidth}x{mip.MipHeight} fmt={mip.TextureFormat}, {mip.Data.Length} bytes");
+    }
+
+    private static void TestVanillaCampaignMapGeometryIfPresent()
+    {
+        string? resPath = Environment.GetEnvironmentVariable("OPENUAD_UAD_RESOURCES");
+        if (string.IsNullOrEmpty(resPath))
+            resPath = Path.Combine(UadInstallLocator.DefaultSteamPath, "Ultimate Admiral Dreadnoughts_Data", "resources.assets");
+        if (!File.Exists(resPath)) return;
+        using var reader = UnityAssetsReader.Open(resPath);
+        var geometry = reader.TryReadCampaignMapGeometry();
+        Assert(geometry is not null, "CampaignBordersManager geometry not found in resources.assets");
+        var s = geometry!.Settings;
+        Assert(Math.Abs(s.MapWidth - 200) < 1e-3 && Math.Abs(s.MapHeight - 152.24) < 1e-3 &&
+            Math.Abs(s.LongitudeLeft) < 1e-3 && Math.Abs(s.LongitudeRight - 360) < 1e-3 &&
+            Math.Abs(s.BottomLatitude + 81.075) < 1e-3 && Math.Abs(s.OffsetX - 7.9) < 1e-3 &&
+            Math.Abs(s.OffsetZ - 54.5) < 1e-3,
+            $"unexpected CampaignMap settings: {s}");
+        Assert(geometry.Regions.Count >= 350, $"expected ~353 map regions, got {geometry.Regions.Count}");
+        int polygons = geometry.Regions.Sum(r => r.Polygons.Count);
+        int points = geometry.Regions.Sum(r => r.Polygons.Sum(p => p.Length));
+        Assert(polygons >= 2000 && points >= 90_000, $"province polygons too small: {polygons} polygons, {points} points");
+        int uniqueProvinces = geometry.Regions.Select(r => r.ProvinceId).Distinct(StringComparer.Ordinal).Count();
+        Assert(uniqueProvinces >= 310, $"expected ~320 distinct province ids, got {uniqueProvinces}");
+        // A real mainland polygon: Southern England spans roughly 6 degrees west to 2 east and 49.5 to 52.5 north.
+        var southernEngland = geometry.Regions
+            .Where(r => r.ProvinceId == "southern_england")
+            .SelectMany(r => r.Polygons)
+            .OrderByDescending(p => p.Length)
+            .First();
+        Assert(southernEngland.Length >= 60, $"expected detailed Southern England polygon, got {southernEngland.Length} points");
+        float minLon = southernEngland.Min(p => p.X), maxLon = southernEngland.Max(p => p.X);
+        float minLat = southernEngland.Min(p => p.Y), maxLat = southernEngland.Max(p => p.Y);
+        Assert(minLon > -7f && maxLon < 3f && minLat > 49f && maxLat < 53f,
+            $"Southern England polygon bounds look wrong: lon {minLon}..{maxLon}, lat {minLat}..{maxLat}");
+        // The world/map conversion must round-trip and agree with the known seam longitude.
+        var (lon, lat) = s.ToLongitudeLatitude(-100, -76.12);
+        Assert(Math.Abs(lon - 165.78) < 1e-3 && Math.Abs(lat - 83.7729) < 1e-2, $"map corner 1 -> ({lon}, {lat})");
+        var (lon2, lat2) = s.ToLongitudeLatitude(100, 76.12);
+        Assert(Math.Abs(lon2 + 194.22) < 1e-3 && Math.Abs(lat2 + 72.4987) < 1e-2, $"map corner 2 -> ({lon2}, {lat2})");
+        var (x, z) = s.ToWorld(lon, lat);
+        Assert(Math.Abs(x + 100) < 2e-3 && Math.Abs(z + 76.12) < 2e-3, "map round-trip");
+        Console.WriteLine($"Campaign map geometry: {geometry.Regions.Count} regions, {uniqueProvinces} provinces, {polygons} polygons, {points} points");
     }
 
     private static void TestDeckComponents()

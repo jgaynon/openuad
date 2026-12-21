@@ -154,6 +154,9 @@ public sealed class UnityAssetsReader : IDisposable
     public UnityTextureMip? TryReadTextureMip(string name, int maxDimension = 0) =>
         _texturesByName.TryGetValue(name, out var entry) ? ReadTextureMip(entry, maxDimension) : null;
 
+    /// <summary>Vanilla province boundary polygons and map settings from the CampaignBordersManager/CampaignMap objects.</summary>
+    public CampaignMapGeometry? TryReadCampaignMapGeometry() => UnityCampaignMapReader.TryRead(this);
+
     public UnityMaterialData? TryReadMaterial(string name) =>
         _materialsByName.TryGetValue(name, out var entry) ? ReadMaterial(entry) : null;
 

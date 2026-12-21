@@ -3,14 +3,15 @@ namespace OpenUad.Core;
 /// <summary>
 /// Calibration of vanilla UAD's <c>world_map_16k</c> texture (north-up after flipping Unity's bottom-up rows)
 /// to geographic coordinates: Mercator latitude over the full texture, longitude wrapped at the texture seam.
-/// The seam and latitude bounds were fitted against the texture's land mask and vanilla province coordinates.
+/// The bounds are derived from the serialized CampaignMap settings (width 200, height 152.24, longitude
+/// 0..360, bottom latitude -81.075, offset 7.9/0/54.5) and verified against the texture's land mask.
 /// </summary>
 public static class WorldMapProjection
 {
     /// <summary>Longitude at the left/right edge of the north-up texture, degrees east.</summary>
-    public const double SeamLongitude = 165.8;
-    public const double TopLatitude = 83.8;
-    public const double BottomLatitude = -72.55;
+    public const double SeamLongitude = 165.78;
+    public const double TopLatitude = 83.7729104757709;
+    public const double BottomLatitude = -72.4986903470299;
     public const double WorldLongitudeSpan = 360.0;
 
     public static double MercatorY(double latitude)
