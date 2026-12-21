@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using OpenUad.Assets;
+using OpenUad.Core;
 using OpenUad.Core.Battle;
 using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
@@ -17,7 +18,7 @@ namespace OpenUad.Client.Godot;
 public sealed partial class BattleView : Control
 {
     private const int MaxEffects = 300, MaxShells = 512, MaxTicksPerFrame = 64;
-    private const float SinkSeconds = 60f, ShipDistance = 420f, MaxSkipSeconds = 4 * 3600f;
+    private const float SinkSeconds = 60f, ShipDistance = 340f, MaxSkipSeconds = 4 * 3600f;
     private bool _skipEffects;
     // The original offers the same steps of time compression.
     private static readonly float[] Speeds = { 1f, 2f, 3f, 5f, 10f, 30f };
@@ -37,6 +38,10 @@ public sealed partial class BattleView : Control
     private RichTextLabel _status = null!, _log = null!;
     private SectionMap _sectionMap = null!;
     private GunCards _gunCards = null!;
+    private Label _crewComplement = null!, _crewLevel = null!;
+    private Label[] _crewSkills = Array.Empty<Label>(), _crewStations = Array.Empty<Label>();
+    private PanelContainer _divisionCard = null!;
+    private Label _divisionTitle = null!, _divisionFormation = null!, _divisionStats = null!, _objectiveLabel = null!;
     private BattleResultPanel _resultPanel = null!;
     private bool _resultShown;
     private Label _timeLabel = null!, _shipCardTitle = null!;
@@ -117,7 +122,7 @@ public sealed partial class BattleView : Control
         (_data, _catalog, _outfitter, _renderer) = (data, catalog, outfitter, renderer);
         _hulls = hulls.Where(h => h.Params.ShipType != "tr").ToList();
         _params = data.Params;
-        _rules = new BattleRules(_params, PenetrationTable.FromGameData(data));
+        _rules = new BattleRules(_params, PenetrationTable.FromGameData(data)) { CrewLevels = CrewTrainingLevel.FromGameData(data) };
         BuildUi();
     }
 
@@ -311,6 +316,30 @@ public sealed partial class BattleView : Control
         // Its guns and torpedo tubes, a card for each group.
         _gunCards = new GunCards();
         shipBox.AddChild(_gunCards);
+        // Crew card: complement, training level, skills and station readiness, as in the original.
+        var (crewCard, crewBox) = Ui.Panel("Crew");
+        crewCard.MouseFilter = MouseFilterEnum.Stop;
+        right.AddChild(crewCard);
+        _crewComplement = Ui.Label("Complement --", 14, UiTheme.TextPrimary);
+        _crewLevel = Ui.Label("Training Level: --", 14, UiTheme.TextSecondary);
+        crewBox.AddChild(_crewComplement);
+        crewBox.AddChild(_crewLevel);
+        crewBox.AddChild(new HSeparator());
+        var crewGrid = new GridContainer { Columns = 2 };
+        crewGrid.AddThemeConstantOverride("h_separation", 26);
+        crewGrid.AddThemeConstantOverride("v_separation", 2);
+        crewBox.AddChild(crewGrid);
+        crewGrid.AddChild(Ui.Label("Skills", 13, UiTheme.TextSecondary));
+        crewGrid.AddChild(Ui.Label("Battle Stations", 13, UiTheme.TextSecondary));
+        _crewSkills = new Label[4];
+        _crewStations = new Label[4];
+        for (int i = 0; i < 4; i++)
+        {
+            _crewSkills[i] = Ui.Label("--", 13, UiTheme.TextPrimary);
+            _crewStations[i] = Ui.Label("--", 13, UiTheme.TextPrimary);
+            crewGrid.AddChild(_crewSkills[i]);
+            crewGrid.AddChild(_crewStations[i]);
+        }
 
         BuildOrders(overlay);
     }
@@ -1507,17 +1536,20 @@ public sealed partial class BattleView : Control
             else ship.ManualHelm = false;
         });
         orders.AddChild(_helm);
-        var port = new Button { Text = "◀", TooltipText = "Turn 15° to port (A)" };
+        AddHotkeyBadge(_helm, "1");
+        var port = new Button { Text = "◀", TooltipText = "Turn 15° to port (A or 2)" };
         port.Pressed += () => Turn(-15f);
         orders.AddChild(port);
-        _speedOrder = new OptionButton();
+        AddHotkeyBadge(port, "2");
+        _speedOrder = new OptionButton { TooltipText = "Ordered speed (also W/S)." };
         foreach (var (name, _) in SpeedOrders) _speedOrder.AddItem(name);
         _speedOrder.Select(SpeedOrders.Length - 1);
         _speedOrder.ItemSelected += index => SetSpeedOrder((int)index);
         orders.AddChild(_speedOrder);
-        var starboard = new Button { Text = "▶", TooltipText = "Turn 15° to starboard (D)" };
+        var starboard = new Button { Text = "▶", TooltipText = "Turn 15° to starboard (D or 3)" };
         starboard.Pressed += () => Turn(15f);
         orders.AddChild(starboard);
+        AddHotkeyBadge(starboard, "3");
         // The target gets its own row so ship names fit.
         var targeting = new HBoxContainer();
         body.AddChild(targeting);
@@ -1527,26 +1559,32 @@ public sealed partial class BattleView : Control
         targeting.AddChild(_targetOrder);
         var fire = new HBoxContainer();
         body.AddChild(fire);
-        _holdFire = new CheckBox { Text = "Hold fire (F)", TooltipText = "Stop the guns firing (F). They keep tracking the target." };
+        _holdFire = new CheckBox { Text = "Hold fire (F)", TooltipText = "Stop the guns firing (F or 4). They keep tracking the target." };
         _holdFire.Toggled += on => Order(ship => ship.HoldFire = on);
         fire.AddChild(_holdFire);
-        _holdTorpedoes = new CheckBox { Text = "Hold torps (T)", TooltipText = "Keep the torpedo tubes from launching (T)." };
+        AddHotkeyBadge(_holdFire, "4");
+        _holdTorpedoes = new CheckBox { Text = "Hold torps (T)", TooltipText = "Keep the torpedo tubes from launching (T or 5)." };
         _holdTorpedoes.Toggled += on => Order(ship => ship.HoldTorpedoes = on);
         fire.AddChild(_holdTorpedoes);
-        _laySmoke = new Button { Text = "Lay smoke (G)", TooltipText = "Every ship of yours that can make smoke lays a screen (G). It lasts a while, then must recover." };
+        AddHotkeyBadge(_holdTorpedoes, "5");
+        _laySmoke = new Button { Text = "Lay smoke (G)", TooltipText = "Every ship of yours that can make smoke lays a screen (G or 6). It lasts a while, then must recover." };
         _laySmoke.Pressed += LaySmoke;
         fire.AddChild(_laySmoke);
-        _lineFormation = new Button { Text = "Line abreast (L)", ToggleMode = true, TooltipText = "Your divisions sail in line abreast instead of in column (L)." };
+        AddHotkeyBadge(_laySmoke, "6");
+        _lineFormation = new Button { Text = "Line abreast (L)", ToggleMode = true, TooltipText = "Your divisions sail in line abreast instead of in column (L or 7)." };
         _lineFormation.Toggled += pressed => _sim?.SetFormation(0, pressed ? DivisionFormation.Line : DivisionFormation.Column);
         fire.AddChild(_lineFormation);
+        AddHotkeyBadge(_lineFormation, "7");
         var divisionRow = new HBoxContainer();
         body.AddChild(divisionRow);
-        _splitOff = new Button { Text = "Split off (X)", TooltipText = "The selected ship leaves its division and sails as one of its own (X)." };
+        _splitOff = new Button { Text = "Split off (X)", TooltipText = "The selected ship leaves its division and sails as one of its own (X or 8)." };
         _splitOff.Pressed += SplitOff;
         divisionRow.AddChild(_splitOff);
-        _joinNearest = new Button { Text = "Join division (J)", TooltipText = "The selected ship joins the end of your nearest other division (J)." };
+        AddHotkeyBadge(_splitOff, "8");
+        _joinNearest = new Button { Text = "Join division (J)", TooltipText = "The selected ship joins the end of your nearest other division (J or 9)." };
         _joinNearest.Pressed += JoinNearest;
         divisionRow.AddChild(_joinNearest);
+        AddHotkeyBadge(_joinNearest, "9");
         _avoidTorpedoes = new Button { Text = "Avoid torps (V)", ToggleMode = true,
             TooltipText = "The ships following in the selected ship's division turn away from torpedoes heading their way (V)." };
         _avoidTorpedoes.Toggled += on =>
@@ -1557,7 +1595,7 @@ public sealed partial class BattleView : Control
         };
         divisionRow.AddChild(_avoidTorpedoes);
         _retreat = new Button { Text = "Retreat (R)", ToggleMode = true,
-            TooltipText = "The selected ship's division sails directly away from the enemy (R)." };
+            TooltipText = "The selected ship's division sails directly away from the enemy (R or 0)." };
         _retreat.Toggled += on =>
         {
             if (_sim is { Winner: null } && _fleetBattle?.Result is null && Commanded() is { } ship && _sim.Retreat(ship.Division, on))
@@ -1565,6 +1603,50 @@ public sealed partial class BattleView : Control
             SyncOrders();
         };
         divisionRow.AddChild(_retreat);
+        AddHotkeyBadge(_retreat, "0");
+        AddHotkeyBadge(_avoidTorpedoes, "V");
+
+        // Bottom-centre division card, above the orders card, as in the original's battle HUD.
+        var (divCard, divBox) = Ui.Panel();
+        _divisionCard = divCard;
+        divCard.AnchorLeft = 0.5f;
+        divCard.AnchorRight = 0.5f;
+        divCard.AnchorTop = 1f;
+        divCard.AnchorBottom = 1f;
+        divCard.OffsetLeft = -132f;
+        divCard.OffsetRight = 132f;
+        divCard.OffsetTop = -314f;
+        divCard.OffsetBottom = -220f;
+        divCard.GrowHorizontal = GrowDirection.Both;
+        divCard.GrowVertical = GrowDirection.Begin;
+        divCard.MouseFilter = MouseFilterEnum.Stop;
+        parent.AddChild(divCard);
+        _divisionTitle = Ui.Label("Div --", 16, UiTheme.Accent);
+        _divisionTitle.HorizontalAlignment = HorizontalAlignment.Center;
+        divBox.AddChild(_divisionTitle);
+        _divisionFormation = Ui.Label("Battle Line", 13, UiTheme.TextPrimary);
+        _divisionFormation.HorizontalAlignment = HorizontalAlignment.Center;
+        divBox.AddChild(_divisionFormation);
+        _divisionStats = Ui.Label("--", 12, UiTheme.TextSecondary);
+        _divisionStats.HorizontalAlignment = HorizontalAlignment.Center;
+        divBox.AddChild(_divisionStats);
+        _objectiveLabel = Ui.Label("", 11, UiTheme.TextSecondary);
+        _objectiveLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _objectiveLabel.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        divBox.AddChild(_objectiveLabel);
+    }
+
+    private static void AddHotkeyBadge(Control control, string badge)
+    {
+        var label = Ui.Label(badge, 11, UiTheme.Accent);
+        label.AddThemeStyleboxOverride("normal", UiTheme.BadgeBox());
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.CustomMinimumSize = new Vector2(20, 18);
+        label.MouseFilter = MouseFilterEnum.Ignore;
+        label.ZIndex = 3;
+        control.AddChild(label);
+        label.Position = new Vector2(4, -8);
     }
 
     private Button _splitOff = null!, _joinNearest = null!, _avoidTorpedoes = null!, _retreat = null!;
@@ -1676,6 +1758,16 @@ public sealed partial class BattleView : Control
             case Key.J: JoinNearest(); break;
             case Key.V: if (!_avoidTorpedoes.Disabled) _avoidTorpedoes.ButtonPressed = !_avoidTorpedoes.ButtonPressed; break;
             case Key.R: if (!_retreat.Disabled) _retreat.ButtonPressed = !_retreat.ButtonPressed; break;
+            case Key.Key1: _helm.ButtonPressed = !_helm.ButtonPressed; break;
+            case Key.Key2: Turn(-15f); break;
+            case Key.Key3: Turn(15f); break;
+            case Key.Key4: _holdFire.ButtonPressed = !_holdFire.ButtonPressed; break;
+            case Key.Key5: _holdTorpedoes.ButtonPressed = !_holdTorpedoes.ButtonPressed; break;
+            case Key.Key6: LaySmoke(); break;
+            case Key.Key7: _lineFormation.ButtonPressed = !_lineFormation.ButtonPressed; break;
+            case Key.Key8: SplitOff(); break;
+            case Key.Key9: JoinNearest(); break;
+            case Key.Key0: if (!_retreat.Disabled) _retreat.ButtonPressed = !_retreat.ButtonPressed; break;
             default: return;
         }
         GetViewport().SetInputAsHandled();
@@ -1715,6 +1807,81 @@ public sealed partial class BattleView : Control
     private void RefreshLeave() =>
         _leave.Disabled = _fleetBattle is not { Result: null } open || !open.Simulation.CanLeave(0);
 
+    private void UpdateCrewCard(BattleShip? ship)
+    {
+        if (ship is null)
+        {
+            _crewComplement.Text = "Complement --";
+            _crewLevel.Text = "Training Level: --";
+            foreach (var skill in _crewSkills) skill.Text = "--";
+            foreach (var station in _crewStations) station.Text = "--";
+            return;
+        }
+        float total = ship.Spec.TotalCrew;
+        float aboard = ship.Crew;
+        float losses = total > 0f ? Math.Clamp(1f - aboard / total, 0f, 1f) : 0f;
+        _crewComplement.Text = total > 0f
+            ? $"Complement {aboard:N0}/{total:N0} ({losses:P1} losses)"
+            : "Complement --";
+        var training = CrewTrainingLevel.At(_rules.CrewLevels, ship.Spec.CrewTrainingAmount);
+        _crewLevel.Text = $"Training Level: {CrewTrainingLevel.Names[CrewTrainingLevel.Index(ship.Spec.CrewTrainingAmount)]}";
+        _crewSkills[0].Text = $"Accuracy {CrewTrainingLevel.Percent(training.Accuracy)}";
+        _crewSkills[1].Text = $"Aiming {CrewTrainingLevel.Percent(training.Aiming)}";
+        _crewSkills[2].Text = $"Reload Time {CrewTrainingLevel.Percent(training.Reload)}";
+        _crewSkills[3].Text = $"Damage Control {CrewTrainingLevel.Percent(training.DamageControl)}";
+        CrewStation[] stations = { CrewStation.MainGuns, CrewStation.SecondaryGuns, CrewStation.Torpedoes, CrewStation.Control };
+        string[] names = { "Main Guns", "Sec Guns", "Torpedoes", "Control" };
+        for (int i = 0; i < stations.Length; i++)
+        {
+            float needed = ship.StationCrewNeeded(stations[i]);
+            float ready = ship.IsSunk ? 0f : needed > 0f ? Math.Clamp(ship.StationCrewAboard(stations[i]) / needed, 0f, 1f) : 1f;
+            _crewStations[i].Text = $"{names[i]} {ready:P0}";
+        }
+    }
+
+    private void UpdateDivisionCard(BattleShip? ship)
+    {
+        if (_sim is null || ship is null)
+        {
+            _divisionCard.Visible = false;
+            return;
+        }
+        _divisionCard.Visible = true;
+        var sameSide = _sim.Divisions.Where(d => d.Side == ship.Spec.Side).ToList();
+        int index = sameSide.IndexOf(ship.Division) + 1;
+        if (index <= 0) index = ship.Division.Id + 1;
+        _divisionTitle.Text = $"Div {index} · {ship.Division.Type.ToUpperInvariant()}";
+        _divisionFormation.Text = ship.Division.Formation == DivisionFormation.Line ? "Line Abreast" : "Battle Line";
+        int afloat = ship.Division.Ships.Count(s => !s.IsSunk);
+        _divisionStats.Text = $"{afloat}/{ship.Division.Ships.Count} ships · {ship.Division.Leader?.Spec.Name ?? "—"}";
+        int enemySunk = _ships.Count(v => v.Ship.Spec.Side != 0 && v.Ship.IsSunk);
+        float enemyTons = _ships.Where(v => v.Ship.Spec.Side != 0 && v.Ship.IsSunk).Sum(v => v.Ship.Spec.Tonnage);
+        int ownSunk = _ships.Count(v => v.Ship.Spec.Side == 0 && v.Ship.IsSunk);
+        float ownTons = _ships.Where(v => v.Ship.Spec.Side == 0 && v.Ship.IsSunk).Sum(v => v.Ship.Spec.Tonnage);
+        _divisionStats.Text += $"\nVanquished {enemySunk} ({enemyTons:N0} t) · Lost {ownSunk} ({ownTons:N0} t)";
+        if (_fleetBattle?.Objectives is { } objectives)
+        {
+            var list = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
+            _objectiveLabel.Text = list.Count == 0 ? "" : "Objective: " + string.Join(", ", list.Select(DescribeObjective));
+        }
+        else
+        {
+            _objectiveLabel.Text = "Objective: destroy or rout the enemy fleet";
+        }
+    }
+
+    private static string DescribeObjective(BattleObjective objective)
+    {
+        string target = objective.ShipClass is { Length: > 0 } shipClass ? shipClass : "fleet";
+        return objective.Kind switch
+        {
+            BattleObjectiveKind.SinkTonnage => $"sink {objective.Percent:0.#}% {target} tonnage",
+            BattleObjectiveKind.Protect => $"protect {objective.Percent:0.#}% {target}",
+            BattleObjectiveKind.Kill => $"kill {objective.Percent:0.#}% {target}",
+            _ => $"sink {objective.Percent:0.#}% {target}",
+        };
+    }
+
     private void UpdateStatus()
     {
         _pause.Text = _pause.ButtonPressed ? "Resume" : "Pause";
@@ -1725,6 +1892,8 @@ public sealed partial class BattleView : Control
         _gunCards.Ship = Commanded();
         _timeLabel.Text = TimeSpan.FromSeconds(Time).ToString(@"h\:mm\:ss");
         _shipCardTitle.Text = mapped is null ? "No ship" : mapped.Spec.Name;
+        UpdateCrewCard(mapped);
+        UpdateDivisionCard(mapped);
         if (_sim is null || _ships.Count < 2)
         {
             _status.Text = "Pick two ships and start the battle.";

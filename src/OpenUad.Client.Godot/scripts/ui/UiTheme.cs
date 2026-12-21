@@ -53,6 +53,10 @@ public static class UiTheme
         Box(active ? Accent : hover ? new Color(0.205f, 0.180f, 0.125f, 0.94f) : new Color(0.070f, 0.076f, 0.084f, 0.88f),
             active ? AccentHover : hover ? Accent : Border, 7, 13);
 
+    /// <summary>A small dark badge with a gold rim for battle hotkey numbers.</summary>
+    public static StyleBoxFlat BadgeBox() =>
+        Box(new Color(0.075f, 0.080f, 0.080f, 0.98f), Accent, 1, 4);
+
     /// <summary>Styles a button as the gold call-to-action (as the original's Next Turn).</summary>
     public static void MakePrimary(Button button)
     {
