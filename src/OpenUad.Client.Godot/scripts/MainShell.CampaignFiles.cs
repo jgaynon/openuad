@@ -18,6 +18,7 @@ public partial class MainShell
     private Button _loadCampaignButton = null!;
     private Label _campaignFileStatus = null!;
     private FileDialog _campaignFiles = null!;
+    private string? _lastLoadDirectory;
     private bool _vanillaTrial;
 
     private void BuildCampaignFileControls(VBoxContainer root)
@@ -37,8 +38,7 @@ public partial class MainShell
         BuildNewCampaignControls(row);
         row.AddChild(_campaignFileStatus);
 
-        _campaignFiles = new FileDialog { Access = FileDialog.AccessEnum.Userdata };
-        _campaignFiles.AddFilter($"*{OpenUadCampaignSave.Extension}", "OpenUAD campaigns");
+        _campaignFiles = new FileDialog { Access = FileDialog.AccessEnum.Filesystem };
         AddChild(_campaignFiles);
         _saveCampaignButton.Pressed += () => OpenCampaignDialog(save: true);
         _loadCampaignButton.Pressed += () => OpenCampaignDialog(save: false);
@@ -55,18 +55,22 @@ public partial class MainShell
             FileMode = FileDialog.FileModeEnum.OpenFile, Title = "Open a vanilla save for inspection" };
         vanillaFiles.AddFilter("*.bin", "Vanilla campaign saves");
         AddChild(vanillaFiles);
-        inspect.Pressed += () => vanillaFiles.PopupCenteredRatio(0.7f);
+        inspect.Pressed += () =>
+        {
+            if (_lastLoadDirectory is not null && Directory.Exists(_lastLoadDirectory))
+                vanillaFiles.CurrentDir = _lastLoadDirectory;
+            vanillaFiles.PopupCenteredRatio(0.7f);
+        };
         vanillaFiles.FileSelected += InspectVanillaSave;
     }
 
     private void InspectVanillaSave(string path)
     {
+        string fullPath = ProjectSettings.GlobalizePath(path);
+        _lastLoadDirectory = Path.GetDirectoryName(fullPath);
         try
         {
-            var decoded = UadSaveReader.ReadFile(ProjectSettings.GlobalizePath(path));
-            if (decoded.CampaignVersion != 53 || decoded.StartYear is null || decoded.CurrentTurn is null)
-                throw new InvalidDataException("This preview supports vanilla campaign save schema 53.");
-            var save = CampaignSave.Read(decoded);
+            var save = ReadVanillaSave(fullPath);
             var text = new System.Text.StringBuilder();
             text.AppendLine($"Start year {save.StartYear}  ·  Turn {save.Turn}  ·  {save.Difficulty?.ToString() ?? "Unknown difficulty"}");
             text.AppendLine($"Player: {save.HumanPlayerId ?? "Unknown"}");
@@ -94,22 +98,20 @@ public partial class MainShell
                 text.AppendLine($"Player research in progress: {player.ResearchProgress?.Values.Count(value => value is > 0f and < 100f) ?? 0}");
             }
             text.AppendLine();
-            bool canLoad = _gameData is not null && _sim.IsAtTurnBoundary &&
-                save.HumanPlayerId is not null && save.Difficulty.HasValue && save.Turn >= 0 &&
-                save.CreateOwnFleet == false && save.CampaignCompleted == false;
+            bool canLoad = CanLoadVanillaSave(save);
             text.Append(canLoad
-                ? "Load replaces the current session with a test import. The original save is read-only. Turn outcomes can differ from vanilla."
+                ? "Load replaces the current session with this campaign. The original .bin save is read-only; saving writes a new .openuad file. Turn outcomes can still differ from vanilla."
                 : "Read-only preview. The current campaign is still active.");
-            var dialog = new AcceptDialog { Title = $"Vanilla save · {Path.GetFileName(path)}", DialogText = text.ToString() };
+            var dialog = new AcceptDialog { Title = $"Vanilla save · {Path.GetFileName(fullPath)}", DialogText = text.ToString() };
             AddChild(dialog);
             if (canLoad)
             {
-                dialog.AddButton("Load test campaign", false, "load");
+                dialog.AddButton("Load campaign", false, "load");
                 dialog.CustomAction += action =>
                 {
                     if (action != "load") return;
                     dialog.QueueFree();
-                    LoadVanillaTrial(save);
+                    LoadVanillaTrial(save, fullPath);
                 };
             }
             dialog.Confirmed += dialog.QueueFree;
@@ -122,7 +124,39 @@ public partial class MainShell
         }
     }
 
-    private void LoadVanillaTrial(SavedCampaign save)
+    private static SavedCampaign ReadVanillaSave(string fullPath)
+    {
+        var decoded = UadSaveReader.ReadFile(fullPath);
+        if (decoded.CampaignVersion != 53 || decoded.StartYear is null || decoded.CurrentTurn is null)
+            throw new InvalidDataException("This loader supports vanilla campaign save schema 53.");
+        return CampaignSave.Read(decoded);
+    }
+
+    private bool CanLoadVanillaSave(SavedCampaign save) =>
+        _gameData is not null && _sim.IsAtTurnBoundary &&
+        save.HumanPlayerId is not null && save.Difficulty.HasValue && save.Turn >= 0 &&
+        save.CreateOwnFleet == false && save.CampaignCompleted == false;
+
+    private void LoadVanillaSaveFromCli()
+    {
+        if (CliValue("--load-vanilla-save") is not { } rawPath || _gameData is null) return;
+        string fullPath = ProjectSettings.GlobalizePath(rawPath);
+        try
+        {
+            var save = ReadVanillaSave(fullPath);
+            if (!CanLoadVanillaSave(save))
+                throw new InvalidDataException("This vanilla save cannot be loaded as an active campaign.");
+            LoadVanillaTrial(save, fullPath);
+            GD.Print($"[OpenUAD] Loaded vanilla save read-only: {fullPath} (turn {_sim.CurrentTurn}, {_sim.Nations.Count} nations)");
+        }
+        catch (Exception ex) when (IsCampaignFileError(ex) || ex is OverflowException)
+        {
+            GD.PushWarning($"--load-vanilla-save {rawPath}: {ex.Message}");
+            SetCampaignFileStatus($"Vanilla import failed. {ex.Message}");
+        }
+    }
+
+    private void LoadVanillaTrial(SavedCampaign save, string sourcePath)
     {
         if (!_sim.IsAtTurnBoundary || _gameData is null) return;
         try
@@ -130,6 +164,11 @@ public partial class MainShell
             var loaded = CampaignFactory.FromSave(save, _gameData, _shipCatalog);
             if (loaded.Nations.Count(nation => nation.IsHuman) != 1)
                 throw new InvalidDataException("The saved player is missing from the local game data.");
+            _battleRules ??= new BattleRules(_gameData.Params, PenetrationTable.FromGameData(_gameData))
+            {
+                CrewLevels = CrewTrainingLevel.FromGameData(_gameData),
+            };
+            loaded.BattleRules = _battleRules;
             _sim = loaded;
             ConfigureBattleWeather(_sim);
             _vanillaTrial = true;
@@ -137,7 +176,7 @@ public partial class MainShell
             _enemyNation = null;
             _battleLog.Text = "";
             RefreshAllViews();
-            SetCampaignFileStatus("Vanilla test import · Experimental turn outcomes");
+            SetCampaignFileStatus($"Loaded vanilla save {Path.GetFileName(sourcePath)} (read-only) · Save creates a new {OpenUadCampaignSave.Extension}");
         }
         catch (Exception ex) when (IsCampaignFileError(ex))
         {
@@ -147,15 +186,42 @@ public partial class MainShell
 
     private void OpenCampaignDialog(bool save)
     {
-        if (!_sim.IsAtTurnBoundary || (save && _vanillaTrial)) return;
+        if (!_sim.IsAtTurnBoundary) return;
         try
         {
-            Directory.CreateDirectory(ProjectSettings.GlobalizePath(CampaignDirectory));
-            _campaignFiles.FileMode = save ? FileDialog.FileModeEnum.SaveFile : FileDialog.FileModeEnum.OpenFile;
-            _campaignFiles.Title = save ? "Save campaign" : "Load campaign";
-            _campaignFiles.CurrentDir = CampaignDirectory;
-            string prefix = _demoCampaign ? CurrentDemoScenario()?.Name ?? "Demo campaign" : "Campaign";
-            _campaignFiles.CurrentFile = save ? $"{prefix} {_sim.StartYear}{OpenUadCampaignSave.Extension}" : "";
+            string campaignsDir = ProjectSettings.GlobalizePath(CampaignDirectory);
+            Directory.CreateDirectory(campaignsDir);
+            _campaignFiles.ClearFilters();
+            if (save)
+            {
+                _campaignFiles.Access = FileDialog.AccessEnum.Userdata;
+                _campaignFiles.AddFilter($"*{OpenUadCampaignSave.Extension}", "OpenUAD campaigns");
+                _campaignFiles.FileMode = FileDialog.FileModeEnum.SaveFile;
+                _campaignFiles.Title = "Save campaign";
+                _campaignFiles.CurrentDir = CampaignDirectory;
+                string prefix = _demoCampaign ? CurrentDemoScenario()?.Name ?? "Demo campaign" : "Campaign";
+                _campaignFiles.CurrentFile = $"{prefix} {_sim.StartYear}{OpenUadCampaignSave.Extension}";
+            }
+            else
+            {
+                _campaignFiles.Access = FileDialog.AccessEnum.Filesystem;
+                if (!_demoCampaign && _gameData is not null)
+                {
+                    _campaignFiles.AddFilter($"*{OpenUadCampaignSave.Extension},*.bin", "OpenUAD and vanilla saves");
+                    _campaignFiles.AddFilter($"*{OpenUadCampaignSave.Extension}", "OpenUAD campaigns");
+                    _campaignFiles.AddFilter("*.bin", "Vanilla campaign saves");
+                }
+                else
+                {
+                    _campaignFiles.AddFilter($"*{OpenUadCampaignSave.Extension}", "OpenUAD campaigns");
+                }
+                _campaignFiles.FileMode = FileDialog.FileModeEnum.OpenFile;
+                _campaignFiles.Title = "Load campaign";
+                _campaignFiles.CurrentDir = _lastLoadDirectory is not null && Directory.Exists(_lastLoadDirectory)
+                    ? _lastLoadDirectory
+                    : campaignsDir;
+                _campaignFiles.CurrentFile = "";
+            }
             _campaignFiles.PopupCenteredRatio(0.7f);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -166,7 +232,7 @@ public partial class MainShell
 
     private void SaveCampaign(string path)
     {
-        if (!_sim.IsAtTurnBoundary || _vanillaTrial) return;
+        if (!_sim.IsAtTurnBoundary) return;
         try
         {
             OpenUadCampaignSave.Write(ProjectSettings.GlobalizePath(path), _sim);
@@ -181,14 +247,30 @@ public partial class MainShell
     private void LoadCampaign(string path)
     {
         if (!_sim.IsAtTurnBoundary) return;
+        string fullPath = ProjectSettings.GlobalizePath(path);
+        _lastLoadDirectory = Path.GetDirectoryName(fullPath);
+        if (Path.GetExtension(fullPath).Equals(".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_demoCampaign || _gameData is null)
+            {
+                SetCampaignFileStatus("Vanilla saves require local game data.");
+                return;
+            }
+            InspectVanillaSave(fullPath);
+            return;
+        }
         CampaignSimulation loaded;
         Dictionary<BattleShipSpec, OutfittedShip> outfits;
         try
         {
-            loaded = OpenUadCampaignSave.Read(ProjectSettings.GlobalizePath(path), _sim.Params, _battleRules);
+            loaded = OpenUadCampaignSave.Read(fullPath, _sim.Params, _battleRules);
             outfits = _demoCampaign ? new() : RestoreFleetOutfits(loaded);
-            ConfigureDefaultFleetTheatre(loaded);
-            ApplyTheatrePortCapacities(loaded);
+            bool isImportedVanilla = IsImportedVanillaCampaign(loaded);
+            if (!isImportedVanilla)
+            {
+                ConfigureDefaultFleetTheatre(loaded);
+                ApplyTheatrePortCapacities(loaded);
+            }
         }
         catch (Exception ex) when (IsCampaignFileError(ex))
         {
@@ -198,14 +280,18 @@ public partial class MainShell
 
         _sim = loaded;
         ConfigureBattleWeather(_sim);
-        _vanillaTrial = false;
+        _vanillaTrial = IsImportedVanillaCampaign(loaded);
         _fleetOutfits.Clear();
         foreach (var (spec, outfit) in outfits) _fleetOutfits.Add(spec, outfit);
-        _enemyNation = FindFleetRival(_sim);
+        _enemyNation = _vanillaTrial ? null : FindFleetRival(_sim);
         _battleLog.Text = "";
         RefreshAllViews();
         SetCampaignFileStatus($"Loaded {Path.GetFileName(path)}");
     }
+
+    private static bool IsImportedVanillaCampaign(CampaignSimulation campaign) =>
+        campaign.ImportedTaskForces.Count > 0 || campaign.ImportedSeaAreas.Count > 0 ||
+        campaign.Nations.Any(n => n.ImportedEconomy is not null || n.Fleet.Any(s => s.ImportedState is not null));
 
     private Dictionary<BattleShipSpec, OutfittedShip> RestoreFleetOutfits(CampaignSimulation campaign)
     {
@@ -214,6 +300,7 @@ public partial class MainShell
             .Where(s => !s.IsSunk).Select(s => (n, s))).ToArray())
         {
             var ship = saved;
+            if (ship.Blueprint is null && ship.ImportedState is not null) continue;
             if (ship.Blueprint is not { } design || _outfitter is null ||
                 !_shipCatalog.Parts.TryGetValue(design.HullPartName, out var hull) || hull.Type != "hull" ||
                 _outfitter.Outfit(hull, design.TargetDisplacementTons) is not { } outfit ||

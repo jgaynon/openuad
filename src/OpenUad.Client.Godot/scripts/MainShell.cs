@@ -101,6 +101,7 @@ public partial class MainShell : Control
         }
         StartBattleFromCli();
         PrepareFleets();
+        LoadVanillaSaveFromCli();
         StartCampaignBattleFromCli();
         if (!string.IsNullOrEmpty(_screenshotPath) && !_sim.HasPendingFleetBattle && CliValue("--tab") is { } tab)
         {
@@ -592,7 +593,7 @@ public partial class MainShell : Control
         RefreshCampaignMap();
         RefreshDemoShipOrder();
         _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
-        _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary || _vanillaTrial;
+        _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         if (_newDemoButton is not null) _newDemoButton.Disabled = !_sim.IsAtTurnBoundary;
         if (_newCampaignButton is not null) _newCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         _loadCampaignButton.Disabled = !_sim.IsAtTurnBoundary;

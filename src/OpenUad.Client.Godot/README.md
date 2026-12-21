@@ -65,7 +65,9 @@ In the standalone demo, use **Order demo cruiser** to exercise the same process.
 ### Campaign saves
 
 Use **Save campaign** and **Load campaign** after completing the current turn and any battle. OpenUAD stores
-`.openuad` files in its own `user://campaigns` folder by default. Saves retain the
+`.openuad` files in its own `user://campaigns` folder by default. **Load campaign** also accepts vanilla
+`.bin` campaign saves (schema 53) read-only through a preview confirmation; the original `.bin` file is
+never modified, and saving creates a new `.openuad` file in `user://campaigns`. Saves retain the
 date, finances, research, diplomacy, commissioned designs, surviving ships,
 readiness, fleet positions and routes in progress. Return to the fleet after a tactical
 battle to apply the result before saving. Version 1 campaigns start with both fleets
@@ -138,3 +140,4 @@ Put these after `--`:
 | `--battle-view 0`, `1` or `2` | Follow the first ship, the second ship or both |
 | `--screenshot PATH` | Save a screenshot and quit |
 | `--tab TEXT` | With `--screenshot`, show the tab whose name contains TEXT (e.g. `Fleet`) |
+| `--load-vanilla-save PATH` | Load a vanilla schema-53 `.bin` save read-only at launch |

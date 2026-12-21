@@ -615,6 +615,7 @@ internal static class CampaignSaveTests
     {
         string? savePath = FindSave();
         if (savePath is null) return; // Local copies only.
+        byte[] saveHashBefore = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(savePath));
         var summary = UadSaveReader.ReadFile(savePath);
         var saved = CampaignSave.Read(summary);
         Assert(saved.StartYear == 1900, $"start year {saved.StartYear}");
@@ -686,6 +687,7 @@ internal static class CampaignSaveTests
 
         // Continuing the real campaign: the save's state overrides the table baseline.
         var continued = CampaignFactory.FromSave(saved, tables, catalog, humanPlayerId: "china");
+        continued.BattleRules = rules;
         Assert(continued.StartYear == saved.StartYear && continued.CurrentTurn == saved.Turn, "the saved date must be restored");
         foreach (var nation in continued.Nations)
         {
@@ -704,6 +706,22 @@ internal static class CampaignSaveTests
         var continuedSummary = continued.NextTurn();
         Console.WriteLine($"  continued campaign: turn {continued.CurrentTurn}, {continuedSummary.Nations.Count} nations, cash {continued.Nations.First(n => n.Id == "china").Cash:N0}");
         Assert(double.IsFinite(continued.Nations.First(n => n.Id == "china").Cash), "cash must stay finite after a turn");
+
+        // Saving a continued vanilla import as a new .openuad file must round-trip cleanly without touching the original.
+        string roundtripDir = Directory.CreateTempSubdirectory("openuad-vanilla-save").FullName;
+        try
+        {
+            string outPath = Path.Combine(roundtripDir, "imported.openuad");
+            OpenUadCampaignSave.Write(outPath, continued);
+            var reopened = OpenUadCampaignSave.Read(outPath, continued.Params, continued.BattleRules);
+            AssertCampaignParity(continued, reopened, "vanilla import reload");
+        }
+        finally
+        {
+            Directory.Delete(roundtripDir, recursive: true);
+        }
+        byte[] saveHashAfter = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(savePath));
+        Assert(saveHashBefore.SequenceEqual(saveHashAfter), "loading and continuing a vanilla save must never modify the original file");
 
         // Relations: the save stores the relationMatrix score for the start decade with its sign.
         int compared = 0;
@@ -907,6 +925,18 @@ internal static class CampaignSaveTests
 
     private static string? FindSave()
     {
+        if (Environment.GetEnvironmentVariable("OPENUAD_BATTLE_FIXTURES") is { Length: > 0 } fixtures)
+        {
+            string fixtureBackups = Path.Combine(fixtures, "iso-base", "save-backups");
+            if (Directory.Exists(fixtureBackups))
+            {
+                var save = Directory.EnumerateFiles(fixtureBackups, "save_*.bin", SearchOption.AllDirectories)
+                    .OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault(f => new FileInfo(f).Length > 100_000);
+                if (save is not null) return save;
+            }
+            string t0 = Path.Combine(fixtures, "iso-base", "t0.bin");
+            if (File.Exists(t0) && new FileInfo(t0).Length > 100_000) return t0;
+        }
         string? dir = AppContext.BaseDirectory;
         for (int i = 0; i < 10 && dir is not null; i++)
         {
@@ -924,6 +954,19 @@ internal static class CampaignSaveTests
 
     private static LoadedGameData? LoadVanillaTables()
     {
+        if (Environment.GetEnvironmentVariable("OPENUAD_BATTLE_FIXTURES") is { Length: > 0 } fixtures)
+        {
+            foreach (string rel in new[]
+            {
+                Path.Combine("iso-base", "unused", "Default_Files", "UAD_Files"),
+                Path.Combine("iso-taf", "unused", "Default_Files", "UAD_Files"),
+            })
+            {
+                string cand = Path.Combine(fixtures, rel);
+                if (File.Exists(Path.Combine(cand, "players.csv")))
+                    return ModOverlayLoader.Load(cand, Array.Empty<ModLayerSpec>());
+            }
+        }
         string? dir = AppContext.BaseDirectory;
         for (int i = 0; i < 8 && dir is not null; i++)
         {
