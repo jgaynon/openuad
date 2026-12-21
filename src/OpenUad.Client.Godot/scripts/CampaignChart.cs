@@ -52,8 +52,12 @@ public partial class CampaignChart : Control
     /// <summary>A port or sea area from an imported vanilla campaign save.</summary>
     public readonly record struct ImportedPlace(string Id, string Name, CampaignPlaceKind Kind, double Longitude, double Latitude, string? OwnerId = null);
 
-    /// <summary>A task force marker from an imported vanilla campaign save.</summary>
-    public readonly record struct ImportedTaskForce(string Id, string NationId, string Name, double Longitude, double Latitude, bool IsPlayer, int ShipCount);
+    /// <summary>A task force marker from an imported vanilla campaign save; origin/destination are chart positions of
+    /// its route places so a moving force can be drawn partway along its route.</summary>
+    public readonly record struct ImportedTaskForce(string Id, string NationId, string Name, double Longitude, double Latitude,
+        bool IsPlayer, int ShipCount,
+        double? OriginLongitude = null, double? OriginLatitude = null,
+        double? DestinationLongitude = null, double? DestinationLatitude = null);
 
     /// <summary>Shades the land by the nearest province's holder. Redraws only when something changed.</summary>
     public void SetTerritories(IReadOnlyList<Territory> territories)
@@ -251,6 +255,15 @@ public partial class CampaignChart : Control
                 float y = Math.Clamp(point.Y - 6, minY, MathF.Max(minY, _chart.End.Y - font.GetDescent(fontSize) - 2));
                 DrawString(font, new Vector2(x, y), place.Name, fontSize: fontSize, modulate: color);
             }
+        }
+        // The selected task force's ordered route, from its origin place to its destination place.
+        foreach (var tf in _importedTaskForces)
+        {
+            if (tf.Id != _selectedTaskForce || tf.DestinationLongitude is not { } destLon || tf.DestinationLatitude is not { } destLat) continue;
+            var from = ProjectCoord(tf.OriginLongitude ?? tf.Longitude, tf.OriginLatitude ?? tf.Latitude);
+            var to = ProjectCoord(destLon, destLat);
+            var corners = new[] { _chart.Position, new Vector2(_chart.End.X, _chart.Position.Y), _chart.End, new Vector2(_chart.Position.X, _chart.End.Y) };
+            DrawClippedSegment(from, to, corners, SelectedRoute, 2f);
         }
         var grouped = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var tf in _importedTaskForces)

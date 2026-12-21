@@ -78,7 +78,24 @@ public partial class MainShell
     /// <summary>Opens the new-campaign dialog (from the menu or the top bar).</summary>
     private void OpenNewCampaignDialog()
     {
-        if (_newCampaignDialog is null || !_sim.IsAtTurnBoundary) return;
+        if (_newCampaignDialog is null)
+        {
+            // Without the game's data files there is no year/nation list to choose from; explain instead of doing nothing.
+            var notice = new AcceptDialog
+            {
+                Title = "New campaign",
+                DialogText = "Starting a new campaign needs the game's data files (a local Steam install of Ultimate Admiral: Dreadnoughts).",
+            };
+            AddChild(notice);
+            notice.Confirmed += notice.QueueFree;
+            notice.PopupCentered();
+            return;
+        }
+        if (!_sim.IsAtTurnBoundary)
+        {
+            SetCampaignFileStatus("Finish the turn or battle before starting a new campaign.");
+            return;
+        }
         _newCampaignDialog.PopupCentered();
     }
 

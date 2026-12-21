@@ -225,5 +225,8 @@ public partial class MainShell
         RefreshAllViews(summary);
         if (_sim.PendingWartimeEncounter is not null || FindPeaceOffer() is not null)
             _tabs.CurrentTab = _tabs.GetChildren().OfType<Control>().First(c => c.Name == "Fleet & Battles").GetIndex();
+        // Autosave after each finished turn in interactive play, so Continue picks up where the player left off.
+        if (_autoSaveEnabled && _sim.IsAtTurnBoundary && _sim.PendingWartimeEncounter is null && TryAutosave())
+            SetCampaignFileStatus($"Autosaved · Turn {_sim.CurrentTurn}");
     }
 }

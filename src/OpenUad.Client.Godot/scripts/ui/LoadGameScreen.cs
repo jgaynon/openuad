@@ -115,7 +115,8 @@ public partial class LoadGameScreen : Control
     {
         string when = info.LastWrittenUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         string nation = string.IsNullOrEmpty(info.Nation) ? "?" : info.Nation;
-        string tag = info.IsImportedVanilla ? " · vanilla" : "";
+        string tag = (info.IsImportedVanilla ? " · vanilla" : "") +
+            (info.FileName.StartsWith("autosave", StringComparison.OrdinalIgnoreCase) ? " · autosave" : "");
         return $"{nation} · {info.StartYear} · {CampaignDate(info.StartYear, info.Turn)} · Turn {info.Turn} · {when}{tag}";
     }
 

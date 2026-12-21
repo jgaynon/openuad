@@ -51,6 +51,20 @@ public partial class MainShell
         var inspect = new Button { Text = "Inspect vanilla save" };
         row.AddChild(inspect);
         row.MoveChild(inspect, _campaignFileStatus.GetIndex());
+        var feedback = new Button
+        {
+            Text = "Feedback",
+            TooltipText = "Report a problem or idea. Saved locally under user://feedback/.",
+        };
+        row.AddChild(feedback);
+        feedback.Pressed += OpenFeedbackDialog;
+        var mainMenu = new Button
+        {
+            Text = "Main menu",
+            TooltipText = "Autosave the campaign and return to the main menu.",
+        };
+        row.AddChild(mainMenu);
+        mainMenu.Pressed += ReturnToMainMenu;
         var vanillaFiles = new FileDialog { Access = FileDialog.AccessEnum.Filesystem,
             FileMode = FileDialog.FileModeEnum.OpenFile, Title = "Open a vanilla save for inspection" };
         vanillaFiles.AddFilter("*.bin", "Vanilla campaign saves");
@@ -158,6 +172,17 @@ public partial class MainShell
                     LaunchImportedBattle();
                     _battle.AdvanceFleetBattle(15f);
                     GD.Print($"[OpenUAD] Launched imported tactical battle from Campaign Map ({_enemyNation?.DisplayName ?? "?"})");
+                }
+                // --vanilla-order DESTINATION orders the selected imported task force there, for capturing the ordered route.
+                if (CliValue("--vanilla-order") is { } destination && _sim.ImportedTaskForces.Count > 0)
+                {
+                    var force = _sim.ImportedTaskForces[0];
+                    _selectedImportedTf = force.Id;
+                    if (_sim.OrderImportedTaskForce(force.Id, destination) is { } problem)
+                        GD.PushWarning($"--vanilla-order {destination}: {problem}");
+                    else
+                        GD.Print($"[OpenUAD] Ordered imported task force {force.Id} to {destination}");
+                    RefreshAllViews();
                 }
             }
             else if (OS.GetCmdlineUserArgs().Contains("--vanilla-battle") && _battle is not null && _battleRules is not null)
@@ -342,6 +367,37 @@ public partial class MainShell
         HideMainMenu();
         HideLoadGameScreen();
         ShowCampaignMap();
+    }
+
+    /// <summary>Autosaves the campaign at a turn boundary to <c>autosave.openuad</c> in the campaign folder.</summary>
+    private bool TryAutosave()
+    {
+        if (!_sim.IsAtTurnBoundary || _sim.HasPendingFleetBattle || _sim.PendingWartimeEncounter is not null) return false;
+        try
+        {
+            string dir = ProjectSettings.GlobalizePath(CampaignDirectory);
+            Directory.CreateDirectory(dir);
+            OpenUadCampaignSave.Write(Path.Combine(dir, "autosave" + OpenUadCampaignSave.Extension), _sim);
+            return true;
+        }
+        catch (Exception ex) when (IsCampaignFileError(ex))
+        {
+            GD.PushWarning($"Autosave failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Autosaves the campaign and shows the main menu over the shell.</summary>
+    private void ReturnToMainMenu()
+    {
+        if (!_sim.IsAtTurnBoundary || _sim.HasPendingFleetBattle)
+        {
+            SetCampaignFileStatus("Finish the turn or battle before returning to the menu.");
+            return;
+        }
+        if (TryAutosave()) SetCampaignFileStatus($"Autosaved · Turn {_sim.CurrentTurn}");
+        HideLoadGameScreen();
+        BuildMainMenu();
     }
 
     private static bool IsImportedVanillaCampaign(CampaignSimulation campaign) =>

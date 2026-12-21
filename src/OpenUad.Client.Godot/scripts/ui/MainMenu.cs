@@ -13,6 +13,7 @@ public partial class MainMenu : Control
     public event Action? NewCampaignPressed;
     public event Action? ContinuePressed;
     public event Action? LoadGamePressed;
+    public event Action? FeedbackPressed;
     public event Action? QuitPressed;
 
     public MainMenu(string dataSource)
@@ -67,6 +68,11 @@ public partial class MainMenu : Control
         loadButton.TooltipText = "Pick a saved campaign, or browse for a vanilla save.";
         loadButton.Pressed += () => { UiSfx.Click(this); LoadGamePressed?.Invoke(); };
         column.AddChild(loadButton);
+
+        var feedbackButton = Ui.PrimaryButton("Send Feedback");
+        feedbackButton.TooltipText = "Report a problem or idea. Saved locally under user://feedback/.";
+        feedbackButton.Pressed += () => { UiSfx.Click(this); FeedbackPressed?.Invoke(); };
+        column.AddChild(feedbackButton);
 
         var quitButton = Ui.PrimaryButton("Quit");
         quitButton.Pressed += () => { UiSfx.Click(this); QuitPressed?.Invoke(); };

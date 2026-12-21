@@ -27,6 +27,7 @@ internal static class OpenUadCampaignSaveTests
         yield return ("Peace offers survive saves, can be declined with a cooldown, and end the war when accepted", PeaceDecisions);
         yield return ("The standalone fleet defeat rule offers peace only after an eligible wartime loss", FleetDefeatPeace);
         yield return ("OpenUAD save summary reads nation, year and turn without restoring the campaign", ReadSummaryMetadata);
+        yield return ("An imported task force sails a charted monthly route to its ordered destination and docks there", ImportedTaskForceOrders);
     }
 
     private static CampaignSimulation Campaign(BattleRules? battle = null)
@@ -61,6 +62,86 @@ internal static class OpenUadCampaignSaveTests
             VictoryPointsA = 415f, VictoryPointsB = 13f, PeaceOfferCooldownTurns = 2,
         });
         return simulation;
+    }
+
+    private static void ImportedTaskForceOrders()
+    {
+        var campaign = Campaign();
+        var player = campaign.Nations.First();
+        player.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false);
+        campaign.ImportedSeaAreas = new[]
+        {
+            new SavedSeaArea("port_sea", new CampaignWorldPoint(36, 0, 0), new[] { "port" }),
+            new SavedSeaArea("far", new CampaignWorldPoint(60, 0, 0), new[] { "far_province" }),
+            new SavedSeaArea("west", new CampaignWorldPoint(-90, 0, 0), new[] { "west_province" }),
+            new SavedSeaArea("uncharted", new CampaignWorldPoint(0, 0, 0), new[] { "x" }),
+        };
+        campaign.ImportedPorts = new[]
+        {
+            new SavedPort("port", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 100_000, SeaAreaId = "port_sea" },
+            new SavedPort("leave", "port", 0, 0, 0, 0, false, 0) { EffectiveCapacity = 100_000, SeaAreaId = "uncharted" },
+        };
+        var start = new CampaignWorldPoint(0, 0, 0);
+        var westStart = new CampaignWorldPoint(90, 0, 0);
+        campaign.ImportedTaskForces = new[]
+        {
+            new SavedTaskForce("ordered", "a", new[] { "s" }, "home", null, "home", 0, start, new[] { start }, Array.Empty<CampaignWorldPoint>())
+                { PathInvalid = true },
+            new SavedTaskForce("seaborne", "a", new[] { "t" }, "home", null, "home", 0, start, new[] { start }, Array.Empty<CampaignWorldPoint>()),
+            new SavedTaskForce("wrapped", "a", new[] { "w" }, "home", null, "home", 0, westStart, new[] { westStart }, Array.Empty<CampaignWorldPoint>()),
+        };
+        var ship = FleetBattleTests.Ship("Imported", 0, 14f, 2f, 8f);
+        SavedVesselState AtSea(string id) => new(SavedVesselStatus.AtSea, id, "open_sea", null, null, null, null)
+        { VesselId = id, Fuel = 90f, RangeKm = 50_000 };
+        foreach (string id in new[] { "s", "t", "w" })
+            player.Fleet.Add(ship with { ImportedState = AtSea(id) });
+
+        Assert(campaign.OrderImportedTaskForce("missing", "port") is not null, "an unknown task force cannot be ordered");
+        Assert(campaign.OrderImportedTaskForce("ordered", "nowhere") is not null, "an unknown destination is refused");
+        Assert(campaign.OrderImportedTaskForce("ordered", "uncharted") is not null &&
+            campaign.OrderImportedTaskForce("ordered", "leave") is not null,
+            "destinations without a charted centre are refused");
+        Assert(campaign.ImportedTaskForces.Single(f => f.Id == "ordered") is { PathIndex: 0, PathInvalid: true },
+            "refused orders change nothing");
+        Assert(campaign.IsChartedImportedDestination("port") && campaign.IsChartedImportedDestination("far") &&
+            !campaign.IsChartedImportedDestination("uncharted"), "charted destinations are the port and sea-area centres");
+
+        Assert(campaign.OrderImportedTaskForce("ordered", "port") is null, "the port order is accepted");
+        var ordered = campaign.ImportedTaskForces.Single(f => f.Id == "ordered");
+        Assert(ordered is { Destination: "port", PathIndex: 0, PathInvalid: false } && ordered.Path.Count == 4 &&
+            Math.Abs(ordered.Path[^1].X - 36f) < 1e-4 && ordered.Position == ordered.Path[0],
+            $"a 36-unit leg takes three monthly points to the port's sea area centre: {ordered.Path.Count} points");
+        Assert(campaign.OrderImportedTaskForce("seaborne", "far") is null, "the sea-area order is accepted");
+        var sea = campaign.ImportedTaskForces.Single(f => f.Id == "seaborne");
+        Assert(sea is { Destination: "far", PathIndex: 0 } && sea.Path.Count == 6 && Math.Abs(sea.Path[^1].X - 60f) < 1e-4,
+            "a 60-unit leg to a sea area takes five monthly points");
+        Assert(campaign.OrderImportedTaskForce("wrapped", "west") is null, "the wrap order is accepted");
+        var wrapped = campaign.ImportedTaskForces.Single(f => f.Id == "wrapped");
+        Assert(wrapped.Path.Count == 3 && Math.Abs(wrapped.Path[^1].X + 90f) < 1e-3 && Math.Abs(wrapped.Path[1].X + 100f) < 1e-3,
+            $"the route wraps across the map seam: {string.Join(",", wrapped.Path.Select(p => p.X))}");
+
+        using var directory = new SaveDirectory();
+        string path = Path.Combine(directory.FullName, "orders.openuad");
+        OpenUadCampaignSave.Write(path, campaign);
+        var reopened = OpenUadCampaignSave.Read(path, campaign.Params, null);
+        Assert(reopened.ImportedTaskForces.Single(f => f.Id == "seaborne") is { Destination: "far", PathIndex: 0, Path.Count: 6 },
+            "the ordered route survives a save");
+
+        for (int turn = 1; turn <= 3; turn++) reopened.NextTurn();
+        var reopenedPlayer = reopened.Nations.First();
+        Assert(reopenedPlayer.Fleet.Single(f => f.ImportedState!.VesselId == "s").ImportedState is { Status: SavedVesselStatus.InPort, Port: "port" } &&
+            reopened.ImportedTaskForces.All(f => f.Id != "ordered"),
+            "the ordered force docks at its port after three turns");
+        var sailing = reopened.ImportedTaskForces.Single(f => f.Id == "seaborne");
+        Assert(sailing.PathIndex == 3 && sailing.Position is { } p && Math.Abs(p.X - 36f) < 1e-3,
+            $"at sea the force is three steps along: idx={sailing.PathIndex} pos={sailing.Position}");
+        for (int turn = 1; turn <= 2; turn++) reopened.NextTurn();
+        var arrived = reopened.ImportedTaskForces.Single(f => f.Id == "seaborne");
+        Assert(arrived.PathIndex == arrived.Path.Count - 1 && arrived.Position is { } q && Math.Abs(q.X - 60f) < 1e-3,
+            $"the sea-bound force arrives at the sea area centre and stays at sea: idx={arrived.PathIndex}");
+        Assert(reopened.ImportedTaskForces.Single(f => f.Id == "wrapped").PathIndex == 2 &&
+            reopened.ImportedTaskForces.Single(f => f.Id == "wrapped").Position is { } w && Math.Abs(w.X + 90f) < 1e-3,
+            "the wrapped force arrives at the western sea area");
     }
 
     private static void ReadSummaryMetadata()

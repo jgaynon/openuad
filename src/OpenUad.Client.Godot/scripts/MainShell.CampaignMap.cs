@@ -25,9 +25,12 @@ public partial class MainShell
     private OptionButton _importedPlacePicker = null!;
     private OptionButton _importedTfPicker = null!;
     private Label _importedDetails = null!;
+    private OptionButton _importedDestPicker = null!;
+    private Button _importedMoveButton = null!;
     private OptionButton _importedOpponentPicker = null!;
     private OptionButton _importedCapPicker = null!;
     private Button _importedBattleButton = null!;
+    private string? _importedOrderNote;
     private CampaignMap? _listedMap;
     private string? _selectedPlace;
     private string? _selectedImportedTf;
@@ -120,6 +123,20 @@ public partial class MainShell
         _importedPlacePicker.ItemSelected += i => SelectMapPlace(_importedPlacePicker.GetItemMetadata((int)i).AsString());
         _importedPanel.AddChild(_importedPlacePicker);
         _importedDetails = ChartLabel(_importedPanel, 14);
+        _importedDestPicker = new OptionButton
+        {
+            FitToLongestItem = false, ClipText = true,
+            TooltipText = "Destination port or sea area for the selected task force",
+        };
+        _importedDestPicker.ItemSelected += _ => _importedOrderNote = null;
+        _importedPanel.AddChild(_importedDestPicker);
+        _importedMoveButton = new Button
+        {
+            Text = "Order task force movement",
+            TooltipText = "Sails the selected task force along a charted monthly route to the chosen destination.",
+        };
+        _importedMoveButton.Pressed += OrderImportedMovement;
+        _importedPanel.AddChild(_importedMoveButton);
         _importedPanel.AddChild(new HSeparator());
         _importedOpponentPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Opponent nation" };
         _importedOpponentPicker.ItemSelected += _ => RefreshImportedBattleButton();
@@ -143,6 +160,7 @@ public partial class MainShell
         _selectedImportedTf = id;
         _selectedPlace = null;
         _selectedProvince = null;
+        _importedOrderNote = null;
         if (_sim.ImportedTaskForces.FirstOrDefault(tf => tf.Id == id) is { } tf &&
             !_sim.Nations.Any(n => n.Id == tf.Nation && n.IsHuman))
         {
@@ -477,15 +495,48 @@ public partial class MainShell
         foreach (var tf in _sim.ImportedTaskForces)
         {
             if (tf.VesselIds.Count == 0) continue;
-            (double Lon, double Lat)? coord = null;
-            if (tf.OriginPort is not null && placeCoords.TryGetValue(tf.OriginPort, out var p)) coord = p;
-            else if (tf.Origin is not null && placeCoords.TryGetValue(tf.Origin, out var o)) coord = o;
-            else if (tf.Destination is not null && placeCoords.TryGetValue(tf.Destination, out var d)) coord = d;
-            if (coord is not { } c) continue;
+            (double Lon, double Lat)? origin = null;
+            if (!string.IsNullOrEmpty(tf.OriginPort) && placeCoords.TryGetValue(tf.OriginPort, out var originPort)) origin = originPort;
+            else if (!string.IsNullOrEmpty(tf.Origin) && placeCoords.TryGetValue(tf.Origin, out var originPlace)) origin = originPlace;
+            (double Lon, double Lat)? destination = !string.IsNullOrEmpty(tf.Destination) && placeCoords.TryGetValue(tf.Destination, out var dest) ? dest : null;
+            origin ??= destination;
+            if (origin is not { } start) continue;
+            // While a force is moving along its route, place its marker partway between its origin and destination.
+            double lon = start.Lon, lat = start.Lat;
+            float progress = tf.Path.Count > 1 && tf.PathIndex > 0
+                ? Math.Clamp(tf.PathIndex / (float)(tf.Path.Count - 1), 0f, 1f) : 0f;
+            if (destination is { } end && progress > 0f)
+            {
+                double lonDelta = ((end.Lon - start.Lon + 540.0) % 360.0) - 180.0;
+                lon = start.Lon + lonDelta * progress;
+                lat = start.Lat + (end.Lat - start.Lat) * progress;
+            }
             string nationName = nations.GetValueOrDefault(tf.Nation, tf.Nation);
-            taskForces.Add(new CampaignChart.ImportedTaskForce(tf.Id, tf.Nation, $"{nationName} TF", c.Lon, c.Lat, tf.Nation == playerId, tf.VesselIds.Count));
+            taskForces.Add(new CampaignChart.ImportedTaskForce(tf.Id, tf.Nation, $"{nationName} TF", lon, lat,
+                tf.Nation == playerId, tf.VesselIds.Count,
+                destination is null ? null : start.Lon, destination is null ? null : start.Lat,
+                destination?.Lon, destination?.Lat));
         }
         return (places, taskForces, portsById, areasById);
+    }
+
+    /// <summary>Orders the selected imported task force to the chosen destination on the imported campaign map.</summary>
+    private void OrderImportedMovement()
+    {
+        if (_selectedImportedTf is not { } forceId || _importedDestPicker.ItemCount == 0) return;
+        string destinationId = _importedDestPicker.GetItemMetadata(_importedDestPicker.Selected).AsString();
+        string destinationName = _importedDestPicker.GetItemText(_importedDestPicker.Selected);
+        if (_sim.OrderImportedTaskForce(forceId, destinationId) is { } problem)
+        {
+            _importedOrderNote = problem;
+            RefreshImportedCampaignMap();
+            return;
+        }
+        var ordered = _sim.ImportedTaskForces.FirstOrDefault(f => f.Id == forceId);
+        int months = ordered is null ? 0 : Math.Max(0, ordered.Path.Count - 1 - ordered.PathIndex);
+        _importedOrderNote = $"Ordered to {destinationName} · about {months} month{(months == 1 ? "" : "s")}.";
+        UiSfx.Click(this);
+        RefreshAllViews();
     }
 
     private void RefreshImportedCampaignMap()
@@ -519,6 +570,13 @@ public partial class MainShell
                 _importedTfPicker.AddItem($"{tf.Name} ({tf.ShipCount})");
                 _importedTfPicker.SetItemMetadata(_importedTfPicker.ItemCount - 1, tf.Id);
             }
+            _importedDestPicker.Clear();
+            foreach (var p in places.Where(p => _sim.IsChartedImportedDestination(p.Id)).OrderBy(p => p.Name, StringComparer.Ordinal))
+            {
+                _importedDestPicker.AddItem($"{(p.Kind == CampaignPlaceKind.Port ? "[Port] " : "[Sea] ")}{p.Name}");
+                _importedDestPicker.SetItemMetadata(_importedDestPicker.ItemCount - 1, p.Id);
+            }
+            if (_importedDestPicker.ItemCount > 0 && _importedDestPicker.Selected < 0) _importedDestPicker.Select(0);
             _importedOpponentPicker.Clear();
             var warNations = _sim.Relations.Where(r => r.AtWar && player is not null && (r.NationA == player.Id || r.NationB == player.Id))
                 .Select(r => r.NationA == player!.Id ? r.NationB : r.NationA).ToHashSet(StringComparer.Ordinal);
@@ -529,8 +587,11 @@ public partial class MainShell
                 _importedOpponentPicker.AddItem($"{n.DisplayName}{(warNations.Contains(n.Id) ? " [WAR]" : "")} · {ready}");
                 _importedOpponentPicker.SetItemMetadata(_importedOpponentPicker.ItemCount - 1, n.Id);
             }
-            if (_selectedImportedTf is null && taskForces.FirstOrDefault(item => item.IsPlayer) is { Id: not null } firstTf)
-                _selectedImportedTf = firstTf.Id;
+            if (_selectedImportedTf is not null && taskForces.All(t => t.Id != _selectedImportedTf))
+                _selectedImportedTf = null;
+            if (_selectedImportedTf is null &&
+                (taskForces.FirstOrDefault(item => item.IsPlayer).Id ?? taskForces.OrderByDescending(t => t.ShipCount).FirstOrDefault().Id) is { } firstChoice)
+                _selectedImportedTf = firstChoice;
         }
 
         for (int i = 0; i < _importedPlacePicker.ItemCount; i++)
@@ -545,14 +606,21 @@ public partial class MainShell
         _mapDestination.Text = "";
         _mapDestination.Hide();
 
+        var names = places.ToDictionary(p => p.Id, p => p.Name, StringComparer.Ordinal);
+        string PlaceName(string? id) => id is { Length: > 0 } key && names.TryGetValue(key, out var placeName) ? placeName : id ?? "—";
         var lines = new List<string>();
         if (_selectedImportedTf is not null && _sim.ImportedTaskForces.FirstOrDefault(t => t.Id == _selectedImportedTf) is { } selectedTf)
         {
             string nationName = _sim.Nations.Find(n => n.Id == selectedTf.Nation)?.DisplayName ?? selectedTf.Nation;
             lines.Add($"{nationName} task force · {selectedTf.VesselIds.Count} ships");
-            if (!string.IsNullOrEmpty(selectedTf.OriginPort)) lines.Add($"Port: {selectedTf.OriginPort}");
-            else if (!string.IsNullOrEmpty(selectedTf.Origin)) lines.Add($"Origin: {selectedTf.Origin}");
-            if (!string.IsNullOrEmpty(selectedTf.Destination)) lines.Add($"Destination: {selectedTf.Destination}");
+            if (!string.IsNullOrEmpty(selectedTf.OriginPort)) lines.Add($"Port: {PlaceName(selectedTf.OriginPort)}");
+            else if (!string.IsNullOrEmpty(selectedTf.Origin)) lines.Add($"Origin: {PlaceName(selectedTf.Origin)}");
+            if (!string.IsNullOrEmpty(selectedTf.Destination)) lines.Add($"Destination: {PlaceName(selectedTf.Destination)}");
+            if (selectedTf.Path.Count > 1 && selectedTf.PathIndex >= 0 && selectedTf.PathIndex < selectedTf.Path.Count - 1)
+            {
+                int months = selectedTf.Path.Count - 1 - selectedTf.PathIndex;
+                lines.Add($"Under way · about {months} month{(months == 1 ? "" : "s")} to go");
+            }
         }
         else if (_selectedPlace is not null && places.FirstOrDefault(p => p.Id == _selectedPlace) is { Id: not null } sel)
         {
@@ -569,7 +637,13 @@ public partial class MainShell
                 lines.Add($"Provinces: {sa.ProvinceIds.Count}");
             }
         }
+        if (taskForces.Count == 0) lines.Add("No task forces at sea in this save.");
+        if (!string.IsNullOrEmpty(_importedOrderNote)) lines.Add(_importedOrderNote);
         _importedDetails.Text = string.Join("\n", lines);
+        bool canOrder = _sim.IsAtTurnBoundary && !_sim.HasPendingFleetBattle && _selectedImportedTf is not null &&
+            _sim.ImportedTaskForces.Any(f => f.Id == _selectedImportedTf) && _importedDestPicker.ItemCount > 0;
+        _importedDestPicker.Disabled = !canOrder;
+        _importedMoveButton.Disabled = !canOrder;
         _worldChart.Disabled = false;
         _worldChart.Text = _worldChart.ButtonPressed ? "Show region" : "Show world";
         RefreshImportedBattleButton();

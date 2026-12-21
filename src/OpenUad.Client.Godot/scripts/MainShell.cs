@@ -80,6 +80,8 @@ public partial class MainShell : Control
     private Vector3 _cameraTarget = Vector3.Zero;
     private string? _screenshotPath;
     private int _screenshotFramesLeft;
+    // Autosave only in interactive play (no command-line flags), so automated runs never write into user campaigns.
+    private bool _autoSaveEnabled;
 
     public override void _ExitTree()
     {
@@ -93,6 +95,7 @@ public partial class MainShell : Control
         RenderingServer.SetDefaultClearColor(UiTheme.Background);
         ParseCliArgs();
         ScreenFade.Enabled = string.IsNullOrEmpty(_screenshotPath);
+        _autoSaveEnabled = OS.GetCmdlineUserArgs().Length == 0;
         BootstrapSimulation();
         BuildUi();
         Rebuild3DShipPreview();
@@ -140,12 +143,18 @@ public partial class MainShell : Control
 
     private void BuildMainMenu()
     {
+        if (_menu is not null)
+        {
+            _menu.QueueFree();
+            _menu = null;
+        }
         _menu = new MainMenu(_dataSourceLabel);
         AddChild(_menu);
         ScreenFade.FadeIn(_menu);
         _menu.NewCampaignPressed += OpenNewCampaignDialog;
         _menu.ContinuePressed += ContinueMostRecent;
         _menu.LoadGamePressed += ShowLoadGameScreen;
+        _menu.FeedbackPressed += OpenFeedbackDialog;
         _menu.QuitPressed += () => GetTree().Quit();
     }
 
