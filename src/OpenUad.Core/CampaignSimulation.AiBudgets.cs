@@ -7,8 +7,8 @@ public sealed partial class CampaignSimulation
 {
     /// <summary>
     /// Applies the original imported-campaign AI budget updates (battle formulas 20): <c>AiTechBudget</c>,
-    /// <c>AiTransportCapacityBudget</c> and <c>AiCrewTrainingBudget</c> after the monthly tick and after research
-    /// resolves, so the result is the budget state the next snapshot carries. Shipyard expansion remains future work.
+    /// <c>AiTransportCapacityBudget</c>, <c>AiCrewTrainingBudget</c> and shipyard development after the monthly tick
+    /// and after research resolves, so the result is the budget state the next snapshot carries.
     /// </summary>
     private void ApplyImportedAiBudgets(NationState nation, EconomyBreakdown breakdown)
     {
@@ -73,10 +73,53 @@ public sealed partial class CampaignSimulation
             }
         }
 
+        // Shipyard development (2ce190): active work ticks down; an AI with no work starts a scheme when the
+        // expected monthly cost clears ai_shipyard_threshold_cost; negative cash cancels the work.
+        int monthsLeft = Math.Max(0, economy.ShipyardExpansionMonthsLeft - 1);
+        int totalMonths = economy.ShipyardExpansionTotalMonths;
+        float amount = economy.ShipyardExpansionAmount;
+        if (monthsLeft == 0)
+        {
+            totalMonths = 0;
+            amount = 0f;
+        }
+        if (cashAndIncome <= 0d)
+        {
+            monthsLeft = 0;
+            totalMonths = 0;
+            amount = 0f;
+        }
+        else if (monthsLeft == 0)
+        {
+            float rate = 0.5f;
+            float minTime = Params.GetFloat("shipyard_dev_min_time_months", 6f);
+            float maxTime = Params.GetFloat("shipyard_dev_max_time_months", 24f);
+            float minTons = Params.GetFloat("shipyard_dev_min_amount_tons", 500f);
+            float maxTons = Params.GetFloat("shipyard_dev_max_amount_tons", 4000f);
+            int year = StartYear + CurrentTurn / 12;
+            // GetBaseYearMultiplier(8, 1, current year) at the 1900 start is 2.0 and rises by 0.1/year.
+            float yearMultiplier = 2f + 0.1f * (year - 1900);
+            float schemeMonths = minTime + (maxTime - minTime) * rate;
+            float schemeTons = (minTons * yearMultiplier) + ((maxTons - minTons) * yearMultiplier) * rate;
+            float shipyardFactor = 1f + 19f * Math.Clamp(economy.ShipyardCapacity / 350_000f, 0f, 1f);
+            float cost = Params.GetFloat("shipyard_dev_cost", 25f);
+            float threshold = Params.GetFloat("ai_shipyard_threshold_cost", 0.25f);
+            float shipyardMod = MathF.Max(0.001f, personality.ShipyardMod);
+            if (((cost * schemeTons * shipyardFactor) / schemeMonths) * threshold / shipyardMod < cashAndIncome)
+            {
+                monthsLeft = (int)MathF.Ceiling(schemeMonths);
+                totalMonths = monthsLeft;
+                amount = schemeTons;
+            }
+        }
+
         nation.ImportedEconomy = economy with
         {
             TransportInvestment = transportBudget,
             TrainingBudgetFraction = trainingBudget,
+            ShipyardExpansionMonthsLeft = monthsLeft,
+            ShipyardExpansionTotalMonths = totalMonths,
+            ShipyardExpansionAmount = amount,
         };
     }
 }

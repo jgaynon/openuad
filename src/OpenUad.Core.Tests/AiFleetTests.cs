@@ -248,6 +248,10 @@ internal static class AiFleetTests
                 $"{id} transport budget {nation.ImportedEconomy.TransportInvestment:F2} should track saved {savedEconomy.TransportInvestment:F2}");
             Assert(MathF.Abs((nation.ImportedEconomy.TrainingBudgetFraction ?? 0f) - (savedEconomy.TrainingBudgetFraction ?? 0f)) <= 0.05f,
                 $"{id} training budget {nation.ImportedEconomy.TrainingBudgetFraction:F2} should track saved {savedEconomy.TrainingBudgetFraction:F2}");
+            Assert(nation.ImportedEconomy.ShipyardExpansionMonthsLeft == savedEconomy.ShipyardExpansionMonthsLeft &&
+                   nation.ImportedEconomy.ShipyardExpansionTotalMonths == savedEconomy.ShipyardExpansionTotalMonths &&
+                   MathF.Abs(nation.ImportedEconomy.ShipyardExpansionAmount - savedEconomy.ShipyardExpansionAmount) <= 1f,
+                $"{id} shipyard development clock should track saved {savedEconomy.ShipyardExpansionMonthsLeft}/{savedEconomy.ShipyardExpansionTotalMonths}/{savedEconomy.ShipyardExpansionAmount:F0}");
         }
     }
 

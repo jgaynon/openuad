@@ -26,7 +26,7 @@ public sealed record SavedEconomyInputs(int Government, int MainParty, float Wea
     float TransportGdpLoss = 0f, int WarStarted = -1, int WarEnded = -1,
     float ConscriptionRetention = 0f, float ConscriptionBudgetPercent = 100f, bool IsDisabled = false,
     float? TrainingBudgetFraction = null, int? CrewPool = null, int? BaseCrewPool = null,
-    float? AverageCrewPoolTraining = null, float ShipbuildingCapacityFactor = 1f);
+    float? AverageCrewPoolTraining = null, float ShipbuildingCapacityFactor = 1f, int ShipyardExpansionMonthsLeft = 0);
 
 /// <summary>One province as stored in a campaign save.</summary>
 /// <param name="Owner">The nation that controls the province.</param>
@@ -236,7 +236,8 @@ public static class CampaignSave
                     (float)Number(row, 28), Integer(At(row, 53)) ?? -1, Integer(At(row, 54)) ?? -1,
                     (float)Number(row, 55), At(row, 59) as float? ?? 100f, At(row, 50) is true,
                     At(row, 26) as float?, Integer(At(row, 32)), Integer(At(row, 33)), At(row, 51) as float?,
-                    At(row, 56) is float capacityFactor && capacityFactor != 0f ? capacityFactor : 1f) : null
+                    At(row, 56) is float capacityFactor && capacityFactor != 0f ? capacityFactor : 1f,
+                    Integer(At(row, 21)) ?? 0) : null
             });
         }
         var provinces = new List<SavedProvince>();
