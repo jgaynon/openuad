@@ -37,8 +37,11 @@ public partial class MainShell : Control
     // HUD widgets
     private Label _dateLabel = null!;
     private Label _cashLabel = null!;
-    private Label _sourceLabel = null!;
+    private PanelContainer _turnPanel = null!;
+    private HBoxContainer _categoryBar = null!;
+    private readonly List<(Button Button, string TabName)> _categories = new();
     private VBoxContainer _overviewList = null!;
+    private VBoxContainer _financesList = null!;
     private VBoxContainer _researchList = null!;
     private RichTextLabel _designerStats = null!;
     private VBoxContainer _fleetList = null!;
@@ -104,7 +107,7 @@ public partial class MainShell : Control
 
         if (!string.IsNullOrEmpty(_screenshotPath))
         {
-            _tabs.CurrentTab = 2; // 3D Ship Constructor
+            SelectTab("3D Ship Constructor");
             // --screenshot-frames N waits longer, so effects such as smoke can build up first.
             _screenshotFramesLeft = int.TryParse(CliValue("--screenshot-frames"), out int frames) && frames > 0 ? frames : 20;
         }
@@ -336,38 +339,46 @@ public partial class MainShell : Control
         };
     }
 
+    /// <summary>Vanilla-like category bar entries: label shown on the button and the tab it selects.</summary>
+    private static readonly (string Label, string Tab)[] CategoryOrder =
+    {
+        ("WORLD", "Campaign Map"),
+        ("POLITICS", "Campaign Overview"),
+        ("FINANCES", "Finances"),
+        ("RESEARCH", "Research"),
+        ("SHIP DESIGN", "3D Ship Constructor"),
+        ("FLEET", "Fleet & Battles"),
+        ("BATTLE", "Battle"),
+    };
+
     private void BuildUi()
     {
         var root = new VBoxContainer();
         root.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        root.AddThemeConstantOverride("separation", 0);
         AddChild(root);
 
-        // Top HUD bar
+        // Top strip: OpenUAD mark, the category bar (WORLD, POLITICS, ...), and file/feedback actions.
+        var topPanel = new PanelContainer();
+        topPanel.AddThemeStyleboxOverride("panel", UiTheme.TopBarBox());
+        root.AddChild(topPanel);
         var topBar = new HBoxContainer();
-        root.AddChild(topBar);
-
-        _dateLabel = new Label { Text = "Date: --" };
-        _cashLabel = new Label { Text = "Cash: --" };
-        _sourceLabel = new Label
-        {
-            Text = $"Data: {_dataSourceLabel}",
-            TooltipText = $"Data: {_dataSourceLabel}",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
-        };
-        _nextTurnButton = new Button { Text = "Next Turn (+1 Month)" };
-        _nextTurnButton.Pressed += OnNextTurnPressed;
-
-        topBar.AddChild(_dateLabel);
+        topBar.AddThemeConstantOverride("separation", 6);
+        topPanel.AddChild(topBar);
+        var appMark = Ui.Label("OpenUAD", 15, UiTheme.Accent);
+        appMark.TooltipText = $"Data: {_dataSourceLabel}";
+        topBar.AddChild(appMark);
         topBar.AddChild(new VSeparator());
-        topBar.AddChild(_cashLabel);
-        topBar.AddChild(new VSeparator());
-        topBar.AddChild(_sourceLabel);
-        topBar.AddChild(_nextTurnButton);
-        BuildCampaignFileControls(root);
+        _categoryBar = new HBoxContainer();
+        _categoryBar.AddThemeConstantOverride("separation", 4);
+        topBar.AddChild(_categoryBar);
+        topBar.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill });
+        BuildCampaignFileControls(topBar);
 
-        // Main Tabs
+        // Main tabs: the built-in tab strip is hidden because the category bar drives them.
         _tabs = new TabContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
+        _tabs.AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
+        _tabs.GetTabBar().Visible = false;
         root.AddChild(_tabs);
 
         var (overviewScroll, overviewList) = Ui.Scroll();
@@ -375,8 +386,13 @@ public partial class MainShell : Control
         _overviewList = overviewList;
         _tabs.AddChild(overviewScroll);
 
+        var (financesScroll, financesList) = Ui.Scroll();
+        financesScroll.Name = "Finances";
+        _financesList = financesList;
+        _tabs.AddChild(financesScroll);
+
         var (researchScroll, researchList) = Ui.Scroll();
-        researchScroll.Name = "Research & Finances";
+        researchScroll.Name = "Research";
         _researchList = researchList;
         _tabs.AddChild(researchScroll);
 
@@ -395,6 +411,93 @@ public partial class MainShell : Control
         fleetTab.Name = "Fleet & Battles";
         _tabs.AddChild(fleetTab);
         _tabs.AddChild(BuildCampaignMap());
+
+        foreach (var (label, tab) in CategoryOrder)
+        {
+            if (FindTab(tab) < 0) continue;
+            var button = new Button
+            {
+                Text = label,
+                TooltipText = $"Open {tab}",
+                FocusMode = FocusModeEnum.None,
+                CustomMinimumSize = new Vector2(0, 34),
+            };
+            button.Pressed += () => SelectTab(tab);
+            _categoryBar.AddChild(button);
+            _categories.Add((button, tab));
+        }
+
+        // Bottom-right date card with the gold Next Turn button, as in the original.
+        _turnPanel = new PanelContainer { Name = "TurnPanel" };
+        _turnPanel.SetAnchorsPreset(LayoutPreset.BottomRight);
+        _turnPanel.OffsetLeft = -268;
+        _turnPanel.OffsetRight = -14;
+        _turnPanel.OffsetTop = -150;
+        _turnPanel.OffsetBottom = -14;
+        _turnPanel.GrowHorizontal = GrowDirection.Begin;
+        _turnPanel.GrowVertical = GrowDirection.Begin;
+        AddChild(_turnPanel);
+        var turnBox = new VBoxContainer();
+        turnBox.AddThemeConstantOverride("separation", 6);
+        _turnPanel.AddChild(turnBox);
+        _cashLabel = Ui.Label("Cash: --", UiTheme.FontSizeSmall, UiTheme.TextSecondary);
+        _cashLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _cashLabel.ClipText = true;
+        turnBox.AddChild(_cashLabel);
+        _dateLabel = Ui.Label("--", 22, UiTheme.TextPrimary);
+        _dateLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        turnBox.AddChild(_dateLabel);
+        _nextTurnButton = new Button { Text = "Next Turn", TooltipText = "Advance one month." };
+        UiTheme.MakePrimary(_nextTurnButton);
+        _nextTurnButton.Pressed += OnNextTurnPressed;
+        turnBox.AddChild(_nextTurnButton);
+        _campaignFileStatus = Ui.Label("", UiTheme.FontSizeSmall, UiTheme.TextSecondary);
+        _campaignFileStatus.HorizontalAlignment = HorizontalAlignment.Center;
+        _campaignFileStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        turnBox.AddChild(_campaignFileStatus);
+
+        _tabs.TabChanged += _ => RefreshChrome();
+        RefreshChrome();
+    }
+
+    /// <summary>Index of the tab whose internal name matches, or -1.</summary>
+    private int FindTab(string name)
+    {
+        for (int i = 0; i < _tabs.GetTabCount(); i++)
+            if (_tabs.GetChild(i).Name == name) return i;
+        return -1;
+    }
+
+    private void SelectTab(string name)
+    {
+        int index = FindTab(name);
+        if (index < 0 || _tabs.IsTabDisabled(index) || _tabs.CurrentTab == index) return;
+        _tabs.CurrentTab = index;
+    }
+
+    /// <summary>Updates the category bar (active/disabled gold states) and hides the date card on the battle view.</summary>
+    private void RefreshChrome()
+    {
+        if (_tabs is null || _categoryBar is null) return;
+        int currentIndex = _tabs.GetCurrentTab();
+        string current = currentIndex >= 0 && currentIndex < _tabs.GetTabCount() ? _tabs.GetChild(currentIndex).Name : "";
+        foreach (var (button, tab) in _categories)
+        {
+            int index = FindTab(tab);
+            bool active = tab == current;
+            button.Disabled = index < 0 || _tabs.IsTabDisabled(index);
+            button.AddThemeStyleboxOverride("normal", UiTheme.CategoryBox(active));
+            button.AddThemeStyleboxOverride("hover", UiTheme.CategoryBox(active, hover: true));
+            button.AddThemeStyleboxOverride("pressed", UiTheme.CategoryBox(true));
+            button.AddThemeStyleboxOverride("focus", UiTheme.CategoryBox(active));
+            button.AddThemeStyleboxOverride("disabled", UiTheme.CategoryBox(false));
+            button.AddThemeColorOverride("font_color", active ? UiTheme.AccentText : UiTheme.TextPrimary);
+            button.AddThemeColorOverride("font_hover_color", active ? UiTheme.AccentText : UiTheme.AccentHover);
+            button.AddThemeColorOverride("font_pressed_color", UiTheme.AccentText);
+            button.AddThemeColorOverride("font_focus_color", active ? UiTheme.AccentText : UiTheme.TextPrimary);
+            button.AddThemeColorOverride("font_disabled_color", new Color(0.45f, 0.42f, 0.36f));
+        }
+        if (_turnPanel is not null) _turnPanel.Visible = current != "Battle";
     }
 
     private Control BuildFleetTab()
@@ -627,6 +730,7 @@ public partial class MainShell : Control
         _tabs.CurrentTab = tacticalTab;
         for (int i = 0; i < _tabs.GetTabCount(); i++)
             if (i != tacticalTab) _tabs.SetTabDisabled(i, true);
+        RefreshChrome();
         RefreshAllViews();
     }
 
@@ -640,6 +744,7 @@ public partial class MainShell : Control
             _tabs.SetTabDisabled(i, false);
             if (_tabs.GetChild(i).Name == "Fleet & Battles") _tabs.CurrentTab = i;
         }
+        RefreshChrome();
         _battle!.LeaveFleetBattle();
         if (offer is not null) FinishWartimeEncounter(offer, result);
         else
@@ -1008,18 +1113,22 @@ public partial class MainShell : Control
     private void RefreshAllViews(TurnSummary? lastSnap = null)
     {
         var dt = _sim.CurrentDate;
-        _dateLabel.Text = $"Turn {_sim.CurrentTurn} · {dt:MMMM yyyy} ({_sim.FormatDuration()})";
+        _dateLabel.Text = $"{dt:MMMM yyyy}";
+        _dateLabel.TooltipText = $"Turn {_sim.CurrentTurn} · {_sim.FormatDuration()}";
 
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         _cashLabel.Text = "Cash: --";
+        _cashLabel.TooltipText = "";
         if (human is not null)
         {
             var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
-            _cashLabel.Text = $"{human.DisplayName} Cash: ${human.Cash:N0} (Net: {bd.NetMonthlyIncome:+#,##0;-#,##0;0}/mo)";
+            _cashLabel.Text = $"{human.DisplayName} · ${human.Cash:N0}";
+            _cashLabel.TooltipText = $"{human.DisplayName} Cash: ${human.Cash:N0} (Net: {bd.NetMonthlyIncome:+#,##0;-#,##0;0}/mo)";
         }
 
         RebuildOverview(lastSnap);
-        RebuildResearchAndFinances();
+        RebuildFinances();
+        RebuildResearch();
 
         RefreshDesignerStats();
         RefreshFleetView();
@@ -1075,10 +1184,10 @@ public partial class MainShell : Control
         list.AddChild(relations);
     }
 
-    private void RebuildResearchAndFinances()
+    private void RebuildFinances()
     {
-        Ui.ClearChildren(_researchList);
-        var list = _researchList;
+        Ui.ClearChildren(_financesList);
+        var list = _financesList;
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null)
         {
@@ -1088,7 +1197,7 @@ public partial class MainShell : Control
 
         var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
         list.AddChild(Ui.SectionHeader("Finances"));
-        var (panel, content) = Ui.Panel();
+        var (panel, content) = Ui.Panel("Monthly breakdown");
         content.AddChild(Ui.KeyValueRow("Monthly budget", $"${Ui.Money(bd.MonthlyBudget)}"));
         content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
         content.AddChild(new HSeparator());
@@ -1107,6 +1216,18 @@ public partial class MainShell : Control
         content.AddChild(new HSeparator());
         content.AddChild(Ui.KeyValueRow("Total expenses", $"${Ui.Money(bd.TotalExpenses)}"));
         list.AddChild(panel);
+    }
+
+    private void RebuildResearch()
+    {
+        Ui.ClearChildren(_researchList);
+        var list = _researchList;
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is null)
+        {
+            list.AddChild(Ui.Label("No player nation."));
+            return;
+        }
 
         list.AddChild(Ui.SectionHeader("Research"));
         var inProgress = human.Technologies.Where(t => !t.IsResearched && t.Progress > 0f)

@@ -21,22 +21,14 @@ public partial class MainShell
     private string? _lastLoadDirectory;
     private bool _vanillaTrial;
 
-    private void BuildCampaignFileControls(VBoxContainer root)
+    private void BuildCampaignFileControls(HBoxContainer bar)
     {
-        var row = new HBoxContainer();
-        root.AddChild(row);
-        _saveCampaignButton = new Button { Text = "Save campaign" };
-        _loadCampaignButton = new Button { Text = "Load campaign" };
-        _campaignFileStatus = new Label
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
-        };
-        row.AddChild(_saveCampaignButton);
-        row.AddChild(_loadCampaignButton);
-        if (_demoCampaign) BuildDemoScenarioMenu(row);
-        BuildNewCampaignControls(row);
-        row.AddChild(_campaignFileStatus);
+        _saveCampaignButton = new Button { Text = "Save", TooltipText = "Save the campaign as an .openuad file." };
+        _loadCampaignButton = new Button { Text = "Load", TooltipText = "Open a saved campaign or a vanilla save." };
+        bar.AddChild(_saveCampaignButton);
+        bar.AddChild(_loadCampaignButton);
+        if (_demoCampaign) BuildDemoScenarioMenu(bar);
+        BuildNewCampaignControls(bar);
 
         _campaignFiles = new FileDialog { Access = FileDialog.AccessEnum.Filesystem };
         AddChild(_campaignFiles);
@@ -48,22 +40,21 @@ public partial class MainShell
             else LoadCampaign(path);
         };
 
-        var inspect = new Button { Text = "Inspect vanilla save" };
-        row.AddChild(inspect);
-        row.MoveChild(inspect, _campaignFileStatus.GetIndex());
+        var inspect = new Button { Text = "Inspect", TooltipText = "Inspect a vanilla campaign save (.bin) read-only." };
+        bar.AddChild(inspect);
         var feedback = new Button
         {
             Text = "Feedback",
             TooltipText = "Report a problem or idea. Saved locally under user://feedback/.",
         };
-        row.AddChild(feedback);
+        bar.AddChild(feedback);
         feedback.Pressed += OpenFeedbackDialog;
         var mainMenu = new Button
         {
-            Text = "Main menu",
+            Text = "Menu",
             TooltipText = "Autosave the campaign and return to the main menu.",
         };
-        row.AddChild(mainMenu);
+        bar.AddChild(mainMenu);
         mainMenu.Pressed += ReturnToMainMenu;
         var vanillaFiles = new FileDialog { Access = FileDialog.AccessEnum.Filesystem,
             FileMode = FileDialog.FileModeEnum.OpenFile, Title = "Open a vanilla save for inspection" };

@@ -20,7 +20,7 @@ public static class Ui
 
     public static Label Heading(string text) => Label(text, UiTheme.FontSizeHeading, UiTheme.TextPrimary);
 
-    public static Label SectionHeader(string text) => Label(text, 16, UiTheme.Accent);
+    public static Label SectionHeader(string text) => Label(text, 15, UiTheme.Accent);
 
     public static Button PrimaryButton(string text) => new()
     {
@@ -39,9 +39,10 @@ public static class Ui
     {
         var panel = new PanelContainer();
         var content = new VBoxContainer();
+        content.AddThemeConstantOverride("separation", 6);
         if (!string.IsNullOrEmpty(title))
         {
-            content.AddChild(Heading(title));
+            content.AddChild(Label(title, 17, UiTheme.TextPrimary));
             content.AddChild(new HSeparator());
         }
         panel.AddChild(content);
@@ -90,15 +91,29 @@ public static class Ui
         }
     }
 
-    public static ProgressBar ProgressBar(float percent) => new()
+    public static ProgressBar ProgressBar(float percent)
     {
-        MinValue = 0,
-        MaxValue = 100,
-        Value = Math.Clamp(percent, 0f, 100f),
-        ShowPercentage = false,
-        SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-        CustomMinimumSize = new Vector2(120, 0),
-    };
+        var bar = new ProgressBar
+        {
+            MinValue = 0,
+            MaxValue = 100,
+            Value = Math.Clamp(percent, 0f, 100f),
+            ShowPercentage = false,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(120, 0),
+        };
+        bar.AddThemeStyleboxOverride("background", new StyleBoxFlat
+        {
+            BgColor = new Color(0.040f, 0.046f, 0.054f, 0.90f),
+            ContentMarginTop = 3, ContentMarginBottom = 3,
+        });
+        bar.AddThemeStyleboxOverride("fill", new StyleBoxFlat
+        {
+            BgColor = UiTheme.Accent,
+            ContentMarginTop = 3, ContentMarginBottom = 3,
+        });
+        return bar;
+    }
 
     public static string Money(double value) => value.ToString("N0");
 

@@ -44,7 +44,6 @@ public partial class MainShell
         if (nations.Count == 0) return;
         var button = _newCampaignButton = new Button { Text = "New campaign" };
         row.AddChild(button);
-        row.MoveChild(button, 0);
 
         var dialog = _newCampaignDialog = new ConfirmationDialog { Title = "New campaign", OkButtonText = "Start" };
         var grid = new GridContainer { Columns = 2 };
