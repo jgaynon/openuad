@@ -765,15 +765,16 @@ internal static class CampaignSaveTests
     {
         // Missing fixtures throw BattleFixtures.Unavailable, which the runner reports as a skip.
         var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
         var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal);
         // Battles only resolve when the campaign carries battle rules; CreateFromData does not set them.
         sim.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
 
-        // A campaign made from data starts with no fleets: only FromSave builds ships (CampaignFleet.FleetOf), and
-        // pre-game fleet generation is not implemented yet. Zero battles over sixty turns is therefore the expected
-        // outcome, and this assert will fail once fleets appear so the count gets revisited.
-        foreach (var nation in sim.Nations)
-            Assert(nation.Fleet.Count == 0, $"nation {nation.Id} starts with {nation.Fleet.Count} ships; pre-game fleets landed, update the soak expectations");
+        // Pre-game preparation years (§21) populate major nations' starting fleets.
+        int prewarmed = sim.GenerateStartingFleets(data, catalog, maxShipsPerNation: 10);
+        int startShips = sim.Nations.Sum(n => n.Fleet.Count);
+        Assert(prewarmed > 0 && startShips > 0, $"expected starting fleets from pre-warm, got ordered={prewarmed} afloat={startShips}");
+        Console.WriteLine($"  pre-warm fleets: {startShips} ships afloat ({prewarmed} ordered)");
 
         int battles = 0;
         for (int turn = 1; turn <= 60; turn++)

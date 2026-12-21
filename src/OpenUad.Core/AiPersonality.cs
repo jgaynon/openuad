@@ -12,6 +12,27 @@ namespace OpenUad.Core;
 /// </summary>
 public sealed record AiPersonality(string Id, float Offense, float Defense)
 {
+    private static readonly IReadOnlyDictionary<string, float> EmptyRatios =
+        new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Per-class build ratios parsed from <c>aiParams</c> (<c>buildRatio(class;weight)</c>).</summary>
+    public IReadOnlyDictionary<string, float> BuildRatios { get; init; } = EmptyRatios;
+
+    /// <summary>The personality's build ratio for <paramref name="shipClass"/>, or 0 when absent.</summary>
+    public float GetShipBuildRatio(string shipClass) =>
+        !string.IsNullOrEmpty(shipClass) && BuildRatios.TryGetValue(shipClass, out float ratio) && float.IsFinite(ratio) && ratio > 0f
+            ? ratio
+            : 0f;
+
+    /// <summary>Value equality on identity and retreat temperament so existing callers comparing constructed records keep working.</summary>
+    public bool Equals(AiPersonality? other) =>
+        other is not null &&
+        string.Equals(Id, other.Id, StringComparison.Ordinal) &&
+        Offense.Equals(other.Offense) &&
+        Defense.Equals(other.Defense);
+
+    public override int GetHashCode() => HashCode.Combine(Id, Offense, Defense);
+
     /// <summary>Defence over offence, clamped to <paramref name="min"/>..<paramref name="max"/>; 1 when undefined.</summary>
     public float RetreatScale(float min, float max) => Scale(Offense, Defense, min, max);
 
@@ -47,10 +68,36 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
                     return v;
             return 1f;
         }
+        Dictionary<string, float> ParseRatios(IReadOnlyDictionary<string, string>? source, IReadOnlyDictionary<string, float>? fallback = null)
+        {
+            var ratios = fallback is null
+                ? new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, float>(fallback, StringComparer.OrdinalIgnoreCase);
+            if (source is null) return ratios;
+            foreach (string[] args in ShipDesign.PartParams.Parse(source.GetValueOrDefault("aiParams", "")).Calls("buildRatio"))
+            {
+                if (args.Length < 2) continue;
+                string shipClass = args[0].Trim().ToLowerInvariant();
+                if (shipClass.Length > 0 &&
+                    float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float weight) &&
+                    float.IsFinite(weight) && weight >= 0f)
+                {
+                    ratios[shipClass] = weight;
+                }
+            }
+            return ratios;
+        }
+        var baseRatios = ParseRatios(defaults);
+        if (table.Rows.TryGetValue("default_ai", out var defaultAiRow))
+            baseRatios = ParseRatios(defaultAiRow, baseRatios);
         foreach (string id in table.Order)
         {
             if (!table.Rows.TryGetValue(id, out var row)) continue;
-            var personality = result[id] = new AiPersonality(id, Value(row, "aiOffense"), Value(row, "aiDefense"));
+            var ratios = id is "default" or "default_ai" ? baseRatios : ParseRatios(row, baseRatios);
+            var personality = result[id] = new AiPersonality(id, Value(row, "aiOffense"), Value(row, "aiDefense"))
+            {
+                BuildRatios = ratios,
+            };
             string flag = row.GetValueOrDefault("random", "").Trim();
             if (flag == "1" || flag.Equals("true", StringComparison.OrdinalIgnoreCase)) random.Add(personality);
         }

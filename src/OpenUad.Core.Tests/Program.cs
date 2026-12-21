@@ -30,6 +30,7 @@ internal static class Program
         Run("ShipCatalog loads real local DIP 1.3.6 HF1 parts, guns, components, hullData, and 36k+ mounts if present", TestShipCatalogRealDipIfPresent);
 
         foreach (var (name, body) in ShipDesignTests.All().Concat(BattleTests.All()).Concat(BattleCaptureParityTests.All()).Concat(BattleReplayTests.All()).Concat(FleetBattleTests.All()).Concat(CampaignSaveTests.All())) Run(name, body);
+        foreach (var (name, body) in AiFleetTests.All()) Run(name, body);
         foreach (var (name, body) in OpenUadCampaignSaveTests.All()) Run(name, body);
         foreach (var (name, body) in WartimeEncounterTests.All()) Run(name, body);
         foreach (var (name, body) in FleetMovementTests.All()) Run(name, body);

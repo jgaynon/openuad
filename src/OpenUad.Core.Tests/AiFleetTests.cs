@@ -1,0 +1,136 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using OpenUad.Core;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+
+namespace OpenUad.Core.Tests;
+
+internal static class AiFleetTests
+{
+    public static IEnumerable<(string Name, Action Body)> All()
+    {
+        yield return ("AiPersonality parses buildRatio weights and falls back to default_ai", BuildRatiosParsing);
+        yield return ("AiShipDesigner builds battle-ready warships across surface classes", DesignsAllSurfaceClasses);
+        yield return ("GenerateStartingFleets populates deterministic major-nation fleets and round-trips through OpenUadCampaignSave", PreGameFleetGenerationAndRoundTrip);
+        yield return ("AI-generated fleets resolve a tactical battle cleanly", AiGeneratedFleetsFight);
+    }
+
+    private static void BuildRatiosParsing()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var personalities = AiPersonality.FromGameData(data);
+        Assert(personalities.TryGetValue("britain_ai", out var britain), "britain_ai must exist");
+        Assert(britain!.GetShipBuildRatio("bb") > 0f && britain.GetShipBuildRatio("bc") > 0f &&
+               britain.GetShipBuildRatio("dd") > 0f, "britain_ai must have BB, BC, and DD ratios");
+
+        Assert(personalities.TryGetValue("torpedostriker_ai", out var torpedo), "torpedostriker_ai must exist");
+        Assert(torpedo!.GetShipBuildRatio("dd") > torpedo.GetShipBuildRatio("bb"),
+            "torpedostriker_ai should favor destroyers over battleships");
+        Assert(torpedo.GetShipBuildRatio("missing_class") == 0f, "unknown class returns 0");
+    }
+
+    private static void DesignsAllSurfaceClasses()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var random = new BattleRandom(42UL);
+
+        foreach (string shipClass in AiShipDesigner.SurfaceClasses)
+        {
+            var designed = AiShipDesigner.DesignShip(data, catalog, "britain", shipClass, 1900, $"HMS Test {shipClass}", random);
+            Assert(designed is not null, $"expected a valid design for class '{shipClass}'");
+            var (ship, cost) = designed!.Value;
+            Assert(ship.Name == ship.Spec.Name && ship.ShipClass == shipClass, $"ship identity mismatch for {shipClass}");
+            Assert(ship.Spec.Tonnage > 0f && float.IsFinite(ship.Spec.Tonnage), $"invalid tonnage for {shipClass}");
+            Assert(ship.Spec.Length > 0f && ship.Spec.Beam > 0f, $"invalid dimensions for {shipClass}");
+            Assert(ship.Spec.Guns.Count > 0, $"expected guns on {shipClass}");
+            Assert(ship.Spec.Armor.BeltInches > 0f, $"expected belt armor on {shipClass}");
+            Assert(ship.Spec.TotalCrew > 0f, $"expected crew on {shipClass}");
+            Assert(cost > 0f && float.IsFinite(cost), $"invalid cost for {shipClass}");
+        }
+    }
+
+    private static void PreGameFleetGenerationAndRoundTrip()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+
+        var simA = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 1900);
+        simA.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        int orderedA = simA.GenerateStartingFleets(data, catalog, skipHuman: false, maxShipsPerNation: 12);
+
+        var simB = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 1900);
+        simB.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        int orderedB = simB.GenerateStartingFleets(data, catalog, skipHuman: false, maxShipsPerNation: 12);
+
+        Assert(orderedA > 0 && orderedA == orderedB, $"fleet generation must be positive and deterministic ({orderedA} vs {orderedB})");
+        foreach (var nationA in simA.Nations.Where(n => n.IsMajorPower))
+        {
+            var nationB = simB.Nations.First(n => n.Id == nationA.Id);
+            Assert(nationA.Fleet.Count > 0, $"major nation {nationA.Id} should commission ships during pre-warm");
+            Assert(nationA.Fleet.Count == nationB.Fleet.Count && nationA.Shipyard.Count == nationB.Shipyard.Count,
+                $"determinism mismatch for {nationA.Id}");
+            Assert(Math.Abs(nationA.Cash - nationB.Cash) < 1e-6, $"cash mismatch for {nationA.Id}");
+            Assert(nationA.Fleet.Select(s => s.Name).SequenceEqual(nationB.Fleet.Select(s => s.Name)),
+                $"ship name order mismatch for {nationA.Id}");
+        }
+
+        // skipHuman leaves the player fleetless while AI majors still build.
+        var skipSim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 1900);
+        skipSim.GenerateStartingFleets(data, catalog, skipHuman: true, maxShipsPerNation: 8);
+        var human = skipSim.Nations.First(n => n.IsHuman);
+        Assert(human.Fleet.Count == 0 && human.Shipyard.Count == 0, "skipHuman must leave the player without generated ships");
+        Assert(skipSim.Nations.Any(n => !n.IsHuman && n.Fleet.Count > 0), "AI nations must still generate fleets with skipHuman");
+
+        // Save/reload round-trip must preserve all AI fleets and shipyard queues.
+        string folder = Directory.CreateTempSubdirectory("openuad-ai-fleet").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "ai-fleets.openuad");
+            OpenUadCampaignSave.Write(path, simA);
+            var reloaded = OpenUadCampaignSave.Read(path, simA.Params, simA.BattleRules);
+            foreach (var nation in simA.Nations)
+            {
+                var twin = reloaded.Nations.First(n => n.Id == nation.Id);
+                Assert(twin.Fleet.Count == nation.Fleet.Count, $"reload fleet count mismatch for {nation.Id}");
+                Assert(twin.Shipyard.Count == nation.Shipyard.Count, $"reload shipyard count mismatch for {nation.Id}");
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static void AiGeneratedFleetsFight()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 77);
+        var rules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        sim.BattleRules = rules;
+        sim.GenerateStartingFleets(data, catalog, skipHuman: false, maxShipsPerNation: 8);
+
+        var britain = sim.Nations.First(n => n.Id == "britain");
+        var germany = sim.Nations.First(n => n.Id == "germany");
+        Assert(britain.Fleet.Count > 0 && germany.Fleet.Count > 0, "both nations need generated fleets");
+
+        var result = BattleResolver.Resolve(
+            rules,
+            britain.Fleet.Take(3).ToList(),
+            germany.Fleet.Take(3).ToList(),
+            rangeMeters: 6000f,
+            seed: 123UL,
+            maxSeconds: 1800f);
+        Assert(result.Ships.Count > 0 && result.Duration > 0f, "battle between AI fleets must run");
+        Assert(result.Ships.Any(s => s.DamageTaken > 0f), "battle between AI fleets must deal damage");
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+}
