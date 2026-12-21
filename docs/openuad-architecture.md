@@ -74,7 +74,7 @@ unusual or inconvenient.
 | **M3 · Godot 4 Strategy & Constructor Client** | `OpenUad.Client.Godot` | Campaign world map, Finances/Research/Politics/Fleet UI, and 3D Ship Constructor loading real meshes/textures. | Playable campaign + ship design + auto-resolve loop on Godot 4. |
 | **M4 · Tactical 3D Battles** | `OpenUad.Core.Battle` + Godot 3D | Ballistics, penetration, section HP/fire/flooding, torpedoes, AI divisions, and 3D tactical combat. | End-to-end tactical battle and a playable campaign-to-battle loop. |
 
-### Current status (2026-12-17)
+### Current status (2026-12-21)
 
 - **M0–M3 foundations.** The data loader, headless campaign, designer and Godot views are in place.
 - **M4 prototype.** The constructor can add a design to the player fleet. The fleet screen
