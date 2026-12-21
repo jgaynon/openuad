@@ -16,15 +16,15 @@ public partial class FeedbackDialog : ConfirmationDialog
     {
         Title = "Send feedback";
         OkButtonText = "Save feedback";
-        var body = new VBoxContainer();
+        var body = new VBoxContainer { CustomMinimumSize = new Vector2(520, 0) };
         body.AddThemeConstantOverride("separation", UiTheme.Spacing);
-        var intro = Ui.Label("Describe what happened, what you expected and how to reproduce it.", 0, UiTheme.TextSecondary);
-        intro.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        var intro = Ui.Label("Describe what happened, what you expected\nand how to reproduce it.", 0, UiTheme.TextSecondary);
         body.AddChild(intro);
         _message = new TextEdit
         {
             PlaceholderText = "Your feedback…",
             CustomMinimumSize = new Vector2(460, 160),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             WrapMode = TextEdit.LineWrappingMode.Boundary,
         };
         body.AddChild(_message);
@@ -33,9 +33,8 @@ public partial class FeedbackDialog : ConfirmationDialog
         body.AddChild(_contact);
         var note = Ui.Label(
             (campaign is null ? "" : $"Context: {campaign}\n") +
-            "Feedback is saved locally under user://feedback/ — nothing is sent automatically.",
+            "Feedback is saved locally under user://feedback/ —\nnothing is sent automatically.",
             UiTheme.FontSizeSmall, UiTheme.TextSecondary);
-        note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         body.AddChild(note);
         AddChild(body);
         Confirmed += () =>

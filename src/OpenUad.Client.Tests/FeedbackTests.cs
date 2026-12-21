@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Chickensoft.GoDotTest;
 using Godot;
 using OpenUad.Client.Godot;
@@ -11,7 +12,9 @@ namespace OpenUad.Client.Tests;
 
 public class FeedbackTests : TestClass
 {
-    public FeedbackTests(Node testScene) : base(testScene) { }
+    private readonly Node _testScene;
+
+    public FeedbackTests(Node testScene) : base(testScene) { _testScene = testScene; }
 
     [Test]
     public void StoreWritesTimestampedJsonAndAvoidsCollisions()
@@ -47,6 +50,20 @@ public class FeedbackTests : TestClass
         Check.That(dialog.Title == "Send feedback" && dialog.OkButtonText == "Save feedback", "dialog labels are set");
         Check.That(dialog.Message == "" && dialog.Contact == "", "fields start empty");
         dialog.Free();
+    }
+
+    [Test]
+    public async Task FeedbackDialogFitsItsRequestedSize()
+    {
+        var dialog = new FeedbackDialog("Britain · turn 3");
+        _testScene.AddChild(dialog);
+        dialog.PopupCentered(new Vector2I(560, 420));
+        await _testScene.ToSignal(_testScene.GetTree(), SceneTree.SignalName.ProcessFrame);
+        await _testScene.ToSignal(_testScene.GetTree(), SceneTree.SignalName.ProcessFrame);
+        Check.That(dialog.Size.X <= 640 && dialog.Size.Y <= 600,
+            $"dialog size {dialog.Size} stays close to the 560x420 request instead of growing off-screen");
+        Check.That(dialog.Size.Y >= 300, $"dialog size {dialog.Size} keeps room for its content");
+        dialog.QueueFree();
     }
 
     [Test]

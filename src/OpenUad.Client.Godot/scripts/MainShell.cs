@@ -521,7 +521,14 @@ public partial class MainShell : Control
         _campaignFileStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         turnBox.AddChild(_campaignFileStatus);
 
-        _tabs.TabChanged += _ => RefreshChrome();
+        _tabs.TabChanged += _ =>
+        {
+            RefreshChrome();
+            // Recompute the constructor's Order message after switching tabs so it never shows stale text.
+            if (_sim is not null && _shipCatalog is not null && _designerStats is not null &&
+                CurrentTab() == "3D Ship Constructor")
+                RefreshDesignerStats();
+        };
         RefreshChrome();
     }
 
@@ -581,6 +588,14 @@ public partial class MainShell : Control
         _tabs.CurrentTab = index;
     }
 
+    /// <summary>Name of the tab currently shown, or an empty string.</summary>
+    private string CurrentTab()
+    {
+        if (_tabs is null) return "";
+        int current = _tabs.CurrentTab;
+        return current >= 0 && current < _tabs.GetTabCount() ? _tabs.GetChild(current).Name : "";
+    }
+
     /// <summary>Updates the category bar (active/disabled gold states) and hides the date card on the battle view.</summary>
     private void RefreshChrome()
     {
@@ -609,8 +624,7 @@ public partial class MainShell : Control
     private Control BuildFleetTab()
     {
         var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var left = new VBoxContainer { CustomMinimumSize = new Vector2(560, 0) };
-        split.AddChild(left);
+        var left = new VBoxContainer { CustomMinimumSize = new Vector2(720, 0) };
         BuildFleetOrders(left);
         BuildEncounterControls(left);
         if (_demoCampaign) BuildDemoShipOrder(left);
@@ -626,6 +640,7 @@ public partial class MainShell : Control
         var (fleetScroll, fleetList) = Ui.Scroll();
         _fleetList = fleetList;
         left.AddChild(fleetScroll);
+        split.AddChild(Pad(left, 12));
 
         var right = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         _fleetResultPanel = new BattleResultPanel { Name = "FleetBattleResult", Visible = false, CustomMinimumSize = new Vector2(0, 280) };
@@ -633,8 +648,17 @@ public partial class MainShell : Control
         right.AddChild(_fleetResultPanel);
         _battleLog = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill };
         right.AddChild(_battleLog);
-        split.AddChild(right);
+        split.AddChild(Pad(right, 12));
         return split;
+    }
+
+    private static MarginContainer Pad(Control child, int margin)
+    {
+        var wrapper = new MarginContainer();
+        foreach (string edge in new[] { "left", "right", "top", "bottom" })
+            wrapper.AddThemeConstantOverride($"margin_{edge}", margin);
+        wrapper.AddChild(child);
+        return wrapper;
     }
 
     /// <summary>
@@ -1194,6 +1218,16 @@ public partial class MainShell : Control
         _shipRoot = new Node3D();
         vp.AddChild(_shipRoot);
 
+        // One continuous slider drag is a single undo step: intermediate frames update the design but only DragEnded commits.
+        foreach (HSlider slider in new[] { _displacementSlider, _speedSlider, _beltSlider, _rangeSlider, _bulkheadsSlider, _quartersSlider })
+        {
+            slider.DragStarted += () => _designerDragging = true;
+            slider.DragEnded += _ =>
+            {
+                _designerDragging = false;
+                CommitDesignerState();
+            };
+        }
         ApplyHullLimits();
         if (CliValue("--tonnage") is { } raw && double.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture, out double tons))
             _displacementSlider.SetValueNoSignal(tons);
@@ -1234,9 +1268,11 @@ public partial class MainShell : Control
         _fittingsToggle.ButtonPressed,
         _selectedComponentTypeIndex);
 
+    private bool _designerDragging;
+
     private void CommitDesignerState()
     {
-        if (_displacementSlider is null) return;
+        if (_displacementSlider is null || _designerDragging) return;
         var state = CaptureDesignerState();
         if (state == _lastDesignerState) return;
         _undoStack.Add(_lastDesignerState);
@@ -1764,10 +1800,13 @@ public partial class MainShell : Control
         }
         if (_ship is not null)
         {
-            float[] stations = new float[4];
-            stations[(int)CrewStation.Control] = _ship.Hull.Crew;
+            float[] rawStations = new float[4];
+            rawStations[(int)CrewStation.Control] = _ship.Hull.Crew;
             foreach (var part in OutfittedDesign.CrewStationParts(_ship))
-                stations[(int)part.Station] += part.Crew;
+                rawStations[(int)part.Station] += part.Crew;
+            // Station requirements are the raw part crews; the complement is scaled by tonnage and quarters.
+            // Apportion the complement across the same station shares the battle model uses so they add up.
+            int[] stations = ApportionCrew(rawStations, res.TotalCrew);
             crewLines.Add("[b]Battle Stations Crew[/b]");
             crewLines.Add($"Control: {Value($"{stations[0]:N0}")} · Main Guns: {Value($"{stations[1]:N0}")}");
             crewLines.Add($"Sec Guns: {Value($"{stations[2]:N0}")} · Torpedoes: {Value($"{stations[3]:N0}")}");
@@ -1776,5 +1815,29 @@ public partial class MainShell : Control
         float used = bp.TargetDisplacementTons > 0f ? res.TotalWeightTons / bp.TargetDisplacementTons : 0f;
         _designHeader.Text = $"Weight: {res.TotalWeightTons:N0} / {bp.TargetDisplacementTons:N0} t ({used:P0})\nCost: ${res.TotalCost:N0}";
         _designHeader.AddThemeColorOverride("font_color", res.RemainingTonnage < 0f ? new Color(1f, 0.35f, 0.3f) : Colors.White);
+    }
+
+    /// <summary>Splits a ship's complement across the four stations by their raw requirement, summing exactly to it.</summary>
+    private static int[] ApportionCrew(float[] rawStations, int complement)
+    {
+        int[] allocated = new int[rawStations.Length];
+        if (complement <= 0) return allocated;
+        float rawTotal = rawStations.Where(v => float.IsFinite(v) && v > 0f).Sum();
+        if (rawTotal <= 0f) return allocated;
+        double[] exact = rawStations.Select(v => float.IsFinite(v) && v > 0f ? v / (double)rawTotal * complement : 0d).ToArray();
+        int assigned = 0;
+        for (int i = 0; i < allocated.Length; i++)
+        {
+            allocated[i] = (int)Math.Floor(exact[i]);
+            assigned += allocated[i];
+        }
+        int remaining = complement - assigned;
+        foreach (int i in Enumerable.Range(0, allocated.Length).OrderByDescending(i => exact[i] - allocated[i]))
+        {
+            if (remaining <= 0) break;
+            allocated[i]++;
+            remaining--;
+        }
+        return allocated;
     }
 }

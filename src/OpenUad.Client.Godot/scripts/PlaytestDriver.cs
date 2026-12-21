@@ -540,7 +540,10 @@ public partial class PlaytestDriver : Node
         {
             await Shot("menu-feedback-dialog");
             var ok = fd.GetOkButton();
+            var okPoint = CenterInRoot(ok);
+            var viewRect = new Rect2(Vector2.Zero, GetViewport().GetVisibleRect().Size);
             Check("menu.feedback_empty_ok_disabled", ok.Disabled, $"Save feedback disabled={ok.Disabled}; ok rect={ok.GetGlobalRect()}; dialog pos={fd.Position}");
+            Check("menu.feedback_dialog_fits", fd.Size.Y <= (int)viewRect.Size.Y && viewRect.HasPoint(okPoint), $"dialog size={fd.Size} at {fd.Position}; OK center=({okPoint.X:0},{okPoint.Y:0}) viewport={viewRect.Size}; OK rect={ok.GetGlobalRect()}");
             await PressKey(Key.Escape);
             await Pump(3);
             if (WindowShown(fd)) { Log("Escape did not close menu feedback dialog; hiding via Hide()"); fd.Hide(); await Pump(2); }
@@ -825,8 +828,17 @@ public partial class PlaytestDriver : Node
         {
             Log($"province candidate {prov.Name} ({prov.Id}) at {prov.G}");
             await Click(prov.G);
-            await Pump(4);
+            await Pump(5);
             string selectedProvince = Field(_shell, "_selectedProvince") as string ?? "";
+            if (selectedProvince != prov.Id)
+            {
+                // A click immediately after closing the place picker can be lost; retry once at the projected centroid.
+                await Pump(8);
+                await Click(prov.G);
+                await Pump(5);
+                selectedProvince = Field(_shell, "_selectedProvince") as string ?? "";
+                Log($"province click retried: selectedProvince='{selectedProvince}'");
+            }
             string selectedPlace = Field(_shell, "_selectedPlace") as string ?? "";
             Check("map.province_click", selectedProvince == prov.Id, $"clicked {prov.Name} ({prov.Id}) at ({prov.G.X:0},{prov.G.Y:0}); selectedProvince='{selectedProvince}' selectedPlace='{selectedPlace}'");
             _facts["provincePanel"] = (Field(_shell, "_mapProvince") as Label)?.Text ?? "";
@@ -849,6 +861,25 @@ public partial class PlaytestDriver : Node
             await Pump(8);
             bool active = CurrentTabName == tabName;
             Check($"tab.{label.ToLowerInvariant()}", clicked && active, $"current='{CurrentTabName}' expected='{tabName}'");
+            if (label == "POLITICS")
+            {
+                var tables = Field(_shell!, "_overviewList") is Node overview ? Descendants<SimpleTable>(overview).ToList() : new List<SimpleTable>();
+                bool spaced = tables.Count > 0 && tables.All(t => t.GetThemeConstant("h_separation") >= 12);
+                Check("tab.politics_table_spacing", spaced, $"tables={tables.Count}; h_separation={(tables.Count > 0 ? tables.Min(t => t.GetThemeConstant("h_separation")) : -1)}");
+            }
+            if (label == "FLEET")
+            {
+                var fleetList = Field(_shell!, "_fleetList") as Node;
+                ScrollContainer? scroll = null;
+                for (Node? p = fleetList?.GetParent(); p is not null; p = p.GetParent())
+                    if (p is ScrollContainer sc) { scroll = sc; break; }
+                var fleetTables = fleetList is null ? new List<SimpleTable>() : Descendants<SimpleTable>(fleetList).ToList();
+                float maxTableMin = fleetTables.Count > 0 ? fleetTables.Max(t => t.GetCombinedMinimumSize().X) : 0f;
+                bool fits = scroll is not null && !scroll.GetHScrollBar().Visible && maxTableMin <= scroll.Size.X + 0.5f;
+                Check("tab.fleet_table_fits", fits, $"scroll={scroll?.Size} hScrollVisible={scroll?.GetHScrollBar().Visible} maxTableMin={maxTableMin:0.0}");
+                var heading = fleetList is null ? null : Descendants<Label>(fleetList).FirstOrDefault(l => l.Text == "Fleets");
+                Check("tab.fleet_left_padding", heading is not null && heading.GetGlobalRect().Position.X >= 20f, $"Fleets heading x={heading?.GetGlobalRect().Position.X:0.0}");
+            }
             await Shot("tab-" + label.ToLowerInvariant());
             var texts = VisibleTexts(GetTree().Root).Where(t => t.Length > 1).Take(120).ToList();
             textsByTab[tabName] = texts;
@@ -975,8 +1006,8 @@ public partial class PlaytestDriver : Node
         int complement = Num(mComp);
         int[] stationsCrew = { Num(mControl), Num(mMain), Num(mSec), Num(mTorp) };
         int stationSum = stationsCrew.Sum();
-        bool crewAgrees = complement == 0 || stationSum <= complement;
-        Check("constructor.crew_info_consistency", crewAgrees, $"Complement={complement:N0}; Battle Stations Control={stationsCrew[0]:N0} + Main Guns={stationsCrew[1]:N0} + Sec Guns={stationsCrew[2]:N0} + Torpedoes={stationsCrew[3]:N0} = {stationSum:N0}; excess={stationSum - complement:+#,##0;-#,##0;0}");
+        bool crewAgrees = complement == 0 || stationSum == complement;
+        Check("constructor.crew_info_consistency", crewAgrees, $"Complement={complement:N0}; Battle Stations Control={stationsCrew[0]:N0} + Main Guns={stationsCrew[1]:N0} + Sec Guns={stationsCrew[2]:N0} + Torpedoes={stationsCrew[3]:N0} = {stationSum:N0}; difference={stationSum - complement:+#,##0;-#,##0;0}");
         _facts["crewInfoNumbers"] = new { complement, stationSum, stationValues = stationsCrew };
 
         // Order ship helper: attempts the real Order ship button if it is enabled.
@@ -1187,22 +1218,43 @@ public partial class PlaytestDriver : Node
         await ClickControl(fittings, "fittings toggle back");
         await Pump(10);
 
-        // Components tiles.
+        // Components tiles (choose a tile whose center is actually inside the component scroll's clip rect).
         var grid = (GridContainer)Field(_shell!, "_componentsGrid")!;
         var compTiles = Descendants<Button>(grid).Where(VisibleInTree).ToList();
         _facts["componentTiles"] = compTiles.Select(t => t.Text.Replace("\n", " ")).Take(20).ToList();
         int beforeComp = Convert.ToInt32(Field(_shell, "_selectedComponentTypeIndex") ?? -1);
-        var targetTile = compTiles.FirstOrDefault(t => grid.GetChildren().IndexOf(t) != beforeComp) ?? compTiles.FirstOrDefault();
+        var componentScroll = ScrollAncestor(grid);
+        var viewRectForClick = new Rect2(Vector2.Zero, GetViewport().GetVisibleRect().Size);
+        bool TileVisibleForClick(Button tile)
+        {
+            Vector2 center = CenterInRoot(tile);
+            if (!viewRectForClick.HasPoint(center)) return false;
+            if (componentScroll is not null && !componentScroll.GetGlobalRect().HasPoint(center)) return false;
+            return true;
+        }
+        var targetTile = compTiles.FirstOrDefault(t => grid.GetChildren().IndexOf(t) != beforeComp && TileVisibleForClick(t));
+        if (targetTile is null)
+        {
+            // Scroll the component list to the first non-active tile and check again.
+            var candidate = compTiles.FirstOrDefault(t => grid.GetChildren().IndexOf(t) != beforeComp);
+            if (candidate is not null)
+            {
+                await ScrollIntoView(candidate);
+                await Pump(4);
+                if (TileVisibleForClick(candidate)) targetTile = candidate;
+            }
+        }
         if (targetTile is not null)
         {
             await ScrollIntoView(targetTile);
+            await Pump(3);
             await ClickControl(targetTile, $"component tile '{targetTile.Text.Replace("\n", " ")}'");
             await Pump(6);
             int afterComp = Convert.ToInt32(Field(_shell, "_selectedComponentTypeIndex") ?? -1);
             Check("constructor.component_tile", afterComp != beforeComp && !string.IsNullOrWhiteSpace(componentStatus.Text), $"index {beforeComp}->{afterComp}; status='{componentStatus.Text}'");
             await Shot("constructor-component-tile");
         }
-        else Check("constructor.component_tile", false, "no component tiles visible");
+        else Check("constructor.component_tile", false, "no component tiles visible in the component scroll area");
 
         // 3D preview orbit and zoom.
         var vprect = new Rect2(420, 120, 1080, 760); // clear middle of the constructor dockyard view
@@ -1237,8 +1289,11 @@ public partial class PlaytestDriver : Node
         await ClickTextButton("SHIP DESIGN", "category SHIP DESIGN (status check)");
         await Pump(8);
         string statusAfterTabSwitch = statusLabel.Text;
-        Log($"order status after tab round-trip: '{statusAfterTabSwitch}'");
+        Log($"order status after tab round-trip: '{statusAfterTabSwitch}' (order disabled={orderButton.Disabled})");
         _facts["orderStatusAfterTabRoundTrip"] = statusAfterTabSwitch;
+        bool staleStatus = statusAfterTabSwitch.StartsWith("Saved design", StringComparison.Ordinal);
+        Check("constructor.order_status_refresh", !string.IsNullOrWhiteSpace(statusAfterTabSwitch) && !staleStatus,
+            $"status after tab round-trip='{statusAfterTabSwitch}' (order disabled={orderButton.Disabled})");
 
         // Refresh crew info check on the current hull too.
         Log("final constructor crew info: " + crewText.GetParsedText().Replace("\n", " | "));
@@ -1626,31 +1681,36 @@ public partial class PlaytestDriver : Node
                 Rect2 divRect = divisionCard?.GetGlobalRect() ?? new Rect2();
                 Rect2 ordersRect = ordersPanel?.GetGlobalRect() ?? new Rect2();
                 var viewRect = new Rect2(Vector2.Zero, GetViewport().GetVisibleRect().Size);
-                bool overlapsDiv = returnRect.Intersects(divRect);
-                bool overlapsOrders = returnRect.Intersects(ordersRect);
+                bool divVisible = divisionCard is not null && VisibleInTree(divisionCard);
+                bool ordersVisible = ordersPanel is not null && VisibleInTree(ordersPanel);
+                bool overlapsDiv = divVisible && returnRect.Intersects(divRect);
+                bool overlapsOrders = ordersVisible && returnRect.Intersects(ordersRect);
                 bool onScreen = viewRect.Encloses(returnRect);
-                bool cardOverlapsHud = cardRect.Intersects(divRect) || cardRect.Intersects(ordersRect);
+                bool cardOnScreen = viewRect.Encloses(cardRect);
+                bool cardOverlapsHud = (divVisible && cardRect.Intersects(divRect)) || (ordersVisible && cardRect.Intersects(ordersRect));
                 bool hudCardsOverlap = divRect.Intersects(ordersRect);
-                Log($"result layout: card={cardRect} button={returnRect} divisionCard={divRect} ordersPanel={ordersRect} viewport={viewRect}");
+                bool resultHidesHud = !divVisible && !ordersVisible;
+                Log($"result layout: card={cardRect} button={returnRect} divisionCard={divRect} ordersPanel={ordersRect} divVisible={divVisible} ordersVisible={ordersVisible} viewport={viewRect}");
                 Check("battle.hud_cards_no_overlap", !hudCardsOverlap, $"Division card {divRect} vs Orders card {ordersRect}: overlaps={hudCardsOverlap}");
-                Check("battle.result_card_unobstructed", !overlapsDiv && !overlapsOrders && onScreen && !cardOverlapsHud,
-                    $"button overlaps division={overlapsDiv}, orders={overlapsOrders}, onScreen={onScreen}; card overlaps HUD={cardOverlapsHud}");
+                Check("battle.result_hides_hud_cards", resultHidesHud, $"division visible={divVisible}, orders visible={ordersVisible} while after-action card is open");
+                Check("battle.result_card_unobstructed", !overlapsDiv && !overlapsOrders && onScreen && cardOnScreen && !cardOverlapsHud,
+                    $"button overlaps division={overlapsDiv}, orders={overlapsOrders}, buttonOnScreen={onScreen}, cardOnScreen={cardOnScreen}; card overlaps visible HUD={cardOverlapsHud}");
                 _facts["battleResultRects"] = $"card={cardRect}; button={returnRect}; division={divRect}; orders={ordersRect}";
-                // Try the mouse first; the button sits under the Division/Orders HUD cards at 1080p.
+                // The mouse click should work now that the card fits and the HUD cards are out of the way.
                 await ClickControl(returnCard, "after-action Return to fleet (mouse)", checkEnabled: false);
                 await Pump(12);
                 bool mouseReturned = CurrentTabName == "Fleet & Battles";
                 Check("battle.return_to_fleet_mouse", mouseReturned, $"mouse click at button center ({returnRect.GetCenter().X:0},{returnRect.GetCenter().Y:0}) -> tab='{CurrentTabName}'");
                 if (!mouseReturned)
                 {
-                    Note("battle.return_to_fleet_blocked", $"After-action card is {cardRect.Size.X:0}x{cardRect.Size.Y:0} at {cardRect.Position}; it overlaps the Division card={cardRect.Intersects(divRect)} and Orders card={cardRect.Intersects(ordersRect)}. Its 'Return to fleet' button {returnRect} is onScreen={onScreen} and its center click ({returnRect.GetCenter().X:0},{returnRect.GetCenter().Y:0}) did not dismiss the card at {GetViewport().GetVisibleRect().Size}. Used the button's Pressed signal as a test fallback to verify the result flow.");
+                    Note("battle.return_to_fleet_blocked", $"After-action card is {cardRect.Size.X:0}x{cardRect.Size.Y:0} at {cardRect.Position}; button {returnRect} onScreen={onScreen}, card onScreen={cardOnScreen}, visible HUD overlap={cardOverlapsHud}. Its center click ({returnRect.GetCenter().X:0},{returnRect.GetCenter().Y:0}) did not dismiss the card at {GetViewport().GetVisibleRect().Size}. Used the button's Pressed signal as a test fallback to verify the result flow.");
                     returnCard.EmitSignal(BaseButton.SignalName.Pressed);
                     await Pump(10);
                 }
                 await WaitUntil(() => CurrentTabName == "Fleet & Battles", 12, "return to fleet tab");
                 await Pump(20);
                 Check("battle.return_to_fleet_flow", CurrentTabName == "Fleet & Battles" && (Field(_shell, "_fleetResultPanel") as BattleResultPanel)?.Visible == true,
-                    $"mouseReturned={mouseReturned}; after fallback tab='{CurrentTabName}' fleetResultVisible={(Field(_shell, "_fleetResultPanel") as BattleResultPanel)?.Visible}");
+                    $"mouseReturned={mouseReturned}; tab='{CurrentTabName}' fleetResultVisible={(Field(_shell, "_fleetResultPanel") as BattleResultPanel)?.Visible}");
                 await Shot("fleet-after-battle");
                 var fleetResult = Field(_shell, "_fleetResultPanel") as BattleResultPanel;
                 if (fleetResult is not null && fleetResult.Visible)
@@ -1663,6 +1723,12 @@ public partial class PlaytestDriver : Node
                     Log($"fleet result panel rect={frRect}; Dismiss button={(dismissBtn is null ? "missing" : dismissRect.ToString())}; panelFits={panelFits} dismissOnScreen={dismissOnScreen}");
                     Check("battle.fleet_result_fits", panelFits && dismissOnScreen, $"panel={frRect} fits={panelFits}; Dismiss={(dismissBtn is null ? "missing" : dismissRect.ToString())} onScreen={dismissOnScreen}");
                     _facts["fleetResultRects"] = $"panel={frRect}; dismiss={(dismissBtn is null ? "missing" : dismissRect.ToString())}";
+                    if (dismissBtn is not null && dismissOnScreen)
+                    {
+                        await ClickControl(dismissBtn, "Fleet result Dismiss");
+                        await Pump(5);
+                        Check("battle.fleet_result_dismiss_mouse", !fleetResult.Visible, $"Dismiss mouse click hides panel: hidden={!fleetResult.Visible}");
+                    }
                 }
                 _facts["fleetBattleLog"] = (Field(_shell, "_battleLog") as RichTextLabel)?.Text;
                 Log("fleet tab battle log: " + (Field(_shell, "_battleLog") as RichTextLabel)?.Text?.Replace("\n", " | "));
@@ -1735,7 +1801,9 @@ public partial class PlaytestDriver : Node
         var okPoint = CenterInRoot(ok);
         bool okOnScreen = okPoint.X >= 0 && okPoint.Y >= 0 && okPoint.X < GetViewport().GetVisibleRect().Size.X && okPoint.Y < GetViewport().GetVisibleRect().Size.Y;
         Check("feedback.ok_button_onscreen", okOnScreen, $"OK button center=({okPoint.X:0},{okPoint.Y:0}) in {GetViewport().GetVisibleRect().Size}; dialog pos={fd.Position} size={fd.Size}");
-        Note("feedback.layout", $"Feedback dialog opens {fd.Size.X:0}x{fd.Size.Y:0} at {fd.Position}; Save feedback button center is at ({okPoint.X:0},{okPoint.Y:0}), outside the viewport/hidden below the dialog's visible area.");
+        if (!okOnScreen)
+            Note("feedback.layout", $"Feedback dialog opens {fd.Size.X:0}x{fd.Size.Y:0} at {fd.Position}; Save feedback button center is at ({okPoint.X:0},{okPoint.Y:0}), outside the viewport/hidden below the dialog's visible area.");
+        Check("feedback.dialog_fits_viewport", fd.Size.X <= GetViewport().GetVisibleRect().Size.X && fd.Size.Y <= GetViewport().GetVisibleRect().Size.Y, $"dialog size={fd.Size} at {fd.Position}; viewport={GetViewport().GetVisibleRect().Size}");
 
         // Type into the message box through normal key injection.
         await Click(CenterInRoot(msg) + new Vector2(0, -20));
@@ -1743,9 +1811,12 @@ public partial class PlaytestDriver : Node
         bool msgFocused = msg.HasFocus();
         if (!msgFocused) { msg.GrabFocus(); await Pump(2); }
         Log($"feedback message focus: after click={msgFocused}, after GrabFocus={msg.HasFocus()}");
+        var failedIds = _checks.Where(c => c.TryGetValue("ok", out var okObj) && okObj is bool okBool && !okBool)
+            .Select(c => c.GetValueOrDefault("id")?.ToString() ?? "?").ToList();
         string msgText = $"OpenUAD offscreen visual playtest ({GetViewport().GetVisibleRect().Size.X:0}x{GetViewport().GetVisibleRect().Size.Y:0}, internal input injection, turn {Sim.CurrentTurn}). " +
-            "Verified loading, menu/new campaign, save/Continue/Load, WORLD map pan/zoom/port/province, all tabs, constructor hull/design/sliders/undo/redo/fittings/components/orbit/save/Order ship (Destroyer I), turn loop + Log, declare war/patrol/encounter, tactical battle HUD/hotkeys/orbit/Shoot Info/Report/Resolve. " +
-            "Issues: Feedback dialog is 560x4011 and its Save button is off-screen at y~4021 (mouse cannot click it; Tab+Enter works); in battle the Division and Orders cards overlap and the 30-ship after-action card (660x1115) extends below 1080 with its Return to fleet button off-screen/unreachable by mouse (signal fallback used); Fleet result panel overflows with many ships; constructor Crew Info Battle Stations sum exceeds Complement (1,175+480+78=1,733 vs 1,289); one slider drag adds 8 undo entries; Order card status stays stale after tab round-trip; New Campaign hides the data-source label; Fleet table clips its Status column; Politics columns run together. Full notes saved locally.";
+            $"Scripted checks completed so far: {_checks.Count}, failed: {failedIds.Count}" +
+            (failedIds.Count > 0 ? $" ({string.Join(", ", failedIds.Take(8))})." : " (all passed).") +
+            " Verified loading, menu/new campaign, save/Continue/Load, WORLD map, tabs, constructor, turn loop + Log, war/encounter and tactical battle. Evidence: screenshots, playtest-log.txt and playtest-summary.json in the harness output folder.";
         await TypeText(msgText);
         string msgAfter = msg.Text;
         Check("feedback.typing", msgAfter.Contains("OpenUAD offscreen visual playtest", StringComparison.Ordinal), $"typed {msgAfter.Length} chars; ok disabled now={ok.Disabled}");

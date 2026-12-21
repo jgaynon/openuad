@@ -52,6 +52,22 @@ public class BattleResultPanelTests : TestClass
     }
 
     [Test]
+    public void LargeReportScrollsTablesAndKeepsDismissOutsideTheScroll()
+    {
+        var ships = Enumerable.Range(0, 44).Select(i => new BattleReportShip(
+            $"Ship {i}", i < 22, i % 5 == 0, i % 5 == 0 ? "flooding" : null, i, 40, null, 1000f + i, 0.2f)).ToList();
+        var report = new BattleReport("Victory", "Fleet battle · 3:00:00", true, null, ships);
+        var panel = new BattleResultPanel();
+        panel.Show(report, "Dismiss");
+        var scroll = Descendants(panel).OfType<ScrollContainer>().Single();
+        var dismiss = Buttons(panel).Single(b => b.Text == "Dismiss");
+        Check.That(!IsDescendantOf(dismiss, scroll), "dismiss button is pinned outside the scrolling tables");
+        Check.That(scroll.CustomMinimumSize.Y <= 400, "scroll area is bounded so the card stays on screen");
+        Check.That(Descendants(scroll).OfType<SimpleTable>().Count() == 2, "both fleet tables live in the scroll area");
+        panel.Free();
+    }
+
+    [Test]
     public void DismissButtonRaisesDismissed()
     {
         var panel = new BattleResultPanel();
@@ -86,6 +102,13 @@ public class BattleResultPanelTests : TestClass
         finally { ScreenFade.Enabled = was; }
         Check.That(label.Modulate.A == 1f, "disabled fade leaves the control's modulate untouched");
         label.Free();
+    }
+
+    private static bool IsDescendantOf(Node node, Node ancestor)
+    {
+        for (Node? n = node.GetParent(); n is not null; n = n.GetParent())
+            if (n == ancestor) return true;
+        return false;
     }
 
     private static IEnumerable<Node> Descendants(Node node)

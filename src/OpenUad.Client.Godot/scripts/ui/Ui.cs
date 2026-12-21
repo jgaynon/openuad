@@ -124,17 +124,30 @@ public static class Ui
 public partial class SimpleTable : GridContainer
 {
     private readonly int _columnCount;
+    private readonly int _fontSize;
 
-    public SimpleTable(params string[] columns)
+    public SimpleTable(params string[] columns) : this(0, columns) { }
+
+    /// <summary>Creates a table with an optional smaller cell font for compact cards.</summary>
+    public SimpleTable(int fontSize, params string[] columns)
     {
         _columnCount = Math.Max(1, columns.Length);
+        _fontSize = fontSize;
         Columns = _columnCount;
-        foreach (var column in columns) AddChild(Ui.Label(column, 0, UiTheme.TextSecondary));
+        AddThemeConstantOverride("h_separation", 14);
+        AddThemeConstantOverride("v_separation", 4);
+        foreach (string column in columns) AddChild(Cell(Ui.Label(column, 0, UiTheme.TextSecondary)));
     }
 
     public void AddRow(params string[] cells) => AddRowCells(null, cells);
 
     public void AddRow(Color color, params string[] cells) => AddRowCells(color, cells);
+
+    private Label Cell(Label label)
+    {
+        if (_fontSize > 0) label.AddThemeFontSizeOverride("font_size", _fontSize);
+        return label;
+    }
 
     private void AddRowCells(Color? color, string[] cells)
     {
@@ -142,7 +155,7 @@ public partial class SimpleTable : GridContainer
         {
             if (i < cells.Length)
             {
-                var label = Ui.Label(cells[i]);
+                var label = Cell(Ui.Label(cells[i]));
                 if (color is { } c) label.AddThemeColorOverride("font_color", c);
                 AddChild(label);
             }

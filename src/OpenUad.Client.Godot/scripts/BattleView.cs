@@ -41,6 +41,7 @@ public sealed partial class BattleView : Control
     private Label _crewComplement = null!, _crewLevel = null!;
     private Label[] _crewSkills = Array.Empty<Label>(), _crewStations = Array.Empty<Label>();
     private PanelContainer _divisionCard = null!;
+    private PanelContainer _ordersPanel = null!;
     private Label _divisionTitle = null!, _divisionFormation = null!, _divisionStats = null!, _objectiveLabel = null!;
     private BattleResultPanel _resultPanel = null!;
     private bool _resultShown;
@@ -359,6 +360,7 @@ public sealed partial class BattleView : Control
         else
         {
             _resultPanel.Hide();
+            ApplyResultHudVisibility();
             _setupToggle.SetPressedNoSignal(true);
             ApplySetupVisibility();
         }
@@ -369,8 +371,17 @@ public sealed partial class BattleView : Control
         if (_resultShown || _resultPanel is null || Outcome is not { } outcome) return;
         _resultShown = true;
         _resultPanel.Show(BuildReport(outcome), _fleetBattle is not null ? "Return to fleet" : "Close");
+        ApplyResultHudVisibility();
         ScreenFade.FadeIn(_resultPanel, 0.15f);
         UiSfx.Result(this, outcome == 0);
+    }
+
+    /// <summary>Hides the bottom Orders/Division HUD cards while the after-action card is open so they cannot cover it.</summary>
+    private void ApplyResultHudVisibility()
+    {
+        bool showingResult = _resultPanel is not null && _resultPanel.Visible;
+        if (_ordersPanel is not null) _ordersPanel.Visible = !showingResult;
+        if (_divisionCard is not null) _divisionCard.Visible = !showingResult;
     }
 
     private BattleReport BuildReport(int outcome)
@@ -774,6 +785,7 @@ public sealed partial class BattleView : Control
         _resolving = false;
         _resultShown = false;
         _resultPanel?.Hide();
+        ApplyResultHudVisibility();
         _shells.VisibleInstanceCount = 0;
         _torpedoes.VisibleInstanceCount = 0;
         _log.Text = "";
@@ -1515,6 +1527,7 @@ public sealed partial class BattleView : Control
     private void BuildOrders(Control parent)
     {
         var (panel, body) = Ui.Panel("Orders");
+        _ordersPanel = panel;
         panel.AnchorLeft = 0.5f;
         panel.AnchorRight = 0.5f;
         panel.AnchorTop = 1f;
@@ -1615,8 +1628,8 @@ public sealed partial class BattleView : Control
         divCard.AnchorBottom = 1f;
         divCard.OffsetLeft = -132f;
         divCard.OffsetRight = 132f;
-        divCard.OffsetTop = -314f;
-        divCard.OffsetBottom = -220f;
+        divCard.OffsetTop = -378f;
+        divCard.OffsetBottom = -246f;
         divCard.GrowHorizontal = GrowDirection.Both;
         divCard.GrowVertical = GrowDirection.Begin;
         divCard.MouseFilter = MouseFilterEnum.Stop;
@@ -1841,7 +1854,7 @@ public sealed partial class BattleView : Control
 
     private void UpdateDivisionCard(BattleShip? ship)
     {
-        if (_sim is null || ship is null)
+        if (_sim is null || ship is null || (_resultPanel is not null && _resultPanel.Visible))
         {
             _divisionCard.Visible = false;
             return;

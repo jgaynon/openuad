@@ -41,6 +41,7 @@ public class UiTests : TestClass
         var table = new SimpleTable("A", "B", "C");
         Check.That(table.Columns == 3, "table has three columns");
         Check.That(table.GetChildCount() == 3, "header row fills three cells");
+        Check.That(table.GetThemeConstant("h_separation") >= 12, "columns have readable separation");
         table.AddRow("1", "2", "3");
         Check.That(table.GetChildCount() == 6, "a row adds three more cells");
         table.AddRow("x", "y");

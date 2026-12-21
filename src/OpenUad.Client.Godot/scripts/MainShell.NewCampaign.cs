@@ -47,6 +47,8 @@ public partial class MainShell
 
         var dialog = _newCampaignDialog = new ConfirmationDialog { Title = "New campaign", OkButtonText = "Start" };
         var grid = new GridContainer { Columns = 2 };
+        grid.AddThemeConstantOverride("h_separation", 12);
+        grid.AddThemeConstantOverride("v_separation", 6);
         dialog.AddChild(grid);
         OptionButton Picker(string label, System.Collections.Generic.IEnumerable<string> items, int selected)
         {
@@ -57,6 +59,9 @@ public partial class MainShell
             grid.AddChild(picker);
             return picker;
         }
+        // Show the active data source on this screen too, not only behind the dialog on the main menu.
+        grid.AddChild(new Label { Text = "Data source" });
+        grid.AddChild(Ui.Label(_dataSourceLabel, 0, UiTheme.TextSecondary));
         var years = CampaignFactory.StartYears;
         var year = Picker("Start year", years.Select(y => y.ToString()), years.ToList().IndexOf(_sim.StartYear));
         string current = _sim.Nations.FirstOrDefault(n => n.IsHuman)?.Id ?? "britain";

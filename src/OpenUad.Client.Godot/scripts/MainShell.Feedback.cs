@@ -36,6 +36,6 @@ public partial class MainShell
             dialog.QueueFree();
         };
         dialog.Canceled += dialog.QueueFree;
-        dialog.PopupCentered(new Vector2I(560, 400));
+        dialog.PopupCentered(new Vector2I(560, 420));
     }
 }
