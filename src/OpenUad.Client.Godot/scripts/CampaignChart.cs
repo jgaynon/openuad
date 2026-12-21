@@ -345,27 +345,23 @@ public partial class CampaignChart : Control
         float v0 = Mathf.Clamp((WorldMercatorTop - top) / worldSpan, 0f, 1f);
         float vSpan = Mathf.Min((top - bottom) / worldSpan, 1f - v0);
         int textureWidth = texture.GetWidth(), textureHeight = texture.GetHeight();
-        float sourceX = u0 * textureWidth, sourceWidth = uSpan * textureWidth;
         float sourceY = v0 * textureHeight, sourceHeight = vSpan * textureHeight;
-        if (sourceWidth <= 0 || sourceHeight <= 0) return;
-        if (sourceX + sourceWidth <= textureWidth + 0.5f)
+        float totalWidth = uSpan * textureWidth;
+        if (totalWidth <= 0.01f || sourceHeight <= 0.01f) return;
+        // Tile horizontally when the fitted view is wider than one world (tall viewports), wrapping at the seam.
+        float x = Frac(u0) * textureWidth;
+        float remaining = totalWidth;
+        float destX = _chart.Position.X;
+        for (int guard = 0; remaining > 0.01f && guard < 128; guard++)
         {
-            DrawTextureRectRegion(texture, _chart, new Rect2(sourceX, sourceY, sourceWidth, sourceHeight), Colors.White);
-            return;
-        }
-        // The view crosses the map seam: draw the tail of the texture on the left and its head on the right.
-        float headWidth = textureWidth - sourceX;
-        float firstFraction = Mathf.Clamp(headWidth / sourceWidth, 0f, 1f);
-        if (firstFraction > 0)
-        {
-            var left = new Rect2(_chart.Position, new Vector2(_chart.Size.X * firstFraction, _chart.Size.Y));
-            DrawTextureRectRegion(texture, left, new Rect2(sourceX, sourceY, headWidth, sourceHeight), Colors.White);
-        }
-        if (firstFraction < 1)
-        {
-            var right = new Rect2(_chart.Position + new Vector2(_chart.Size.X * firstFraction, 0),
-                new Vector2(_chart.Size.X * (1f - firstFraction), _chart.Size.Y));
-            DrawTextureRectRegion(texture, right, new Rect2(0, sourceY, sourceWidth - headWidth, sourceHeight), Colors.White);
+            if (x >= textureWidth - 0.01f) x = 0f;
+            float chunk = MathF.Min(remaining, textureWidth - x);
+            float fraction = chunk / totalWidth;
+            var destination = new Rect2(destX, _chart.Position.Y, _chart.Size.X * fraction, _chart.Size.Y);
+            DrawTextureRectRegion(texture, destination, new Rect2(x, sourceY, chunk, sourceHeight), Colors.White);
+            remaining -= chunk;
+            destX += destination.Size.X;
+            x += chunk;
         }
     }
 
@@ -374,19 +370,16 @@ public partial class CampaignChart : Control
     private void PrepareChart()
     {
         _landDirty = false;
-        _geography = ClampToWorldLatitude(_world ? WorldBounds()
-            : _map is not null ? RegionalBounds(_map, _selected)
-            : ImportedRegionalBounds());
-        var available = Size - new Vector2(24, 24);
-        if (available.X < 1 || available.Y < 1)
+        if (Size.X < 1 || Size.Y < 1)
         {
             _chart = new Rect2();
             return;
         }
-        float mercatorSpan = MathF.Max(1e-4f, (MercatorY(_geography.End.Y) - MercatorY(_geography.Position.Y)) * Mathf.RadToDeg(1f));
-        var proportion = new Vector2(_geography.Size.X, mercatorSpan);
-        var size = proportion * MathF.Min(available.X / proportion.X, available.Y / proportion.Y);
-        _chart = new Rect2((Size - size) * 0.5f, size);
+        var requested = _world ? WorldBounds()
+            : _map is not null ? RegionalBounds(_map, _selected)
+            : ImportedRegionalBounds();
+        _chart = new Rect2(Vector2.Zero, Size);
+        _geography = FitGeographyToViewport(requested, _chart.Size.X / _chart.Size.Y);
         Vector2[] clip = { _chart.Position, new(_chart.End.X, _chart.Position.Y), _chart.End, new(_chart.Position.X, _chart.End.Y) };
         PrepareTerritory(clip);
         ViewChanged?.Invoke(_geography);
@@ -394,13 +387,70 @@ public partial class CampaignChart : Control
 
     private static Rect2 WorldBounds() => new(WorldSeamLongitude, WorldBottomLatitude, 360f, WorldTopLatitude - WorldBottomLatitude);
 
-    private static Rect2 ClampToWorldLatitude(Rect2 bounds)
+    /// <summary>
+    /// Expands the requested geography (never shrinks it) to the viewport aspect ratio so the map fills
+    /// the whole chart like the original's camera does, keeping Mercator scale true in both axes.
+    /// </summary>
+    private Rect2 FitGeographyToViewport(Rect2 bounds, float aspect)
     {
-        float height = MathF.Min(bounds.Size.Y, WorldTopLatitude - WorldBottomLatitude);
-        float maxBottom = MathF.Max(WorldBottomLatitude, WorldTopLatitude - height);
-        float bottom = Math.Clamp(bounds.Position.Y, WorldBottomLatitude, maxBottom);
-        return new Rect2(bounds.Position.X, bottom, bounds.Size.X, height);
+        float worldTop = MercatorDegrees(WorldTopLatitude), worldBottom = MercatorDegrees(WorldBottomLatitude);
+        float mercTop = MercatorDegrees(bounds.End.Y), mercBottom = MercatorDegrees(bounds.Position.Y);
+        float centerLon = bounds.Position.X + bounds.Size.X * 0.5f;
+        if (_world)
+        {
+            float worldWidth = 360f;
+            float worldSpan = worldTop - worldBottom;
+            float neededSpan = worldWidth / aspect;
+            if (neededSpan <= worldSpan)
+            {
+                float center = (worldTop + worldBottom) * 0.5f;
+                float top = LatitudeFromMercatorDeg(center + neededSpan * 0.5f);
+                float bottom = LatitudeFromMercatorDeg(center - neededSpan * 0.5f);
+                return new Rect2(WorldSeamLongitude, bottom, worldWidth, top - bottom);
+            }
+            // Taller than the world: keep all latitudes and repeat the world horizontally.
+            float expanded = worldSpan * aspect;
+            return new Rect2(centerLon - expanded * 0.5f, WorldBottomLatitude, expanded, WorldTopLatitude - WorldBottomLatitude);
+        }
+        float width0 = bounds.Size.X;
+        float span0 = MathF.Max(0.001f, mercTop - mercBottom);
+        float span, width;
+        if (width0 / span0 < aspect)
+        {
+            span = span0;
+            width = span * aspect;
+        }
+        else
+        {
+            width = width0;
+            span = width / aspect;
+        }
+        float centerMerc = (mercTop + mercBottom) * 0.5f;
+        float topMerc = centerMerc + span * 0.5f;
+        float bottomMerc = centerMerc - span * 0.5f;
+        if (topMerc > worldTop || bottomMerc < worldBottom)
+        {
+            float maxSpan = worldTop - worldBottom;
+            if (span > maxSpan)
+            {
+                topMerc = worldTop;
+                bottomMerc = worldBottom;
+            }
+            else
+            {
+                if (topMerc > worldTop) { bottomMerc -= topMerc - worldTop; topMerc = worldTop; }
+                if (bottomMerc < worldBottom) { topMerc += worldBottom - bottomMerc; bottomMerc = worldBottom; }
+            }
+            width = (topMerc - bottomMerc) * aspect;
+        }
+        float topLat = LatitudeFromMercatorDeg(topMerc), bottomLat = LatitudeFromMercatorDeg(bottomMerc);
+        return new Rect2(centerLon - width * 0.5f, bottomLat, width, topLat - bottomLat);
     }
+
+    private static float MercatorDegrees(float latitude) => MercatorY(latitude) * Mathf.RadToDeg(1f);
+
+    private static float LatitudeFromMercatorDeg(float mercatorDegrees) =>
+        (float)WorldMapProjection.LatitudeFromMercatorY(mercatorDegrees * MathF.PI / 180f);
 
     /// <summary>Draws each vanilla province polygon (clipped to the view) tinted by its holder.</summary>
     private void PrepareTerritory(Vector2[] clip)
