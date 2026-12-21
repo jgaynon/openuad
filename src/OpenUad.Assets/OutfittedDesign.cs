@@ -151,7 +151,7 @@ public static class OutfittedDesign
         var (min, max) = Citadel(ship);
         return new BattleShipSpec(name ?? ship.Hull.DisplayName, side, type, design.TargetDisplacementTons, ship.HullModel.Size.Z, ship.HullModel.Size.X,
             design.DesignSpeedKnots, design.Armor, min, max,
-            Guns(ship, catalog, design.Tech.WeaponDamageBonus).Select(g => g.Spec).ToArray())
+            Guns(ship, catalog, design.Tech.WeaponDamageBonus, design.Tech).Select(g => g.Spec).ToArray())
         {
             Survivability = design.Survivability / 4f,
             CrewQuarters = design.Quarters,
@@ -176,6 +176,9 @@ public static class OutfittedDesign
         var parts = new List<IReadOnlyDictionary<string, float>>(ship.Fittings.Count + 1) { ship.Hull.Stats };
         foreach (var fitting in ship.Fittings) parts.Add(fitting.Part.Stats);
         float StatEffect(string effect) => stats.Effect(effect, stat => stats.Total(stat, parts, design.Tech.StatPercents), HullShape.Neutral(ship.Hull));
+        float PartsEffect(string effect) => stats.Effect(effect, stat => stats.Total(stat, parts), HullShape.Neutral(ship.Hull));
+        float techAccuracy = 1f + design.Tech.StatPercents.GetValueOrDefault("accuracy") / 100f;
+        float techAccuracyLong = 1f + design.Tech.StatPercents.GetValueOrDefault("accuracy_long") / 100f;
         spec = spec with
         {
             CruiseSpeedKnots = BattleShipSpec.CruiseKnots(spec.MaxSpeedKnots, design.Tech.Maxima.GetValueOrDefault("cruising_speed"),
@@ -199,6 +202,12 @@ public static class OutfittedDesign
             StructureSlowdownStat = StatEffect("structure_slowdown"),
             PenetrationTech = (design.Tech.Add("ap_penetration") + design.Tech.Add("he_penetration")) / 2f,
             FloodingSlowdownStat = StatEffect("flooding_slowdown"),
+            Accuracy = PartsEffect("accuracy"),
+            TechnologyAccuracy = MathF.Max(0f, techAccuracy),
+            AccuracyLong = PartsEffect("accuracy_long"),
+            LongRangeTech = MathF.Max(0f, techAccuracyLong),
+            Aim = StatEffect("aim"),
+            HitSize = StatEffect("hit_size"),
         };
         if (!stats.Has("vis")) return spec;
         return spec with
@@ -210,7 +219,8 @@ public static class OutfittedDesign
     }
 
     /// <summary>The ship's guns in battle order, each with the fitting that shows it.</summary>
-    public static IReadOnlyList<(BattleGunSpec Spec, ShipFitting Fitting)> Guns(OutfittedShip ship, ShipCatalog catalog, float weaponDamageBonus = 1f)
+    public static IReadOnlyList<(BattleGunSpec Spec, ShipFitting Fitting)> Guns(OutfittedShip ship, ShipCatalog catalog,
+        float weaponDamageBonus = 1f, DesignTech? tech = null)
     {
         var guns = new List<(BattleGunSpec, ShipFitting)>();
         foreach (var f in ship.Fittings)
@@ -221,10 +231,14 @@ public static class OutfittedDesign
             float caliberInches = f.Part.Caliber > 25f ? f.Part.Caliber / 25.4f : f.Part.CaliberInches;
             gun = catalog.ResolveGun(gun, caliberInches);
             float arc = f.Role switch { FittingRole.MainGun => MainGunArc, FittingRole.Casemate => CasemateArc, _ => SideGunArc };
-            guns.Add((new BattleGunSpec(f.Part.DisplayName, gun, Grade(ship.Hull), Math.Max(1, f.Part.Barrels), f.Role == FittingRole.MainGun,
+            int barrels = Math.Max(1, f.Part.Barrels);
+            float turretAccuracy = tech is null ? 1f
+                : MathF.Max(0f, 1f + 0.01f * tech.Effects.GetValueOrDefault($"turret_b_accuracy;{barrels}"));
+            guns.Add((new BattleGunSpec(f.Part.DisplayName, gun, Grade(ship.Hull), barrels, f.Role == FittingRole.MainGun,
                 f.Position.X, f.Position.Z, Yaw(f), arc)
             {
                 WeaponDamageBonus = weaponDamageBonus,
+                TurretAccuracy = turretAccuracy,
                 BarrelLengthRatio = f.GunModel?.LengthModifier ?? 1f,
                 IsCasemate = f.Role == FittingRole.Casemate,
             }, f));

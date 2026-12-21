@@ -18,6 +18,8 @@ public sealed record BattleGunSpec(string Name, GunSpec Gun, int Mark, int Barre
 {
     /// <summary>The gun part's <c>WeaponDamageBonus</c>: its shell and gun damage technology bonuses.</summary>
     public float WeaponDamageBonus { get; init; } = 1f;
+    /// <summary>Technology multiplier for this gun's barrel count (<c>turret_b_accuracy</c>); 1 is neutral.</summary>
+    public float TurretAccuracy { get; init; } = 1f;
     /// <summary>Actual seconds between shots when known; 0 uses 60 / fire rate.</summary>
     public float ReloadSeconds { get; init; }
     /// <summary>Barrel length relative to the standard model. Missing or invalid measurements use 1.</summary>
@@ -70,8 +72,14 @@ public sealed record BattleShipSpec(
     public float VisibilityMeters { get; init; }
     /// <summary>How far beyond a target's own visibility the ship's lookouts and rangefinders see, in metres.</summary>
     public float SpottingMeters { get; init; }
-    /// <summary>The ship's offensive <c>"accuracy"</c> stat effect multiplier.</summary>
+    /// <summary>The ship's offensive <c>"accuracy"</c> stat effect multiplier (hull stability/tower).</summary>
     public float Accuracy { get; init; } = 1f;
+    /// <summary>The technology <c>accuracy</c> multiplier (<c>Technologies</c> factor).</summary>
+    public float TechnologyAccuracy { get; init; } = 1f;
+    /// <summary>The ship's <c>"accuracy_long"</c> tower stat effect multiplier.</summary>
+    public float AccuracyLong { get; init; } = 1f;
+    /// <summary>The technology <c>accuracy_long</c> multiplier used by the long-range firing curve.</summary>
+    public float LongRangeTech { get; init; } = 1f;
     /// <summary>The crew training accuracy multiplier (from the crew-training table).</summary>
     public float CrewTraining { get; init; } = 1f;
     /// <summary>The target's <c>"hit_size"</c> stat effect; 0 means neutral (1.0 in the size remap).</summary>

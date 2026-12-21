@@ -1506,7 +1506,14 @@ public sealed class BattleSimulation
         }
         float InverseLerp(float a, float b, float v) => a == b ? 0f : Math.Clamp((v - a) / (b - a), 0f, 1f);
         Apply("Gun, ship, crew training and target size",
-            gun.Gun.Mark(gun.Mark).Accuracy * ship.Spec.Accuracy * ship.Spec.CrewTraining * BattleRules.TargetSizeFactor(target.Spec.Tonnage));
+            gun.Gun.Mark(gun.Mark).Accuracy * gun.TurretAccuracy * ship.Spec.Accuracy * ship.Spec.TechnologyAccuracy *
+            ship.Spec.CrewTraining * BattleRules.TargetSizeFactor(target.Spec.Tonnage));
+        // Long-range fire-control technology/tower factor (Ship.HitChance 0x1F5D770):
+        // (((accuracy_long_tech - 1) + (accuracy_long_tower - 1)) * InverseLerp(long_range_start, long_range_end, distance) + 1).
+        float longRangeT = InverseLerp(_rules.Param("long_range_start", 0f), _rules.Param("long_range_end", 1f), distance);
+        float longRange = MathF.Max(0f,
+            1f + ((ship.Spec.LongRangeTech - 1f) + (ship.Spec.AccuracyLong - 1f)) * longRangeT);
+        Apply("Long-range fire control", longRange * _rules.CrewAccuracy(ship, gun.IsMain));
         if (target.Spec.HitSize > 0f)
             Apply("Target's hit size", 1f + 0.2f * Math.Clamp(target.Spec.HitSize / 3f, 0f, 1f));
         // Aim multiplier (Ship.HitChance 1f5d770.asm:2800-3200).
@@ -1538,7 +1545,7 @@ public sealed class BattleSimulation
         Apply("Target's turning", 1f + _rules.Param("acc_turning_target", -0.15f) * Math.Clamp(MathF.Abs(target.TurnRate) / turn, 0f, 1f));
         Apply("Damage instability", 1f + _rules.Param("acc_instab_damage", -30f) / 100f * ship.StructureRatio);
         Apply("Flooding instability", 1f + _rules.Param("acc_instab_flooding", -30f) / 100f * ship.FloodingRatio);
-        Apply("Conditions and crew", _environmentAccuracy * _rules.CrewAccuracy(ship, gun.IsMain));
+        Apply("Conditions and crew", _environmentAccuracy);
         Apply("Cruise speed and engine vibrations", _rules.CruiseAccuracy(ship) * _rules.MachineryAccuracy(ship));
         float flagshipDistance = float.PositiveInfinity;
         foreach (var ally in _ships)

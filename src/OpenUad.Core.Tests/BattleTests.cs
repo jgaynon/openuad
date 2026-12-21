@@ -563,6 +563,7 @@ internal static class BattleTests
         yield return ("Gun aim groups range per caliber, double-add while locked, and decay on maneuver", TestGunAimModel);
         yield return ("Continuous fire and flooding damage crew, and turret hits scale crew damage", TestPerTickCrewLossAndTurretMultiplier);
         yield return ("Ranging gun groups pace salvos by aimSalvoDelay until locked", TestAimSalvoDelay);
+        yield return ("Hit chance applies long-range, technology and turret-barrel accuracy factors", TestAccuracyFactors);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -3862,5 +3863,45 @@ internal static class BattleTests
         int ammoAtLock = shooter.Guns[0].Ammo;
         for (int i = 0; i < 10; i++) sim.NextTick();
         Assert(shooter.Guns[0].Ammo < ammoAtLock, "locked gun bypasses aimSalvoDelay and fires on normal reload");
+    }
+
+    private static void TestAccuracyFactors()
+    {
+        var p = ParamValues();
+        p["long_range_start"] = "-1500";
+        p["long_range_end"] = "48000";
+        var rules = new BattleRules(new ParamStore(p), Table());
+        var gun = Gun("acc", caliberInch: 12f, damageMod: 1f, hitChanceMult: 1f, k: 0.0000001f, b: 1f,
+            ammo: 100, muzzleVelocity: 800f, rangeMeters: 20000f, penetration: 1f, fireRate: 10f);
+        var type = ShipType("bb", gunDamage: 1f, torpedoDamage: 1f);
+        var armor = new ArmorScheme(BeltInches: 10f, DeckInches: 2f);
+        BattleGunSpec BaseGun() => new("g", gun, 1, 3, true, 0f, 0f, 0f, 180f);
+        BattleShipSpec Boat(BattleGunSpec gunSpec, float techAcc, float longTech, float longTower) => Battleship(
+            "a", 0, type, 30_000f, armor, new[] { gunSpec }) with
+        {
+            TechnologyAccuracy = techAcc,
+            LongRangeTech = longTech,
+            AccuracyLong = longTower,
+        };
+
+        static float Chance(BattleRules rules, BattleShipSpec spec)
+        {
+            var sim = new BattleSimulation(rules, 7ul) { AutoOrders = false };
+            var shooter = sim.AddShip(spec, 0f, 0f, 0f, 0f);
+            var target = sim.AddShip(BoatTarget(spec), 8_000f, 0f, 0f, 0f);
+            shooter.Guns[0].AimProgress = 100_000f;
+            return sim.HitChance(shooter, shooter.Guns[0].Spec, target, 8_000f);
+        }
+
+        static BattleShipSpec BoatTarget(BattleShipSpec spec) => Battleship(
+            "b", 1, spec.Type, 30_000f, spec.Armor, Array.Empty<BattleGunSpec>());
+
+        float plain = Chance(rules, Boat(BaseGun(), 1f, 1f, 1f));
+        var boostedGun = BaseGun() with { TurretAccuracy = 0.85f };
+        float boosted = Chance(rules, Boat(boostedGun, 1.39f, 1.44f, 1.44f));
+        float t = (8_000f + 1_500f) / (48_000f + 1_500f);
+        float expectedLong = 1f + ((1.44f - 1f) + (1.44f - 1f)) * t;
+        float expected = 1.39f * 0.85f * expectedLong;
+        Close(boosted / plain, expected, 2e-2f, "long-range, technology and turret accuracy factors multiply the hit chance");
     }
 }

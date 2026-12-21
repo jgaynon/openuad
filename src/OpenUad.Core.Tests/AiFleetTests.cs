@@ -239,10 +239,15 @@ internal static class AiFleetTests
         foreach (string id in new[] { "britain", "germany", "russia" })
         {
             var nation = sim.Nations.First(n => n.Id == id);
-            float saved = next.Nations.First(n => string.Equals(n.Name, id, StringComparison.OrdinalIgnoreCase))
-                .ResearchBudgetPercent ?? throw new Exception($"missing saved research budget for {id}");
+            var savedNation = next.Nations.First(n => string.Equals(n.Name, id, StringComparison.OrdinalIgnoreCase));
+            float saved = savedNation.ResearchBudgetPercent ?? throw new Exception($"missing saved research budget for {id}");
             Assert(MathF.Abs(nation.TechBudgetPercent - saved) <= 1.5f,
                 $"{id} tech budget after one step {nation.TechBudgetPercent:F1} should track saved {saved:F1}");
+            var savedEconomy = savedNation.EconomyInputs ?? throw new Exception($"missing saved economy for {id}");
+            Assert(MathF.Abs(nation.ImportedEconomy!.TransportInvestment - savedEconomy.TransportInvestment) <= 0.02f,
+                $"{id} transport budget {nation.ImportedEconomy.TransportInvestment:F2} should track saved {savedEconomy.TransportInvestment:F2}");
+            Assert(MathF.Abs((nation.ImportedEconomy.TrainingBudgetFraction ?? 0f) - (savedEconomy.TrainingBudgetFraction ?? 0f)) <= 0.05f,
+                $"{id} training budget {nation.ImportedEconomy.TrainingBudgetFraction:F2} should track saved {savedEconomy.TrainingBudgetFraction:F2}");
         }
     }
 

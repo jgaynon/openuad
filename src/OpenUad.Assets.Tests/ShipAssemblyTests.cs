@@ -84,6 +84,9 @@ internal static class ShipAssemblyTests
             True(spec.CruiseSpeedKnots >= 0.3f * spec.MaxSpeedKnots - 1e-3f && spec.CruiseSpeedKnots <= 0.9f * spec.MaxSpeedKnots + 1e-3f,
                 $"{hull.Name}: cruising speed {spec.CruiseSpeedKnots} kn lies outside 0.3..0.9 of {spec.MaxSpeedKnots} kn");
             True(campaignSpec.CruiseSpeedKnots == spec.CruiseSpeedKnots, $"{hull.Name}: a battle spec built with the stat table carries the cruising speed");
+            True(spec.Accuracy > 0f && spec.TechnologyAccuracy > 0f && spec.AccuracyLong > 0f && spec.LongRangeTech > 0f && spec.Aim > 0f &&
+                spec.Guns.All(g => g.TurretAccuracy > 0f),
+                $"{hull.Name}: firing accuracy technology/stat factors and turret accuracy are carried into battle");
             True(spec.TurningMod > 0.2f && spec.TurningMod < 20f && spec.TurnChangeMod > 0.1f && spec.TurnChangeMod < 20f && spec.RudderMod > 0f,
                 $"{hull.Name}: turning {spec.TurningMod}, turn change {spec.TurnChangeMod} and rudder {spec.RudderMod} are implausible");
             var funnels = ship.Fittings.Where(f => f.Role == FittingRole.Funnel).Select(f => f.Position.Z).ToList();
