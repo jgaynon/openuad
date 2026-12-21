@@ -498,7 +498,7 @@ public partial class MainShell : Control
             button.AddThemeColorOverride("font_focus_color", active ? UiTheme.AccentText : UiTheme.TextPrimary);
             button.AddThemeColorOverride("font_disabled_color", new Color(0.45f, 0.42f, 0.36f));
         }
-        if (_turnPanel is not null) _turnPanel.Visible = current != "Battle";
+        if (_turnPanel is not null) _turnPanel.Visible = current != "Battle" && current != "3D Ship Constructor";
     }
 
     private Control BuildFleetTab()
@@ -854,11 +854,56 @@ public partial class MainShell : Control
 
     private Control BuildDesignerTab()
     {
-        var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var frame = new Control { ClipContents = true };
+        // Full-bleed 3D dockyard view with floating translucent cards, as in the original's constructor.
+        var vpContainer = new SubViewportContainer { Stretch = true };
+        vpContainer.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        var vp = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
+        vpContainer.AddChild(vp);
+        // Drag to look round the ship, scroll to move in or out.
+        vpContainer.GuiInput += input =>
+        {
+            switch (input)
+            {
+                case InputEventMouseButton { ButtonIndex: MouseButton.Left } button:
+                    _orbiting = button.Pressed;
+                    break;
+                case InputEventMouseButton { ButtonIndex: MouseButton.WheelUp, Pressed: true }:
+                    _cameraRadius *= 0.9f; _cameraHeight *= 0.9f;
+                    break;
+                case InputEventMouseButton { ButtonIndex: MouseButton.WheelDown, Pressed: true }:
+                    _cameraRadius *= 1.1f; _cameraHeight *= 1.1f;
+                    break;
+                case InputEventMouseMotion motion when _orbiting:
+                    _cameraAngle += motion.Relative.X * 0.005f;
+                    _cameraHeight = Math.Clamp(_cameraHeight + motion.Relative.Y * 0.2f, 2f, _cameraRadius * 1.5f);
+                    break;
+            }
+        };
+        frame.AddChild(vpContainer);
 
-        // Left: sliders + evaluation stats
-        var controls = new VBoxContainer { CustomMinimumSize = new Vector2(380, 0) };
-        split.AddChild(controls);
+        var overlay = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        overlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        frame.AddChild(overlay);
+
+        // Left column: Designs, Characteristics, Crew and the order card.
+        var left = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        left.AnchorLeft = 0f;
+        left.AnchorRight = 0f;
+        left.AnchorTop = 0f;
+        left.AnchorBottom = 1f;
+        left.OffsetLeft = 12f;
+        left.OffsetRight = 376f;
+        left.OffsetTop = 10f;
+        left.OffsetBottom = -14f;
+        left.AddThemeConstantOverride("separation", 8);
+        overlay.AddChild(left);
+        left.AddChild(BuildDesignsPanel());
+
+        var (characteristics, controls) = Ui.Panel("Characteristics");
+        characteristics.MouseFilter = MouseFilterEnum.Stop;
+        left.AddChild(characteristics);
+        controls.AddThemeConstantOverride("separation", 3);
 
         controls.AddChild(new Label { Text = "Hull" });
         _hullMeshSelector = new OptionButton { FitToLongestItem = false, ClipText = true };
@@ -901,62 +946,62 @@ public partial class MainShell : Control
         controls.AddChild(_beltSlider);
 
         // The game's characteristics: operating range, bulkheads and crew quarters, each a named step.
-        HSlider Step(string title, string[] names, int start)
+        HSlider Step(VBoxContainer parent, string title, string[] names, int start)
         {
             var label = new Label();
             var slider = new HSlider { MinValue = 0, MaxValue = names.Length - 1, Step = 1, Value = start, TickCount = names.Length, TicksOnBorders = true };
             void Show() => label.Text = $"{title}: {names[(int)slider.Value]}";
             slider.ValueChanged += _ => { Show(); RefreshDesignerStats(); };
             Show();
-            controls.AddChild(label);
-            controls.AddChild(slider);
+            parent.AddChild(label);
+            parent.AddChild(slider);
             return slider;
         }
-        _rangeSlider = Step("Range", LevelNames, 2);
-        _bulkheadsSlider = Step("Bulkheads", LevelNames, 2);
-        _quartersSlider = Step("Quarters", QuarterNames, 1);
+        _rangeSlider = Step(controls, "Range", LevelNames, 2);
+        _bulkheadsSlider = Step(controls, "Bulkheads", LevelNames, 2);
 
+        var (crewCard, crewBox) = Ui.Panel("Crew");
+        crewCard.MouseFilter = MouseFilterEnum.Stop;
+        left.AddChild(crewCard);
+        _quartersSlider = Step(crewBox, "Quarters", QuarterNames, 1);
+
+        var (orderCard, orderBox) = Ui.Panel("Order");
+        orderCard.MouseFilter = MouseFilterEnum.Stop;
+        left.AddChild(orderCard);
         _addToFleetButton = new Button { Text = "Order ship", Disabled = true };
         _addToFleetButton.Pressed += OrderConstructorDesign;
-        controls.AddChild(_addToFleetButton);
+        orderBox.AddChild(_addToFleetButton);
         _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        controls.AddChild(_fleetAdditionStatus);
+        orderBox.AddChild(_fleetAdditionStatus);
 
-        // The design's figures sit in an Overview panel over the right of the view, as in the original's constructor.
-        _designerStats = new RichTextLabel { BbcodeEnabled = true, FitContent = true, ScrollActive = false,
-            CustomMinimumSize = new Vector2(330, 0) };
-        _designerStats.AddThemeFontSizeOverride("normal_font_size", 14);
-        _designerStats.AddThemeFontSizeOverride("bold_font_size", 14);
+        // Right column: the design's figures and its section silhouettes, as in the original's Overview and Sections.
+        var right = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        right.AnchorLeft = 1f;
+        right.AnchorRight = 1f;
+        right.AnchorTop = 0f;
+        right.AnchorBottom = 1f;
+        right.OffsetLeft = -352f;
+        right.OffsetRight = -12f;
+        right.OffsetTop = 10f;
+        right.OffsetBottom = -14f;
+        right.AddThemeConstantOverride("separation", 8);
+        overlay.AddChild(right);
 
-        // Right: 3D SubViewport
-        var vpContainer = new SubViewportContainer
-        {
-            Stretch = true,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        var vp = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
-        vpContainer.AddChild(vp);
-        // Drag to look round the ship, scroll to move in or out.
-        vpContainer.GuiInput += input =>
-        {
-            switch (input)
-            {
-                case InputEventMouseButton { ButtonIndex: MouseButton.Left } button:
-                    _orbiting = button.Pressed;
-                    break;
-                case InputEventMouseButton { ButtonIndex: MouseButton.WheelUp, Pressed: true }:
-                    _cameraRadius *= 0.9f; _cameraHeight *= 0.9f;
-                    break;
-                case InputEventMouseButton { ButtonIndex: MouseButton.WheelDown, Pressed: true }:
-                    _cameraRadius *= 1.1f; _cameraHeight *= 1.1f;
-                    break;
-                case InputEventMouseMotion motion when _orbiting:
-                    _cameraAngle += motion.Relative.X * 0.005f;
-                    _cameraHeight = Math.Clamp(_cameraHeight + motion.Relative.Y * 0.2f, 2f, _cameraRadius * 1.5f);
-                    break;
-            }
-        };
+        var (overview, overviewBox) = Ui.Panel("Overview");
+        overview.MouseFilter = MouseFilterEnum.Stop;
+        overview.SizeFlagsVertical = SizeFlags.ExpandFill;
+        right.AddChild(overview);
+        _designerStats = new RichTextLabel { BbcodeEnabled = true, FitContent = true, ScrollActive = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _designerStats.AddThemeFontSizeOverride("normal_font_size", 13);
+        _designerStats.AddThemeFontSizeOverride("bold_font_size", 13);
+        overviewBox.AddChild(_designerStats);
+
+        var (sectionsCard, sectionsBox) = Ui.Panel("Sections");
+        sectionsCard.MouseFilter = MouseFilterEnum.Stop;
+        right.AddChild(sectionsCard);
+        _designSections = new SectionMap { CustomMinimumSize = new Vector2(0, 148), MouseFilter = Control.MouseFilterEnum.Ignore };
+        sectionsBox.AddChild(_designSections);
+
         // Weight and cost over the view, as the game's designer shows them.
         _designHeader = new Label
         {
@@ -968,37 +1013,7 @@ public partial class MainShell : Control
         _designHeader.AddThemeColorOverride("font_color", Colors.White);
         _designHeader.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.85f));
         _designHeader.AddThemeConstantOverride("outline_size", 6);
-        var viewStack = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
-        vpContainer.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        viewStack.AddChild(vpContainer);
-        viewStack.AddChild(_designHeader);
-        var overview = new PanelContainer
-        {
-            AnchorLeft = 1f, AnchorRight = 1f, OffsetLeft = -350f, OffsetRight = -8f, OffsetTop = 8f,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        overview.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color(0.09f, 0.11f, 0.13f, 0.82f), ContentMarginLeft = 10, ContentMarginRight = 10,
-            ContentMarginTop = 6, ContentMarginBottom = 8, CornerRadiusTopLeft = 4, CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4,
-        });
-        var overviewBox = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        var overviewTitle = new Label { Text = "Overview" };
-        overviewTitle.AddThemeFontSizeOverride("font_size", 18);
-        overviewBox.AddChild(overviewTitle);
-        overviewBox.AddChild(new HSeparator());
-        overviewBox.AddChild(_designerStats);
-        var sectionsTitle = new Label { Text = "Sections" };
-        sectionsTitle.AddThemeFontSizeOverride("font_size", 18);
-        overviewBox.AddChild(sectionsTitle);
-        overviewBox.AddChild(new HSeparator());
-        _designSections = new SectionMap { CustomMinimumSize = new Vector2(330, 120), MouseFilter = Control.MouseFilterEnum.Ignore };
-        overviewBox.AddChild(_designSections);
-        overview.AddChild(overviewBox);
-        viewStack.AddChild(overview);
-        viewStack.AddChild(BuildDesignsPanel());
-        split.AddChild(viewStack);
+        overlay.AddChild(_designHeader);
 
         // The shipyard basin is sheltered: low ripples and no whitecaps, as in the original's dock.
         SeaScene.AddTo(vp, 20000f, 900f).SetLook(new SeaScene.Look(Waves: 0.3f));
@@ -1013,7 +1028,7 @@ public partial class MainShell : Control
             _displacementSlider.SetValueNoSignal(tons);
         if (CliValue("--camera") is { } angle && float.TryParse(angle, System.Globalization.CultureInfo.InvariantCulture, out float degrees))
             _cameraAngle = Mathf.DegToRad(degrees);
-        return split;
+        return frame;
     }
 
     private PartSpec? SelectedHull =>
