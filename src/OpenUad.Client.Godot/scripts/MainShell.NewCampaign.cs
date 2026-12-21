@@ -9,6 +9,7 @@ namespace OpenUad.Client.Godot;
 public partial class MainShell
 {
     private Button? _newCampaignButton;
+    private ConfirmationDialog? _newCampaignDialog;
 
     // --new-campaign 1910:japan[:hard][:random-ai] starts a campaign other than the default 1900 Britain one.
     private (int Year, string Nation, CampaignDifficulty Difficulty, bool HistoricalAi) NewCampaignFromCli(LoadedGameData data)
@@ -45,7 +46,7 @@ public partial class MainShell
         row.AddChild(button);
         row.MoveChild(button, 0);
 
-        var dialog = new ConfirmationDialog { Title = "New campaign", OkButtonText = "Start" };
+        var dialog = _newCampaignDialog = new ConfirmationDialog { Title = "New campaign", OkButtonText = "Start" };
         var grid = new GridContainer { Columns = 2 };
         dialog.AddChild(grid);
         OptionButton Picker(string label, System.Collections.Generic.IEnumerable<string> items, int selected)
@@ -68,13 +69,17 @@ public partial class MainShell
             TooltipText = "On: computer nations take their historical personalities. Off: each takes a random one." };
         grid.AddChild(historical);
         AddChild(dialog);
-        button.Pressed += () =>
-        {
-            if (_sim.IsAtTurnBoundary) dialog.PopupCentered();
-        };
+        button.Pressed += OpenNewCampaignDialog;
         dialog.Confirmed += () => StartNewCampaign(years[year.Selected], nations[nation.Selected].Id,
             difficulties[difficulty.Selected], historical.ButtonPressed);
         if (OS.GetCmdlineUserArgs().Contains("--new-campaign-dialog")) dialog.CallDeferred(Window.MethodName.PopupCentered);
+    }
+
+    /// <summary>Opens the new-campaign dialog (from the menu or the top bar).</summary>
+    private void OpenNewCampaignDialog()
+    {
+        if (_newCampaignDialog is null || !_sim.IsAtTurnBoundary) return;
+        _newCampaignDialog.PopupCentered();
     }
 
     private void StartNewCampaign(int year, string nation, CampaignDifficulty difficulty, bool historicalAi)
@@ -101,5 +106,6 @@ public partial class MainShell
         PrepareFleets();
         RefreshAllViews();
         SetCampaignFileStatus($"New campaign: {year}, {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation}, {difficulty}");
+        HideMainMenu();
     }
 }

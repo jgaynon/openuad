@@ -49,6 +49,7 @@ public partial class MainShell : Control
     private readonly Dictionary<BattleShipSpec, OutfittedShip> _fleetOutfits = new(ReferenceEqualityComparer.Instance);
     private BattleRules? _battleRules;
     private NationState? _enemyNation;
+    private MainMenu? _menu;
 
     // Designer controls + 3D preview
     private TabContainer _tabs = null!;
@@ -86,6 +87,8 @@ public partial class MainShell : Control
 
     public override void _Ready()
     {
+        Theme = UiTheme.Build();
+        RenderingServer.SetDefaultClearColor(UiTheme.Background);
         ParseCliArgs();
         BootstrapSimulation();
         BuildUi();
@@ -114,6 +117,30 @@ public partial class MainShell : Control
                 }
             }
         }
+
+        if (ShowMainMenu()) BuildMainMenu();
+    }
+
+    private bool ShowMainMenu()
+    {
+        string[] args = OS.GetCmdlineUserArgs();
+        return args.Length == 0 || args.Contains("--menu", StringComparer.Ordinal);
+    }
+
+    private void BuildMainMenu()
+    {
+        _menu = new MainMenu(_dataSourceLabel);
+        AddChild(_menu);
+        _menu.NewCampaignPressed += OpenNewCampaignDialog;
+        _menu.LoadCampaignPressed += () => OpenCampaignDialog(save: false);
+        _menu.QuitPressed += () => GetTree().Quit();
+    }
+
+    private void HideMainMenu()
+    {
+        if (_menu is null) return;
+        _menu.QueueFree();
+        _menu = null;
     }
 
     /// <summary><c>--battle FIRST:SECOND</c> with optional range, seed, seconds to run first, and camera (0, 1 or 2 for both ships).</summary>
