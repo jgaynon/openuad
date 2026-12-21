@@ -215,6 +215,7 @@ public partial class MainShell
             _fleetOutfits.Clear();
             _enemyNation = null;
             _battleLog.Text = "";
+            _fleetResultPanel?.Hide();
             _selectedPlace = null;
             _selectedImportedTf = null;
             _selectedProvince = null;
@@ -334,6 +335,7 @@ public partial class MainShell
         foreach (var (spec, outfit) in outfits) _fleetOutfits.Add(spec, outfit);
         _enemyNation = _vanillaTrial ? null : FindFleetRival(_sim);
         _battleLog.Text = "";
+        _fleetResultPanel?.Hide();
         _selectedProvince = null;
         RefreshAllViews();
         SetCampaignFileStatus($"Loaded {Path.GetFileName(path)}");

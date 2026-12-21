@@ -103,6 +103,7 @@ public partial class MainShell
         _fleetOutfits.Clear();
         _enemyNation = null;
         _battleLog.Text = "";
+        _fleetResultPanel?.Hide();
         _selectedProvince = null;
         PrepareFleets();
         RefreshAllViews();

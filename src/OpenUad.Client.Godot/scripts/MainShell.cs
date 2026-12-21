@@ -42,6 +42,7 @@ public partial class MainShell : Control
     private VBoxContainer _researchList = null!;
     private RichTextLabel _designerStats = null!;
     private VBoxContainer _fleetList = null!;
+    private BattleResultPanel? _fleetResultPanel;
     private RichTextLabel _battleLog = null!;
     private Button _fightButton = null!;
     private Button _tacticalButton = null!;
@@ -91,6 +92,7 @@ public partial class MainShell : Control
         Theme = UiTheme.Build();
         RenderingServer.SetDefaultClearColor(UiTheme.Background);
         ParseCliArgs();
+        ScreenFade.Enabled = string.IsNullOrEmpty(_screenshotPath);
         BootstrapSimulation();
         BuildUi();
         Rebuild3DShipPreview();
@@ -140,6 +142,7 @@ public partial class MainShell : Control
     {
         _menu = new MainMenu(_dataSourceLabel);
         AddChild(_menu);
+        ScreenFade.FadeIn(_menu);
         _menu.NewCampaignPressed += OpenNewCampaignDialog;
         _menu.ContinuePressed += ContinueMostRecent;
         _menu.LoadGamePressed += ShowLoadGameScreen;
@@ -159,6 +162,7 @@ public partial class MainShell : Control
         if (_loadScreen is not null) return;
         _loadScreen = new LoadGameScreen(CampaignDirectory);
         AddChild(_loadScreen);
+        ScreenFade.FadeIn(_loadScreen);
         _loadScreen.SaveSelected += LoadCampaign;
         _loadScreen.BrowsePressed += () => OpenCampaignDialog(save: false);
         _loadScreen.BackPressed += () =>
@@ -405,8 +409,13 @@ public partial class MainShell : Control
         _fleetList = fleetList;
         left.AddChild(fleetScroll);
 
+        var right = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
+        _fleetResultPanel = new BattleResultPanel { Name = "FleetBattleResult", Visible = false, CustomMinimumSize = new Vector2(0, 280) };
+        _fleetResultPanel.Dismissed += () => _fleetResultPanel?.Hide();
+        right.AddChild(_fleetResultPanel);
         _battleLog = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill };
-        split.AddChild(_battleLog);
+        right.AddChild(_battleLog);
+        split.AddChild(right);
         return split;
     }
 
@@ -637,17 +646,29 @@ public partial class MainShell : Control
         if (result is null)
         {
             _battleLog.Text = "No ships left on both sides.";
+            _fleetResultPanel?.Hide();
         }
         else
         {
             string winner = result.Winner < 0 ? "a draw" : result.Winner == 0 ? human.DisplayName : enemy.DisplayName;
-            var lines = new List<string> { $"Battle after {result.Duration / 60f:F0} minutes: {winner}." };
+            _battleLog.Text = $"Battle after {result.Duration / 60f:F0} minutes: {winner}.";
             if (result.ConvoyCargoTotal > 0f)
-                lines.Add($"Convoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost).");
-            foreach (var sunk in result.Sunk) lines.Add($"  {sunk.Name} sank ({sunk.SinkReason}).");
-            foreach (var ship in result.Ships.Where(s => !s.Sunk))
-                lines.Add($"  {ship.Name}: {ship.DamageShare:P0} damaged.");
-            _battleLog.Text = string.Join("\n", lines);
+                _battleLog.Text += $"\nConvoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost).";
+            if (_fleetResultPanel is not null)
+            {
+                string title = result.Winner < 0 ? "Draw" : result.Winner == 0 ? "Victory" : "Defeat";
+                string subtitle = $"{human.DisplayName} vs {enemy.DisplayName} · {TimeSpan.FromSeconds(result.Duration).ToString(@"h\:mm\:ss")}";
+                string? cargo = result.ConvoyCargoTotal > 0f
+                    ? $"Convoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost)."
+                    : null;
+                var ships = result.Ships
+                    .Select(s => new BattleReportShip(s.Name, s.Side == 0, s.Sunk, s.SinkReason,
+                        DamageDealt: s.DamageDealt, DamageShare: s.DamageShare))
+                    .ToList();
+                _fleetResultPanel.Show(new BattleReport(title, subtitle, result.Winner == 0, cargo, ships), "Dismiss");
+                ScreenFade.FadeIn(_fleetResultPanel, 0.15f);
+                UiSfx.Result(this, result.Winner == 0);
+            }
         }
         RefreshFleetView();
     }

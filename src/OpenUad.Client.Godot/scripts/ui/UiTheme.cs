@@ -19,6 +19,7 @@ public static class UiTheme
     public static readonly Color Accent = new(0.290f, 0.565f, 0.851f);
     public static readonly Color AccentHover = new(0.365f, 0.627f, 0.902f);
     public static readonly Color Danger = new(0.753f, 0.333f, 0.290f);
+    public static readonly Color Good = new(0.459f, 0.784f, 0.545f);
 
     // Metrics.
     public const int FontSize = 15;

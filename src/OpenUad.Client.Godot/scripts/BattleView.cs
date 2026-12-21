@@ -37,6 +37,8 @@ public sealed partial class BattleView : HSplitContainer
     private RichTextLabel _status = null!, _log = null!;
     private SectionMap _sectionMap = null!;
     private GunCards _gunCards = null!;
+    private BattleResultPanel _resultPanel = null!;
+    private bool _resultShown;
     private Node3D _world = null!;
     private SeaScene.Sea _sea = null!;
     private BattleConditionOptions _conditionOptions = null!;
@@ -123,19 +125,19 @@ public sealed partial class BattleView : HSplitContainer
     {
         var left = new VBoxContainer { CustomMinimumSize = new Vector2(380, 0) };
         AddChild(left);
-        var skirmish = new VBoxContainer();
-        _skirmishSetup = skirmish;
-        left.AddChild(skirmish);
+        var (skirmishPanel, skirmish) = Ui.Panel("Skirmish setup");
+        _skirmishSetup = skirmishPanel;
+        left.AddChild(skirmishPanel);
         _first = HullPicker(skirmish, "Your ship", "bc_5_britain");
         _second = HullPicker(skirmish, "Opponent", "bb_7_bismarck");
 
         var setup = new HBoxContainer();
         skirmish.AddChild(setup);
         setup.AddChild(new Label { Text = "Range (m)" });
-        _range = new SpinBox { MinValue = 1000, MaxValue = 30000, Step = 500, Value = 12000 };
+        _range = new SpinBox { MinValue = 1000, MaxValue = 30000, Step = 500, Value = 12000, TooltipText = "Starting distance between the two ships." };
         setup.AddChild(_range);
         setup.AddChild(new Label { Text = "Seed" });
-        _seed = new SpinBox { MinValue = 1, MaxValue = 999999, Value = 1 };
+        _seed = new SpinBox { MinValue = 1, MaxValue = 999999, Value = 1, TooltipText = "Seed for the battle's random draws." };
         setup.AddChild(_seed);
 
         // Time of day, weather, wind and sea, as the game offers for a custom battle.
@@ -152,15 +154,21 @@ public sealed partial class BattleView : HSplitContainer
 
         var run = new HBoxContainer();
         left.AddChild(run);
-        _start = new Button { Text = "Start battle" };
-        _start.Pressed += Restart;
+        _start = new Button { Text = "Start battle", TooltipText = "Start a new skirmish with the chosen ships and conditions." };
+        _start.Pressed += () => { UiSfx.Click(this); Restart(); };
         run.AddChild(_start);
-        _pause = new Button { Text = "Pause", ToggleMode = true };
+        _pause = new Button { Text = "Pause", ToggleMode = true, TooltipText = "Pause or resume the battle (Space)." };
+        _pause.Toggled += _ => UpdateStatus();
         run.AddChild(_pause);
-        _speed = new OptionButton();
+        _speed = new OptionButton { TooltipText = "Simulation speed." };
         foreach (float s in Speeds) _speed.AddItem($"{s:F0}x");
+        _speed.ItemSelected += _ => UpdateStatus();
         run.AddChild(_speed);
-        _follow = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _follow = new OptionButton
+        {
+            FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = "Ship or overview the camera follows.",
+        };
         SetSkirmishFollowChoices();
         _follow.ItemSelected += _ =>
         {
@@ -172,7 +180,8 @@ public sealed partial class BattleView : HSplitContainer
 
         BuildOrders(left);
 
-        _resolve = new Button { Text = "Resolve remaining battle", Visible = false };
+        _resolve = new Button { Text = "Resolve remaining battle", Visible = false,
+            TooltipText = "Hand the rest of the battle to your captains and jump to its end." };
         _resolve.Pressed += () =>
         {
             _resolving = _fleetBattle is { Result: null };
@@ -198,7 +207,8 @@ public sealed partial class BattleView : HSplitContainer
             UpdateStatus();
         };
         left.AddChild(_leave);
-        _returnToFleet = new Button { Text = "Return to fleet", Visible = false, Disabled = true };
+        _returnToFleet = new Button { Text = "Return to fleet", Visible = false, Disabled = true,
+            TooltipText = "Apply the battle result to your campaign fleet." };
         _returnToFleet.Pressed += () =>
         {
             if (_fleetBattle is { Result: not null } encounter) FleetBattleFinished?.Invoke(encounter);
@@ -215,7 +225,7 @@ public sealed partial class BattleView : HSplitContainer
         left.AddChild(_status);
         _log = new RichTextLabel { SizeFlagsVertical = SizeFlags.ExpandFill, ScrollFollowing = true };
         left.AddChild(_log);
-        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division, V avoid torpedoes, R retreat.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+        left.AddChild(new Label { Text = "Drag to orbit, scroll to zoom. Space pause, A/D turn, W/S speed, F hold fire, T hold torpedoes, G lay smoke, L line abreast, X split off, J join nearest division, V avoid torpedoes, R retreat.", AutowrapMode = TextServer.AutowrapMode.WordSmart });
 
         var container = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         container.GuiInput += OnViewInput;
@@ -229,6 +239,48 @@ public sealed partial class BattleView : HSplitContainer
         viewport.AddChild(_world);
         _shells = AddSwarm(viewport, new SphereMesh { Radius = 1f, Height = 2f, RadialSegments = 8, Rings = 4 }, new Color(1f, 0.75f, 0.35f), MaxShells);
         _torpedoes = AddSwarm(viewport, new BoxMesh { Size = new Vector3(1.6f, 0.2f, 60f) }, new Color(0.75f, 0.85f, 0.9f), 64);
+
+        // The after-action card sits over the 3D view once the battle is decided.
+        _resultPanel = new BattleResultPanel { Visible = false };
+        _resultPanel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _resultPanel.Dismissed += OnResultDismissed;
+        container.AddChild(_resultPanel);
+    }
+
+    private int? Outcome => _fleetBattle is null ? _sim?.Winner : _fleetBattle.Result?.Winner;
+
+    private void OnResultDismissed()
+    {
+        if (_fleetBattle is { Result: not null } encounter) FleetBattleFinished?.Invoke(encounter);
+        else _resultPanel.Hide();
+    }
+
+    private void TryShowResult()
+    {
+        if (_resultShown || _resultPanel is null || Outcome is not { } outcome) return;
+        _resultShown = true;
+        _resultPanel.Show(BuildReport(outcome), _fleetBattle is not null ? "Return to fleet" : "Close");
+        ScreenFade.FadeIn(_resultPanel, 0.15f);
+        UiSfx.Result(this, outcome == 0);
+    }
+
+    private BattleReport BuildReport(int outcome)
+    {
+        string title = outcome < 0 ? "Draw" : outcome == 0 ? "Victory" : "Defeat";
+        string clock = TimeSpan.FromSeconds(Time).ToString(@"h\:mm\:ss");
+        string subtitle = _fleetBattle is { } engagement
+            ? $"Fleet battle · {clock}" + (engagement.BattleType is { } type ? $" · {type.Kind}: {type.Id.Replace('_', ' ')}" : "")
+            : $"Skirmish · {clock}";
+        string? cargo = _fleetBattle?.Result is { ConvoyCargoTotal: > 0f } result
+            ? $"Convoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost)."
+            : null;
+        var ships = _ships.Select(v =>
+        {
+            var ship = v.Ship;
+            return new BattleReportShip(ship.Spec.Name, ship.Spec.Side == 0, ship.IsSunk, ship.SinkReason,
+                v.HitsScored, v.ShotsFired, v.TorpedoHitsScored, v.DamageDealt, ship.StructureRatio);
+        }).ToList();
+        return new BattleReport(title, subtitle, outcome == 0, cargo, ships);
     }
 
     private OptionButton ConditionPicker(Container parent, string label, string group, string? preferred)
@@ -608,6 +660,8 @@ public sealed partial class BattleView : HSplitContainer
         _sim = null;
         _pending = 0f;
         _resolving = false;
+        _resultShown = false;
+        _resultPanel?.Hide();
         _shells.VisibleInstanceCount = 0;
         _torpedoes.VisibleInstanceCount = 0;
         _log.Text = "";
@@ -1348,8 +1402,10 @@ public sealed partial class BattleView : HSplitContainer
     /// <summary>Course, speed and target orders for the player's ship, as in the game's battle controls.</summary>
     private void BuildOrders(Container parent)
     {
+        var (panel, body) = Ui.Panel("Orders");
+        parent.AddChild(panel);
         var orders = new HBoxContainer();
-        parent.AddChild(orders);
+        body.AddChild(orders);
         _helm = new CheckButton { Text = "Manual helm", TooltipText = "Steer this ship yourself (A/D to turn, W/S for speed)." };
         _helm.Toggled += on => Order(ship =>
         {
@@ -1370,13 +1426,13 @@ public sealed partial class BattleView : HSplitContainer
         orders.AddChild(starboard);
         // The target gets its own row so ship names fit.
         var targeting = new HBoxContainer();
-        parent.AddChild(targeting);
+        body.AddChild(targeting);
         targeting.AddChild(new Label { Text = "Target" });
         _targetOrder = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _targetOrder.ItemSelected += index => Order(ship => ship.OrderedTarget = index <= 0 || index > _targetChoices.Count ? null : _targetChoices[(int)index - 1]);
         targeting.AddChild(_targetOrder);
         var fire = new HBoxContainer();
-        parent.AddChild(fire);
+        body.AddChild(fire);
         _holdFire = new CheckBox { Text = "Hold fire", TooltipText = "Stop the guns firing (F). They keep tracking the target." };
         _holdFire.Toggled += on => Order(ship => ship.HoldFire = on);
         fire.AddChild(_holdFire);
@@ -1390,7 +1446,7 @@ public sealed partial class BattleView : HSplitContainer
         _lineFormation.Toggled += pressed => _sim?.SetFormation(0, pressed ? DivisionFormation.Line : DivisionFormation.Column);
         fire.AddChild(_lineFormation);
         var divisionRow = new HBoxContainer();
-        parent.AddChild(divisionRow);
+        body.AddChild(divisionRow);
         _splitOff = new Button { Text = "Split off", TooltipText = "The selected ship leaves its division and sails as one of its own (X)." };
         _splitOff.Pressed += SplitOff;
         divisionRow.AddChild(_splitOff);
@@ -1513,6 +1569,7 @@ public sealed partial class BattleView : HSplitContainer
         if (!IsVisibleInTree() || _sim is null || input is not InputEventKey { Pressed: true, Echo: false } key) return;
         switch (key.Keycode)
         {
+            case Key.Space: _pause.ButtonPressed = !_pause.ButtonPressed; break;
             case Key.A: Turn(-15f); break;
             case Key.D: Turn(15f); break;
             case Key.W: StepSpeed(1); break;
@@ -1566,6 +1623,7 @@ public sealed partial class BattleView : HSplitContainer
 
     private void UpdateStatus()
     {
+        _pause.Text = _pause.ButtonPressed ? "Resume" : "Pause";
         SyncOrders();
         RefreshLeave();
         var mapped = Commanded() ?? _sim?.Ships.FirstOrDefault(s => s.Spec.Side == 0);
@@ -1578,7 +1636,9 @@ public sealed partial class BattleView : HSplitContainer
         }
         var opponent = _ships.First(v => v.Ship.Spec.Side == 1);
         string range = Unsighted(_ships.First(v => v.Ship == opponent.Ship)) ? "enemy not in sight" : $"distance {BattleSimulation.Distance(_ships[0].Ship, opponent.Ship):N0} m";
-        var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, {range}" };
+        bool decided = Outcome is not null;
+        string tempo = decided ? "" : _pause.ButtonPressed ? " · paused" : $" · {Speeds[Math.Max(0, _speed.Selected)]:F0}× speed";
+        var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, {range}{tempo}" };
         if (_fleetBattle?.BattleType is { } type)
             lines.Add($"{type.Kind}: {type.Id.Replace('_', ' ')}");
         if (_fleetBattle?.Weather is { } weather)
@@ -1629,29 +1689,10 @@ public sealed partial class BattleView : HSplitContainer
             if (s.ManualHelm && !s.IsSunk) lines.Add($"  Helm: steer {s.OrderedHeading:F0}° at {s.OrderedSpeedKnots:F0} kn{(s.OrderedTarget is { } t ? $", engage {t.Spec.Name}" : "")}");
             lines.Add($"  {v.ShotsFired} shells fired, {v.HitsTaken} hits taken");
         }
-        // A fleet battle can also end on time, decided on points rather than by a sinking.
-        if ((_fleetBattle is null ? _sim.Winner : _fleetBattle.Result?.Winner) is { } outcome)
-        {
-            // The after-action report: who won, and how each ship fought and fared.
-            string verdict = _fleetBattle is null
-                ? outcome < 0 ? "The battle is a draw." : outcome == 0 ? "Victory." : "Defeat."
-                : outcome < 0 ? "Battle ended in a draw." : outcome == 0 ? "Your fleet won." : "The opposing fleet won.";
-            var report = new List<string> { verdict, "", "Battle report" };
-            foreach (var v in _ships)
-            {
-                var s = v.Ship;
-                string fate = s.IsSunk ? "sunk" : $"afloat, {s.StructureRatio:P0} damaged";
-                string accuracy = v.ShotsFired > 0 ? $" ({(float)v.HitsScored / v.ShotsFired:P1})" : "";
-                string torpedoes = v.TorpedoHitsScored > 0 ? $", {v.TorpedoHitsScored} torpedo hits" : "";
-                report.Add($"  {s.Spec.Name}: {fate}");
-                report.Add($"    {v.HitsScored} hits from {v.ShotsFired} shells{accuracy}{torpedoes}, {v.DamageDealt:N0} damage dealt");
-            }
-            // The report leads, ahead of the running details.
-            lines.InsertRange(1, report);
-        }
         var scroll = _status.GetVScrollBar();
         double position = scroll.Value;
         _status.Text = string.Join("\n", lines);
         scroll.Value = position;
+        TryShowResult();
     }
 }

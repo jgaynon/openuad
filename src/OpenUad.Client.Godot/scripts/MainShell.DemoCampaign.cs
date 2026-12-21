@@ -109,6 +109,7 @@ public partial class MainShell
         _listedMap = null;
         _worldChart.SetPressedNoSignal(false);
         _battleLog.Text = "";
+        _fleetResultPanel?.Hide();
         SetCampaignFileStatus("");
         RefreshAllViews();
     }

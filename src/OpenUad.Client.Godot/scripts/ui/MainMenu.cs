@@ -54,19 +54,22 @@ public partial class MainMenu : Control
         column.AddChild(new Control { CustomMinimumSize = new Vector2(0, 12) });
 
         var newButton = Ui.PrimaryButton("New Campaign");
-        newButton.Pressed += () => NewCampaignPressed?.Invoke();
+        newButton.TooltipText = "Choose a start year, nation, difficulty and AI, then begin a fresh campaign.";
+        newButton.Pressed += () => { UiSfx.Click(this); NewCampaignPressed?.Invoke(); };
         column.AddChild(newButton);
 
         var continueButton = Ui.PrimaryButton("Continue");
-        continueButton.Pressed += () => ContinuePressed?.Invoke();
+        continueButton.TooltipText = "Load your most recently saved campaign.";
+        continueButton.Pressed += () => { UiSfx.Click(this); ContinuePressed?.Invoke(); };
         column.AddChild(continueButton);
 
         var loadButton = Ui.PrimaryButton("Load Game");
-        loadButton.Pressed += () => LoadGamePressed?.Invoke();
+        loadButton.TooltipText = "Pick a saved campaign, or browse for a vanilla save.";
+        loadButton.Pressed += () => { UiSfx.Click(this); LoadGamePressed?.Invoke(); };
         column.AddChild(loadButton);
 
         var quitButton = Ui.PrimaryButton("Quit");
-        quitButton.Pressed += () => QuitPressed?.Invoke();
+        quitButton.Pressed += () => { UiSfx.Click(this); QuitPressed?.Invoke(); };
         column.AddChild(quitButton);
 
         var footer = Ui.Label("Early access — not affiliated with the original game", UiTheme.FontSizeSmall, UiTheme.TextSecondary);

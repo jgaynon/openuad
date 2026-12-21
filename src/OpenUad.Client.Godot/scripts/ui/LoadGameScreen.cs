@@ -59,10 +59,11 @@ public partial class LoadGameScreen : Control
         var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         row.AddThemeConstantOverride("separation", UiTheme.SpacingLarge);
         var browse = Ui.SecondaryButton("Browse for a save…");
-        browse.Pressed += () => BrowsePressed?.Invoke();
+        browse.TooltipText = "Open a .openuad save or a vanilla .bin save kept elsewhere.";
+        browse.Pressed += () => { UiSfx.Click(this); BrowsePressed?.Invoke(); };
         row.AddChild(browse);
         var back = Ui.SecondaryButton("Back");
-        back.Pressed += () => BackPressed?.Invoke();
+        back.Pressed += () => { UiSfx.Click(this); BackPressed?.Invoke(); };
         row.AddChild(back);
         column.AddChild(row);
     }
@@ -105,7 +106,7 @@ public partial class LoadGameScreen : Control
                 Alignment = HorizontalAlignment.Left,
             };
             button.TooltipText = info.Path;
-            button.Pressed += () => SaveSelected?.Invoke(info.Path);
+            button.Pressed += () => { UiSfx.Click(this); SaveSelected?.Invoke(info.Path); };
             _list.AddChild(button);
         }
     }
