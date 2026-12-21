@@ -123,6 +123,7 @@ public partial class MainShell
         _selectedProvince = null;
         PrepareFleets();
         RefreshAllViews();
+        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — New campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation} ({difficulty}).");
         SetCampaignFileStatus($"New campaign: {year}, {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation}, {difficulty}");
         HideMainMenu();
         ShowCampaignMap();

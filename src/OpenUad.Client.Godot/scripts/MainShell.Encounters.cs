@@ -38,6 +38,7 @@ public partial class MainShell
         {
             if (PeacefulRival() is not { } relation || !_sim.TryDeclareWar(relation)) return;
             _battleLog.Text = $"War declared on {_enemyNation!.DisplayName}.";
+            AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} — War declared on {_enemyNation!.DisplayName}.");
             RefreshAllViews();
         };
         AddChild(_confirmWar);
@@ -106,6 +107,7 @@ public partial class MainShell
         string opponent = PeaceCounterpart(relation);
         _battleLog.Text = accept ? $"Peace agreed with {opponent}." :
             $"Peace offer from {opponent} declined. Cooldown · {TravelTime(cooldown)}.";
+        AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} — {_battleLog.Text}");
         RefreshAllViews();
     }
 

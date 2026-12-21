@@ -104,6 +104,7 @@ public partial class MainShell : Control
         Rebuild3DShipPreview();
         SuggestDesign();
         RefreshAllViews();
+        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — Campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? "—"}, turn {_sim.CurrentTurn}.");
 
         if (!string.IsNullOrEmpty(_screenshotPath))
         {
@@ -768,6 +769,10 @@ public partial class MainShell : Control
             _battleLog.Text = $"Battle after {result.Duration / 60f:F0} minutes: {winner}.";
             if (result.ConvoyCargoTotal > 0f)
                 _battleLog.Text += $"\nConvoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost).";
+            string battleLine = $"{_sim.CurrentDate:MMMM yyyy} — Battle vs {enemy.DisplayName}: {winner}.";
+            if (result.ConvoyCargoTotal > 0f)
+                battleLine += $" Convoy cargo {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0}/{result.ConvoyCargoTotal:N0} t saved.";
+            AppendMapLog(battleLine);
             if (_fleetResultPanel is not null)
             {
                 string title = result.Winner < 0 ? "Draw" : result.Winner == 0 ? "Victory" : "Defeat";

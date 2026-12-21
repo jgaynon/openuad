@@ -112,6 +112,7 @@ public partial class MainShell
         _fleetResultPanel?.Hide();
         SetCampaignFileStatus("");
         RefreshAllViews();
+        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — Demo campaign.");
     }
 
     private void BuildDemoShipOrder(VBoxContainer parent)

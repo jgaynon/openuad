@@ -37,51 +37,68 @@ public partial class MainShell
     private int _importedTaskForceCount = -1;
     private int _importedTurn = -1;
     private string? _selectedProvince;
-    private Label _mapStatus = null!;
     private Label _mapProvince = null!;
+    private VBoxContainer _mapInfoBox = null!;
+    private RichTextLabel _mapLogText = null!;
+    private readonly List<string> _mapLog = new();
 
     private Control BuildCampaignMap()
     {
-        var frame = new MarginContainer { Name = "Campaign Map" };
-        foreach (string edge in new[] { "left", "right", "top", "bottom" })
-            frame.AddThemeConstantOverride($"margin_{edge}", 12);
-        var root = new HBoxContainer();
-        root.AddThemeConstantOverride("separation", 12);
-        frame.AddChild(root);
-
-        var atlas = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        root.AddChild(atlas);
-        var key = new HBoxContainer();
-        key.AddThemeConstantOverride("separation", 16);
-        atlas.AddChild(key);
-        _worldChart = new Button { Text = "Show world", ToggleMode = true };
-        key.AddChild(_worldChart);
-        _worldChart.Toggled += _ => RefreshCampaignMap();
-        AddLegend(key, "Your fleet", "#2fb3a0");
-        AddLegend(key, "Other fleets", "#d0624f");
-        AddLegend(key, "Ports", "#c99a45");
-        _campaignChart = new CampaignChart
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(320, 300),
-            ClipContents = true,
-        };
+        var frame = new Control { Name = "Campaign Map", ClipContents = true };
+        _campaignChart = new CampaignChart();
+        _campaignChart.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         _campaignChart.PlaceSelected += SelectMapPlace;
         _campaignChart.TaskForceSelected += SelectImportedTaskForce;
         _campaignChart.ProvinceSelected += SelectProvince;
-        atlas.AddChild(_campaignChart);
+        frame.AddChild(_campaignChart);
 
-        var sidebar = new PanelContainer { CustomMinimumSize = new Vector2(275, 0) };
-        root.AddChild(sidebar);
-        var pad = new MarginContainer();
-        foreach (string edge in new[] { "left", "right", "top", "bottom" })
-            pad.AddThemeConstantOverride($"margin_{edge}", 14);
-        sidebar.AddChild(pad);
+        // Top-left: world/region toggle and legend as a small floating card.
+        var topLeft = new PanelContainer();
+        topLeft.SetAnchorsPreset(LayoutPreset.TopLeft);
+        topLeft.OffsetLeft = 12;
+        topLeft.OffsetTop = 10;
+        topLeft.OffsetRight = 520;
+        topLeft.OffsetBottom = 52;
+        frame.AddChild(topLeft);
+        var key = new HBoxContainer();
+        key.AddThemeConstantOverride("separation", 14);
+        topLeft.AddChild(key);
+        _worldChart = new Button { Text = "Show world", ToggleMode = true, TooltipText = "Switch between the region and the whole world." };
+        key.AddChild(_worldChart);
+        _worldChart.Toggled += _ => RefreshCampaignMap();
+        AddLegend(key, "Your fleet", "#d9b877");
+        AddLegend(key, "Other fleets", "#d0624f");
+        AddLegend(key, "Ports", "#c99a45");
+
+        // Top-right: nation info card over the fleet orders card, as floating panels over the map.
+        var right = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        right.AnchorLeft = 1f;
+        right.AnchorRight = 1f;
+        right.AnchorTop = 0f;
+        right.AnchorBottom = 1f;
+        right.OffsetLeft = -326f;
+        right.OffsetRight = -14f;
+        right.OffsetTop = 10f;
+        right.OffsetBottom = -170f;
+        right.AddThemeConstantOverride("separation", 8);
+        frame.AddChild(right);
+        var (infoCard, infoBox) = Ui.Panel();
+        _mapInfoBox = infoBox;
+        right.AddChild(infoCard);
+        var controlsScroll = new ScrollContainer
+        {
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            MouseFilter = MouseFilterEnum.Pass,
+        };
+        right.AddChild(controlsScroll);
+        var controlsCard = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        controlsScroll.AddChild(controlsCard);
         var controls = new VBoxContainer();
-        controls.AddThemeConstantOverride("separation", 10);
-        pad.AddChild(controls);
+        controls.AddThemeConstantOverride("separation", 8);
+        controlsCard.AddChild(controls);
 
-        _mapStatus = ChartLabel(controls, 16);
         _mapProvince = ChartLabel(controls, 14);
         _mapProvince.Hide();
         _mapFleet = ChartLabel(controls, 18);
@@ -152,7 +169,59 @@ public partial class MainShell
         _importedBattleButton = new Button { Text = "Launch tactical battle" };
         _importedBattleButton.Pressed += LaunchImportedBattle;
         _importedPanel.AddChild(_importedBattleButton);
+
+        // Bottom-left: event log card, as in the original.
+        var logCard = new PanelContainer();
+        logCard.AnchorLeft = 0f;
+        logCard.AnchorTop = 1f;
+        logCard.AnchorRight = 0f;
+        logCard.AnchorBottom = 1f;
+        logCard.OffsetLeft = 12f;
+        logCard.OffsetTop = -172f;
+        logCard.OffsetRight = 392f;
+        logCard.OffsetBottom = -14f;
+        logCard.GrowVertical = GrowDirection.Begin;
+        frame.AddChild(logCard);
+        var logBox = new VBoxContainer();
+        logBox.AddThemeConstantOverride("separation", 4);
+        logCard.AddChild(logBox);
+        logBox.AddChild(Ui.Label("Log", 17, UiTheme.TextPrimary));
+        logBox.AddChild(new HSeparator());
+        _mapLogText = new RichTextLabel
+        {
+            BbcodeEnabled = true,
+            ScrollFollowing = true,
+            SelectionEnabled = true,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        _mapLogText.AddThemeFontSizeOverride("normal_font_size", 13);
+        logBox.AddChild(_mapLogText);
+        RefreshMapLog();
         return frame;
+    }
+
+    /// <summary>Appends a dated event line to the campaign map's log card.</summary>
+    private void AppendMapLog(string entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry)) return;
+        _mapLog.Add(entry);
+        RefreshMapLog();
+    }
+
+    private void ResetMapLog(string firstEntry, params string[] more)
+    {
+        _mapLog.Clear();
+        if (!string.IsNullOrWhiteSpace(firstEntry)) _mapLog.Add(firstEntry);
+        _mapLog.AddRange(more.Where(line => !string.IsNullOrWhiteSpace(line)));
+        RefreshMapLog();
+    }
+
+    private void RefreshMapLog()
+    {
+        if (_mapLogText is null) return;
+        _mapLogText.Text = _mapLog.Count == 0
+            ? "[color=#b7ad99]No dispatches yet.[/color]"
+            : string.Join("\n", _mapLog.Skip(Math.Max(0, _mapLog.Count - 40)));
     }
 
     private void SelectImportedTaskForce(string id)
@@ -203,17 +272,42 @@ public partial class MainShell
             if (_tabs.GetChild(i).Name == "Campaign Map") { _tabs.CurrentTab = i; return; }
     }
 
-    /// <summary>A one-line player summary at the top of the map sidebar, so the map doubles as a status screen.</summary>
-    private void RefreshMapStatus()
+    /// <summary>The nation info card at the top-right of the map, as in the original's world view.</summary>
+    private void RefreshMapInfoCard()
     {
+        if (_mapInfoBox is null) return;
+        Ui.ClearChildren(_mapInfoBox);
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null)
         {
-            _mapStatus.Text = "";
+            _mapInfoBox.AddChild(Ui.Label("No player nation."));
             return;
         }
+        var dt = _sim.CurrentDate;
+        _mapInfoBox.AddChild(Ui.Label(human.DisplayName, 19, UiTheme.Accent));
+        _mapInfoBox.AddChild(Ui.Label($"{dt:MMMM yyyy}", 0, UiTheme.TextSecondary));
+        _mapInfoBox.AddChild(new HSeparator());
+        int provinces = _sim.Provinces.Count(p => p.ControllerId == human.Id);
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Provinces controlled", provinces.ToString()));
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Unrest", $"{human.Unrest:F1}"));
+        var afloat = human.Fleet.Where(s => !s.IsSunk).ToList();
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Active fleet", $"{afloat.Count} ships"));
+        if (afloat.Count > 0)
+        {
+            string classes = string.Join(", ", afloat.GroupBy(s => s.ShipClass.ToUpperInvariant())
+                .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"));
+            var breakdown = Ui.Label(classes, UiTheme.FontSizeSmall, UiTheme.TextSecondary);
+            breakdown.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            _mapInfoBox.AddChild(breakdown);
+        }
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Building", human.Shipyard.Count(o => o.MonthsRemaining > 0).ToString()));
+        int researched = human.Technologies.Count(t => t.IsResearched);
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Technology", human.Technologies.Count > 0
+            ? $"{100f * researched / human.Technologies.Count:F0}% researched" : "—"));
         var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
-        _mapStatus.Text = $"{human.DisplayName} · ${Ui.Money(human.Cash)} · {Ui.Signed(bd.NetMonthlyIncome)}/mo · Unrest {human.Unrest:F1}";
+        _mapInfoBox.AddChild(new HSeparator());
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Monthly balance", Ui.Signed(bd.NetMonthlyIncome)));
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Naval funds", $"${Ui.Money(human.Cash)}"));
     }
 
     private void RefreshMapProvince()
@@ -272,7 +366,7 @@ public partial class MainShell
             return;
         }
         _importedPanel.Hide();
-        RefreshMapStatus();
+        RefreshMapInfoCard();
         RefreshMapProvince();
         if (_sim.FleetTheatre is not { } theatre || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player ||
             theatre.StationFor(player.Id) is not { } station)
@@ -541,7 +635,7 @@ public partial class MainShell
 
     private void RefreshImportedCampaignMap()
     {
-        RefreshMapStatus();
+        RefreshMapInfoCard();
         RefreshMapProvince();
         var (places, taskForces, portsById, areasById) = BuildImportedMapModel();
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);

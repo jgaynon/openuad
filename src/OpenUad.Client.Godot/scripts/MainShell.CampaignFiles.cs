@@ -239,6 +239,7 @@ public partial class MainShell
             _importedTurn = -1;
             _worldChart.SetPressedNoSignal(true);
             RefreshAllViews();
+            ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — Imported vanilla save {Path.GetFileName(sourcePath)} (turn {_sim.CurrentTurn}, read-only).");
             SetCampaignFileStatus($"Loaded vanilla save {Path.GetFileName(sourcePath)} (read-only) · Save creates a new {OpenUadCampaignSave.Extension}");
             HideMainMenu();
             HideLoadGameScreen();
@@ -354,6 +355,7 @@ public partial class MainShell
         _fleetResultPanel?.Hide();
         _selectedProvince = null;
         RefreshAllViews();
+        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — Loaded {Path.GetFileName(path)} (turn {_sim.CurrentTurn}).");
         SetCampaignFileStatus($"Loaded {Path.GetFileName(path)}");
         HideMainMenu();
         HideLoadGameScreen();
