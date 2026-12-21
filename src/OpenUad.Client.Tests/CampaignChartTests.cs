@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Reflection;
 using System.Threading.Tasks;
 using Chickensoft.GoDotTest;
 using Chickensoft.GodotTestDriver;
@@ -49,5 +51,19 @@ public class CampaignChartTests : TestClass
         float centerLonAfter = view.Position.X + view.Size.X * 0.5f;
         Check.That(centerLonAfter > centerLonBefore + 1f, $"dragging left pans east ({centerLonBefore} -> {centerLonAfter})");
         chart._GuiInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = new Vector2(400, 300) });
+    }
+
+    [Test]
+    public void LabelsUnderOverlayCardsAreCulled()
+    {
+        var chart = new CampaignChart();
+        var obstaclesField = typeof(CampaignChart).GetField("_overlayObstacles", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        obstaclesField.SetValue(chart, (IReadOnlyList<Rect2>)new List<Rect2> { new Rect2(10, 10, 100, 40) });
+        var obstructed = typeof(CampaignChart).GetMethod("ObstructedByOverlay", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        bool covered = (bool)obstructed.Invoke(chart, new object[] { new Rect2(20, 20, 80, 20) })!;
+        Check.That(covered && chart.HiddenLabelsUnderOverlays == 1, "a label inside a HUD card is culled and counted");
+        bool clear = (bool)obstructed.Invoke(chart, new object[] { new Rect2(300, 300, 80, 20) })!;
+        Check.That(!clear && chart.HiddenLabelsUnderOverlays == 1, "a label outside the cards is not culled");
+        chart.Free();
     }
 }

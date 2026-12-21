@@ -22,18 +22,25 @@
   Window/viewport resolution. Defaults to 1920x1080.
 
 .PARAMETER TimeoutSeconds
-  Maximum run time before the game process is stopped. Defaults to 240.
+  Maximum run time before the game process is stopped. Defaults to 360.
+
+.PARAMETER VanillaSave
+  Optional path to a vanilla .bin campaign save. When provided, the run also exercises
+  the top-bar Inspect preview and its read-only Load campaign import and checks that
+  the source file's bytes and timestamp are unchanged. Can also come from the
+  OPENUAD_PLAYTEST_VANILLA_SAVE environment variable.
 
 .EXAMPLE
   .\scripts\run_offscreen_playtest.ps1
 
 .EXAMPLE
-  .\scripts\run_offscreen_playtest.ps1 -OutDir .\artifacts\playtest -Resolution 1440x900
+  .\scripts\run_offscreen_playtest.ps1 -VanillaSave 'E:\saves\save_0.bin' -Resolution 1440x900
 #>
 param(
     [string]$OutDir,
     [string]$Resolution = '1920x1080',
-    [int]$TimeoutSeconds = 240
+    [int]$TimeoutSeconds = 360,
+    [string]$VanillaSave = $env:OPENUAD_PLAYTEST_VANILLA_SAVE
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,10 +78,18 @@ if ($console) { $exe = $console.FullName }
 
 $oldAppData = $env:APPDATA
 $oldPlaytestDir = $env:OPENUAD_PLAYTEST_DIR
+$oldVanillaSave = $env:OPENUAD_PLAYTEST_VANILLA_SAVE
 $exitCode = 1
 try {
     $env:APPDATA = $appDataDir
     $env:OPENUAD_PLAYTEST_DIR = $OutDir
+    if (-not [string]::IsNullOrWhiteSpace($VanillaSave)) {
+        if (-not (Test-Path -LiteralPath $VanillaSave -PathType Leaf)) { throw "Vanilla save not found: $VanillaSave" }
+        $env:OPENUAD_PLAYTEST_VANILLA_SAVE = (Resolve-Path -LiteralPath $VanillaSave).Path
+        Write-Host "Vanilla save for Inspect coverage: $VanillaSave"
+    } else {
+        Remove-Item Env:OPENUAD_PLAYTEST_VANILLA_SAVE -ErrorAction SilentlyContinue
+    }
     $stdout = Join-Path $OutDir 'stdout.txt'
     $stderr = Join-Path $OutDir 'stderr.txt'
     $arguments = @(
@@ -95,6 +110,8 @@ try {
 } finally {
     $env:APPDATA = $oldAppData
     $env:OPENUAD_PLAYTEST_DIR = $oldPlaytestDir
+    if ($null -eq $oldVanillaSave) { Remove-Item Env:OPENUAD_PLAYTEST_VANILLA_SAVE -ErrorAction SilentlyContinue }
+    else { $env:OPENUAD_PLAYTEST_VANILLA_SAVE = $oldVanillaSave }
 }
 
 $summaryPath = Join-Path $OutDir 'playtest-summary.json'

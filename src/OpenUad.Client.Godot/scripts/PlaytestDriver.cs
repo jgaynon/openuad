@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -180,6 +181,19 @@ public partial class PlaytestDriver : Node
             var n = stack.Pop();
             if (n is T t) yield return t;
             foreach (Node child in n.GetChildren()) stack.Push(child);
+        }
+    }
+
+    /// <summary>Like Descendants, but also walks Godot's internal children (FileDialog/AcceptDialog internals).</summary>
+    private static IEnumerable<T> DescendantsInternal<T>(Node root) where T : Node
+    {
+        var stack = new Stack<Node>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var n = stack.Pop();
+            if (n is T t) yield return t;
+            foreach (Node child in n.GetChildren(true)) stack.Push(child);
         }
     }
 
@@ -467,6 +481,7 @@ public partial class PlaytestDriver : Node
             await PhaseConstructor();
             await PhaseTurnsAndBattle();
             await PhaseFeedback();
+            await PhaseVanillaInspect();
             completed = true;
         }
         catch (Exception ex)
@@ -638,6 +653,67 @@ public partial class PlaytestDriver : Node
         Check("save.continue_log", mapLog.Contains("Loaded autosave", StringComparison.OrdinalIgnoreCase), $"log='{Trunc(mapLog, 180)}'");
         await Shot("continue-loaded");
 
+        // Named save through the top-bar Save FileDialog.
+        string namedFile = "Playtest Named.openuad";
+        string namedPath = ProjectSettings.GlobalizePath("user://campaigns/" + namedFile);
+        if (File.Exists(namedPath)) File.Delete(namedPath);
+        await ClickTextButton("Save", "top bar Save (named save)");
+        await Pump(10);
+        var saveDialog = Field(_shell!, "_campaignFiles") as FileDialog;
+        Check("save.named_dialog_opens", saveDialog is not null && WindowShown(saveDialog), saveDialog is null ? "null" : $"title='{saveDialog.Title}' file='{saveDialog.CurrentFile}' visible={saveDialog.Visible}");
+        if (saveDialog is not null)
+        {
+            await Shot("dialog-save-named");
+            var lineEdits = DescendantsInternal<LineEdit>(saveDialog).Where(VisibleInTree).ToList();
+            Log("save dialog line edits: " + string.Join(" | ", lineEdits.Select(le => $"'{le.Text}'")));
+            var fileEdit = lineEdits.FirstOrDefault(le => le.Text.Contains(".openuad", StringComparison.OrdinalIgnoreCase))
+                ?? lineEdits.FirstOrDefault(le => !le.Text.Contains("://", StringComparison.Ordinal));
+            if (fileEdit is not null)
+            {
+                await ClickControl(fileEdit, "save dialog filename field");
+                if (!fileEdit.HasFocus()) { fileEdit.GrabFocus(); await Pump(2); }
+                fileEdit.SelectAll();
+                await Pump(2);
+                await TypeText(namedFile);
+                await Pump(3);
+                Log($"save dialog filename now '{fileEdit.Text}'");
+                if (fileEdit.Text != namedFile)
+                {
+                    Note("input.save_dialog_filename_fallback", $"Typing into the Save dialog filename field left '{fileEdit.Text}'; setting CurrentFile fallback.");
+                    saveDialog.CurrentFile = namedFile;
+                    fileEdit.Text = namedFile;
+                    await Pump(2);
+                }
+            }
+            var saveOk = saveDialog.GetOkButton();
+            await ClickControl(saveOk, "save dialog Save");
+            bool saved = false;
+            for (int i = 0; i < 120 && !saved; i++)
+            {
+                await Pump(1);
+                saved = File.Exists(namedPath) && new FileInfo(namedPath).Length > 0;
+            }
+            if (!saved && WindowShown(saveDialog))
+            {
+                Log("named save dialog still open after Save click; trying Enter key");
+                await PressKey(Key.Enter);
+                saved = await WaitUntil(() => File.Exists(namedPath) && new FileInfo(namedPath).Length > 0, 5, "named save file");
+            }
+            if (!saved && WindowShown(saveDialog))
+            {
+                Note("input.save_dialog_fallback", "Named save via Save dialog mouse/keyboard did not write the file; falling back to emitting FileSelected.");
+                saveDialog.EmitSignal(FileDialog.SignalName.FileSelected, namedPath);
+                await Pump(6);
+                saved = File.Exists(namedPath);
+            }
+            string namedStatus = (Field(_shell, "_campaignFileStatus") as Label)?.Text ?? "";
+            Check("save.named_file", saved && File.Exists(namedPath) && new FileInfo(namedPath).Length > 0, $"exists={File.Exists(namedPath)} size={(File.Exists(namedPath) ? new FileInfo(namedPath).Length : 0)} status='{namedStatus}' path={namedPath}");
+            Check("save.named_dialog_closes", !WindowShown(saveDialog), $"visible={WindowShown(saveDialog)}");
+            Check("save.named_status", namedStatus.Contains(namedFile, StringComparison.OrdinalIgnoreCase), $"status='{namedStatus}'");
+            if (WindowShown(saveDialog)) { await PressKey(Key.Escape); await Pump(3); if (WindowShown(saveDialog)) saveDialog.Hide(); }
+            await Shot("named-save-finished");
+        }
+
         // Menu -> Load Game screen.
         await ClickTextButton("Menu", "top bar Menu (for Load Game)");
         await WaitUntil(() => _shell!.GetNodeOrNull<MainMenu>("MainMenu") is not null, 8, "main menu for Load Game");
@@ -654,16 +730,30 @@ public partial class PlaytestDriver : Node
             var texts = VisibleTexts(loadScreen).ToList();
             Log("load screen texts: " + string.Join(" | ", texts));
             _facts["loadScreenTexts"] = texts;
-            var saveButton = Descendants<Button>(loadScreen).FirstOrDefault(b => b is not OptionButton && VisibleInTree(b) && b.Text.Contains("autosave", StringComparison.OrdinalIgnoreCase));
-            Check("load.screen_lists_autosave", saveButton is not null, saveButton?.Text ?? "no autosave entry");
-            if (saveButton is not null)
+            var autosaveButton = Descendants<Button>(loadScreen).FirstOrDefault(b => b is not OptionButton && VisibleInTree(b) && Path.GetFileName(b.TooltipText).Equals("autosave.openuad", StringComparison.OrdinalIgnoreCase));
+            var namedButton = Descendants<Button>(loadScreen).FirstOrDefault(b => b is not OptionButton && VisibleInTree(b) && Path.GetFileName(b.TooltipText).Equals(namedFile, StringComparison.OrdinalIgnoreCase));
+            Check("load.screen_lists_autosave", autosaveButton is not null, autosaveButton?.Text ?? "no autosave entry");
+            Check("load.screen_lists_named", namedButton is not null, namedButton?.Text ?? "no named-save entry");
+            if (namedButton is not null)
             {
-                await ClickControl(saveButton, "load screen autosave entry");
+                await ClickControl(namedButton, $"load screen named save '{namedFile}'");
+                await WaitUntil(() => Field(_shell, "_loadScreen") is null && CurrentTabName == "Campaign Map", 15, "campaign after Load Game (named)");
+                await Pump(20);
+                var afterLoad = Snapshot();
+                bool matchLoad = SnapshotsMatch(before, afterLoad, out string diffLoad);
+                Check("load.named_matches", matchLoad, matchLoad ? $"turn={afterLoad["turn"]} date={afterLoad["date"]} nation={afterLoad["nation"]} cash={afterLoad["cash"]}" : diffLoad);
+                string namedLog = (Field(_shell, "_mapLogText") as RichTextLabel)?.GetParsedText() ?? "";
+                Check("load.named_log", namedLog.Contains("Loaded " + namedFile, StringComparison.OrdinalIgnoreCase), $"log='{Trunc(namedLog, 180)}'");
+                await Shot("load-game-loaded");
+            }
+            else if (autosaveButton is not null)
+            {
+                await ClickControl(autosaveButton, "load screen autosave entry");
                 await WaitUntil(() => Field(_shell, "_loadScreen") is null && CurrentTabName == "Campaign Map", 15, "campaign after Load Game");
                 await Pump(20);
                 var afterLoad = Snapshot();
                 bool matchLoad = SnapshotsMatch(before, afterLoad, out string diffLoad);
-                Check("load.autosave_matches", matchLoad, matchLoad ? $"turn={afterLoad["turn"]} date={afterLoad["date"]} nation={afterLoad["nation"]} cash={afterLoad["cash"]}" : diffLoad);
+                Check("load.named_matches", matchLoad, matchLoad ? $"turn={afterLoad["turn"]} date={afterLoad["date"]} nation={afterLoad["nation"]} cash={afterLoad["cash"]}" : diffLoad);
                 await Shot("load-game-loaded");
             }
         }
@@ -722,6 +812,25 @@ public partial class PlaytestDriver : Node
         int terrCount = MapTerritories(chart).Count();
         int stations = Sim.FleetTheatre?.Stations.Count ?? 0;
         Check("map.rendered_geometry", placeCount > 0 && terrCount > 200 && stations >= 2, $"places={placeCount}, provinces={terrCount}, stations={stations}");
+
+        // Floating cards uncover labels beneath them: labels intersecting the Log/legend/sidebar rectangles are skipped.
+        await Pump(4);
+        IReadOnlyList<Rect2> obstacleRects = Array.Empty<Rect2>();
+        if (Prop(chart, "OverlayObstacles") is Delegate obstacleFactory && obstacleFactory.DynamicInvoke() is IEnumerable obstacleEnum)
+        {
+            var list = new List<Rect2>();
+            foreach (var o in obstacleEnum) if (o is Rect2 obstacleRect) list.Add(obstacleRect);
+            obstacleRects = list;
+        }
+        var drawnLabelRects = new List<Rect2>();
+        if (Field(chart, "_placeLabelRects") is IEnumerable labelRects)
+            foreach (var r in labelRects) if (r is Rect2 labelRect) drawnLabelRects.Add(labelRect);
+        int overlapLabels = drawnLabelRects.Count(r => obstacleRects.Any(o => o.Intersects(r)));
+        int hiddenLabels = Convert.ToInt32(Field(chart, "HiddenLabelsUnderOverlays") ?? 0);
+        Log($"map label culling: obstacles={obstacleRects.Count} [{string.Join(" ", obstacleRects.Select(r => $"{r.Position.X:0},{r.Position.Y:0} {r.Size.X:0}x{r.Size.Y:0}"))}], placeLabels={drawnLabelRects.Count}, hiddenUnderOverlays={hiddenLabels}, overlappingOverlays={overlapLabels}");
+        Check("map.labels_clear_of_overlays", obstacleRects.Count >= 4 && overlapLabels == 0,
+            $"obstacles={obstacleRects.Count}, hiddenLabels={hiddenLabels}, drawnPlaceLabels={drawnLabelRects.Count}, placeLabelsOverlappingOverlays={overlapLabels}");
+        await Shot("map-labels-overlays");
         var minimap = Field(_shell!, "_minimap") as MapMinimap;
         string miniBefore = minimap is null ? "" : (Prop(minimap, "_view")?.ToString() ?? "");
         _facts["mapPlaces"] = MapPlaces(chart).Select(p => $"{p.Name} ({p.Kind})").ToList();
@@ -1202,10 +1311,17 @@ public partial class PlaytestDriver : Node
         await Pump(4);
         string k2 = ConstructorState();
         Check("constructor.ctrl_y", k2 == k0 || k2 != k1, $"{k1} -> {k2}");
+        // Ctrl+Shift+Z must redo when a redo entry exists.
+        ReleaseFocus(GetViewport());
+        string shiftBase = ConstructorState();
+        await PressKey(Key.Z, ctrl: true);
+        await Pump(4);
+        string shiftUndo = ConstructorState();
         await PressKey(Key.Z, ctrl: true, shift: true);
         await Pump(4);
-        string k3 = ConstructorState();
-        Log($"keyboard undo/redo: k0={k0} | k1={k1} | k2={k2} | k3={k3}");
+        string shiftRedo = ConstructorState();
+        Check("constructor.ctrl_shift_z", shiftUndo != shiftBase && shiftRedo == shiftBase, $"Ctrl+Z -> '{shiftUndo}'; Ctrl+Shift+Z -> '{shiftRedo}' (expected '{shiftBase}')");
+        Log($"keyboard undo/redo: k0={k0} | k1={k1} | k2={k2} | shiftUndo={shiftUndo} | shiftRedo={shiftRedo}");
 
         // Fittings toggle.
         await ScrollIntoView(fittings);
@@ -1355,6 +1471,268 @@ public partial class PlaytestDriver : Node
         return after?.PendingOrder == FleetOrder.Patrol || after?.Position == FleetPosition.PatrolArea;
     }
 
+    private static BattleShip? CommandedShip(BattleView? battle)
+    {
+        if (battle is null) return null;
+        var mi = typeof(BattleView).GetMethod("Commanded", BindingFlags.Instance | BindingFlags.NonPublic);
+        return mi?.Invoke(battle, null) as BattleShip;
+    }
+
+    /// <summary>
+    /// Leaves the first campaign battle after 30 minutes out of enemy gun range (single fast ship retreating),
+    /// verifies Leave battle -> Return to fleet, then advances to the next encounter for the full battle tests.
+    /// </summary>
+    private async Task<bool> RunLeaveBattleAndFindFollowup()
+    {
+        Log("--- Leave battle coverage: first encounter with one fast ship ---");
+        var choices = (Field(_shell!, "_shipChoices") as IList)?.Cast<object>().ToList() ?? new();
+        if (choices.Count == 0)
+        {
+            Check("battle.leave_setup", false, "no deployment choices for Leave battle test");
+            return false;
+        }
+        int chosenIndex = -1;
+        double bestSpeed = -1;
+        var descriptions = new List<string>();
+        for (int i = 0; i < choices.Count; i++)
+        {
+            var ship = Prop(choices[i], "Item1") as FleetShip;
+            var box = Prop(choices[i], "Item2") as CheckBox;
+            if (ship is null || box is null) continue;
+            descriptions.Add($"{ship.Name} [{ship.ShipClass}] {ship.Spec.MaxSpeedKnots:0.#} kn");
+            if (ship.Spec.MaxSpeedKnots > bestSpeed) { bestSpeed = ship.Spec.MaxSpeedKnots; chosenIndex = i; }
+        }
+        Log("leave deployment choices: " + string.Join(" | ", descriptions));
+        if (chosenIndex < 0)
+        {
+            Check("battle.leave_setup", false, "no FleetShip/CheckBox pair in deployment list");
+            return false;
+        }
+        for (int i = 0; i < choices.Count; i++)
+        {
+            var box = Prop(choices[i], "Item2") as CheckBox;
+            if (box is null) continue;
+            bool want = i == chosenIndex;
+            if (box.ButtonPressed == want) continue;
+            await ScrollIntoView(box);
+            await Pump(3);
+            await ClickControl(box, $"leave deployment {(want ? "select" : "deselect")} choice {i}");
+            await Pump(2);
+        }
+        // Scroll back to the top so the selected ship is visible and no click landed outside the deployment scroll.
+        if (choices.Count > 0 && Prop(choices[0], "Item2") is CheckBox firstBox) { await ScrollIntoView(firstBox); await Pump(3); }
+        var chosenBox = Prop(choices[chosenIndex], "Item2") as CheckBox;
+        int selectedCount = choices.Count(c => (Prop(c, "Item2") as CheckBox)?.ButtonPressed == true);
+        Check("battle.leave_deployment", selectedCount == 1 && chosenBox?.ButtonPressed == true,
+            $"selected {selectedCount}/{choices.Count}; fastest={descriptions[chosenIndex]}");
+        await Shot("encounter-leave-deployment");
+
+        var tactical = FindActionButton("Fight tactical battle");
+        if (tactical is null || tactical.Disabled)
+        {
+            Check("battle.leave_tactical_button", false, tactical is null ? "not found" : $"disabled={tactical.Disabled} visible={VisibleInTree(tactical)}");
+            return false;
+        }
+        await ClickControl(tactical, "Fight tactical battle (Leave test)");
+        var battle = Field(_shell!, "_battle") as BattleView;
+        await WaitUntil(() => battle is not null && CurrentTabName == "Battle" && (Field(battle, "_sim") as BattleSimulation)?.Ships.Count >= 2, 30, "leave battle load");
+        await Pump(20);
+        var bsim = Field(battle, "_sim") as BattleSimulation;
+        var fleetBattle = Field(battle, "_fleetBattle") as FleetEngagement;
+        var resultPanel = Field(battle, "_resultPanel") as BattleResultPanel;
+        var leave = Field(battle, "_leave") as Button;
+        Check("battle.leave_loads", battle is not null && CurrentTabName == "Battle" && bsim is not null && bsim.Ships.Count >= 2,
+            $"tab='{CurrentTabName}' ships={bsim?.Ships.Count} fleet={fleetBattle?.Fleet.Count}");
+        if (battle is null || bsim is null || leave is null || resultPanel is null)
+        {
+            Check("battle.leave_setup", false, "battle view/leave button/result panel missing");
+            return false;
+        }
+        Log("leave battle ships: " + string.Join(" | ", bsim.Ships.Select(s => $"{s.Spec.Name}({s.Spec.Type.Name},{(s.Spec.Side == 0 ? "player" : "enemy")})")));
+        await Shot("battle-leave-start");
+
+        if (Field(battle, "_speed") is OptionButton speedPicker)
+            await SelectOption(speedPicker, speedPicker.ItemCount - 1, "leave battle speed 30x");
+        async Task SetSpeedOrderIndex(int want)
+        {
+            if (Field(battle, "_speedOrder") is not OptionButton so) return;
+            for (int guard = 0; guard < 6 && so.Selected != want; guard++)
+            {
+                ReleaseFocus(GetViewport());
+                await PressKey(so.Selected < want ? Key.W : Key.S);
+                await Pump(2);
+            }
+        }
+        // Stop first so taking the helm does not carry the destroyer away while it turns.
+        await SetSpeedOrderIndex(0);
+        ReleaseFocus(GetViewport());
+        await PressKey(Key.R);
+        await Pump(4);
+        if (CommandedShip(battle) is { ManualHelm: false })
+        {
+            ReleaseFocus(GetViewport());
+            await PressKey(Key.Key1);
+            await Pump(2);
+        }
+        var commanded = CommandedShip(battle);
+        float ownRange = commanded?.GunRangeMeters ?? 0f;
+        var initialEnemies = bsim.Ships.Where(s => s.Spec.Side != 0 && !s.IsSunk).ToList();
+        float enemyMaxRange = initialEnemies.Count > 0 ? initialEnemies.Max(e => e.GunRangeMeters) : 0f;
+        float initialNearest = commanded is null || initialEnemies.Count == 0 ? 0f : initialEnemies.Min(e => BattleSimulation.Distance(commanded, e));
+        bool retreating = commanded?.Division.Retreating == true || (Field(battle, "_retreat") as BaseButton)?.ButtonPressed == true;
+        Check("battle.leave_retreat_order", retreating, $"commanded={commanded?.Spec.Name}; retreating={commanded?.Division.Retreating}; button={(Field(battle, "_retreat") as BaseButton)?.ButtonPressed}");
+        Log($"leave battle start: time={battle.Time:0}s ownGunRange={ownRange:0}m maxEnemyGunRange={enemyMaxRange:0}m nearest={initialNearest:0}m leaveDisabled={leave.Disabled} speedOrder={(Field(battle, "_speedOrder") as OptionButton)?.Selected} manualHelm={commanded?.ManualHelm} retreatButton={(Field(battle, "_retreat") as BaseButton)?.ButtonPressed}");
+        Log($"leave enemy speeds/ranges: " + string.Join(" | ", initialEnemies.Select(e => $"{e.Spec.Name}:{e.Spec.MaxSpeedKnots:0}kn/{e.GunRangeMeters:0}m")));
+
+        async Task<float> TurnAwayFromLine()
+        {
+            var c = CommandedShip(battle);
+            if (c is null) return 0f;
+            var line = bsim.Ships.Where(s => s.Spec.Side != 0 && !s.IsSunk && s.Spec.Type.Name is "bb" or "bc" or "ca" or "cl").ToList();
+            if (line.Count == 0) line = bsim.Ships.Where(s => s.Spec.Side != 0 && !s.IsSunk).ToList();
+            if (line.Count == 0) return 0f;
+            var nearest = line.MinBy(e => BattleSimulation.Distance(c, e))!;
+            float away = Mathf.RadToDeg(Mathf.Atan2(c.X - nearest.X, c.Z - nearest.Z));
+            float diff = Mathf.Wrap(away - c.OrderedHeading, -180f, 180f);
+            int steps = (int)Mathf.Round(diff / 15f);
+            for (int i = 0; i < Math.Abs(steps); i++)
+            {
+                ReleaseFocus(GetViewport());
+                await PressKey(steps > 0 ? Key.D : Key.A);
+                await Pump(2);
+            }
+            return diff;
+        }
+
+        // Kite the single destroyer in the enemy battle line's sight/gun envelope (~8-9 km) until ~18 min
+        // so enemy fire keeps resetting the 10 min stalemate timer. Then run full speed beyond our own
+        // 10.5 km gun range; at 30 min Leave is offered before the post-run stalemate would expire.
+        const float rushAtSeconds = 1080f;
+        float initialTurn = await TurnAwayFromLine();
+        Log($"leave initial turn: orderedHeading={CommandedShip(battle)?.OrderedHeading:0} diff={initialTurn:0} manualHelm={CommandedShip(battle)?.ManualHelm} time={battle.Time:0}s");
+        var waitClock = System.Diagnostics.Stopwatch.StartNew();
+        double nextLog = 5;
+        int lastSpeedIndex = (Field(battle, "_speedOrder") as OptionButton)?.Selected ?? -1;
+        int controlTick = 0;
+        while (waitClock.Elapsed.TotalSeconds < 105)
+        {
+            if (!leave.Disabled) break;
+            if (resultPanel.Visible || bsim.Winner is not null) break;
+            commanded = CommandedShip(battle);
+            if (commanded is null || commanded.IsSunk) break;
+            var enemiesNow = bsim.Ships.Where(s => s.Spec.Side != 0 && !s.IsSunk).ToList();
+            if (enemiesNow.Count == 0) break;
+            if (controlTick++ % 12 == 0) await TurnAwayFromLine();
+            var lineNow = enemiesNow.Where(e => e.Spec.Type.Name is "bb" or "bc" or "ca" or "cl").ToList();
+            var trackNow = lineNow.Count > 0 ? lineNow : enemiesNow;
+            var near = trackNow.MinBy(e => BattleSimulation.Distance(commanded, e))!;
+            var nearAny = enemiesNow.MinBy(e => BattleSimulation.Distance(commanded, e))!;
+            float dist = BattleSimulation.Distance(commanded, near);
+            float distAny = BattleSimulation.Distance(commanded, nearAny);
+            int wantSpeed;
+            if (battle.Time < rushAtSeconds)
+                wantSpeed = dist < 8000f ? 4 : dist > 8800f ? 2 : 3;
+            else
+                wantSpeed = 4;
+            if (lastSpeedIndex != wantSpeed)
+            {
+                await SetSpeedOrderIndex(wantSpeed);
+                lastSpeedIndex = (Field(battle, "_speedOrder") as OptionButton)?.Selected ?? wantSpeed;
+            }
+            if (waitClock.Elapsed.TotalSeconds >= nextLog)
+            {
+                Log($"leave wait {waitClock.Elapsed.TotalSeconds:0}s: battleTime={battle.Time:0}s lineDist={dist:0}m anyDist={distAny:0}m ownRange={ownRange:0} near={near.Spec.Name}:{near.Spec.MaxSpeedKnots:0}kn/{near.GunRangeMeters:0}m nearestAny={nearAny.Spec.Name} heading={commanded.OrderedHeading:0} speedIdx={(Field(battle, "_speedOrder") as OptionButton)?.Selected}({commanded.OrderedSpeedKnots:0}kn) leaveDisabled={leave.Disabled} shots={BattleShotsFired(battle)} structure={commanded.StructureRatio:P0} retreating={commanded.Division.Retreating}");
+                nextLog += 5;
+            }
+            await Pump(6);
+        }
+        bool leaveReady = !leave.Disabled && !resultPanel.Visible && bsim.Winner is null;
+        Log($"leave wait done after {waitClock.Elapsed.TotalSeconds:0.0}s: time={battle.Time:0}s leaveDisabled={leave.Disabled} resultVisible={resultPanel.Visible} winner={bsim.Winner}");
+        Check("battle.leave_enabled", leaveReady, $"ready={leaveReady} disabled={leave.Disabled} time={battle.Time:0}s resultVisible={resultPanel.Visible} winner={bsim.Winner} retreating={commanded?.Division.Retreating}");
+        bool leftByLeave = false;
+        if (leaveReady)
+        {
+            await Shot("battle-leave-ready");
+            await ClickControl(leave, "Leave battle");
+            await Pump(10);
+            leftByLeave = fleetBattle?.Result is not null;
+            await WaitUntil(() => resultPanel.Visible, 6, "Leave battle after-action card");
+            Check("battle.leave_mouse", leftByLeave && resultPanel.Visible, $"result={fleetBattle?.Result is not null}; panelVisible={resultPanel.Visible}; time={battle.Time:0}s");
+            await Shot("battle-left-result");
+            Log("Leave battle result: " + (resultPanel.Report is null ? "(no report)" : $"{resultPanel.Report.Title} - {resultPanel.Report.Subtitle}"));
+        }
+        else
+        {
+            await Shot("battle-leave-not-enabled");
+            // Finish the battle so the rest of the playtest can continue even if Leave was not offered.
+            if (!resultPanel.Visible && Field(battle, "_resolve") is Button resolveNow && !resolveNow.Disabled)
+            {
+                await ClickControl(resolveNow, "Resolve remaining (Leave fallback)");
+                await WaitUntil(() => resultPanel.Visible, 20, "fallback resolve after Leave test");
+                await Pump(10);
+            }
+        }
+        var leaveReturn = Descendants<Button>(resultPanel).FirstOrDefault(b => VisibleInTree(b) && b.Text == "Return to fleet");
+        if (leaveReturn is not null)
+        {
+            await ClickControl(leaveReturn, "Leave battle Return to fleet");
+            await WaitUntil(() => CurrentTabName == "Fleet & Battles", 12, "fleet tab after Leave battle");
+            await Pump(15);
+        }
+        var fleetResultAfterLeave = Field(_shell, "_fleetResultPanel") as BattleResultPanel;
+        Check("battle.leave_return_flow", CurrentTabName == "Fleet & Battles" && fleetResultAfterLeave?.Visible == true,
+            $"leftByLeave={leftByLeave}; tab='{CurrentTabName}' fleetResultVisible={fleetResultAfterLeave?.Visible}");
+        await Shot("fleet-after-leave");
+        if (fleetResultAfterLeave is not null && fleetResultAfterLeave.Visible)
+        {
+            var dismiss = Descendants<Button>(fleetResultAfterLeave).FirstOrDefault(b => VisibleInTree(b) && b.Text == "Dismiss");
+            if (dismiss is not null) { await ClickControl(dismiss, "Dismiss fleet result after Leave"); await Pump(5); }
+        }
+
+        // Advance once (the Leave turn finished on return) until the next wartime encounter for the full-battle checks.
+        if (CurrentTabName != "Campaign Map") await ClickTextButton("WORLD", "category WORLD after Leave battle");
+        await Pump(6);
+        WartimeEncounter? next = Sim.PendingWartimeEncounter;
+        int beforeTurn = Sim.CurrentTurn;
+        for (int i = 0; i < 24 && next is null; i++)
+        {
+            if (Sim.IsAtTurnBoundary)
+            {
+                bool advanced = await PressNextTurn($"post-leave advance {i + 1}");
+                if (!advanced) { await EnsurePatrolling(); advanced = await PressNextTurn($"post-leave advance {i + 1} retry"); if (!advanced) break; }
+            }
+            await Pump(6);
+            if (Sim.PendingWartimeEncounter is { } found)
+            {
+                next = found;
+                Log($"follow-up encounter on turn {Sim.CurrentTurn}: {found.AvailableShips.Count} available vs {found.OpposingShips.Count} opposing ({found.Opponent.DisplayName})");
+                break;
+            }
+            if (CurrentTabName == "Campaign Map") await EnsurePatrolling();
+            else await ClickTextButton("WORLD", "category WORLD between war turns");
+            await Pump(4);
+        }
+        Check("turn.after_leave_battle", next is not null && Sim.CurrentTurn > beforeTurn,
+            $"turn {beforeTurn}->{Sim.CurrentTurn} date={Sim.CurrentDate:yyyy-MM-dd} newEncounter={next is not null} tab='{CurrentTabName}'");
+        _facts["leaveBattleResult"] = $"leftByLeave={leftByLeave}; turn={Sim.CurrentTurn}; follow-up encounter={next is not null}";
+        if (next is null) return false;
+        if (CurrentTabName != "Fleet & Battles") await ClickTextButton("FLEET", "category FLEET at follow-up encounter");
+        await Pump(10);
+        var nextChoices = (Field(_shell, "_shipChoices") as IList)?.Cast<object>().ToList() ?? new();
+        int selectedFollowup = 0;
+        foreach (var c in nextChoices)
+        {
+            var box = Prop(c, "Item2") as CheckBox;
+            if (box is null) continue;
+            if (!box.ButtonPressed) { await ClickControl(box, "select deployment ship for follow-up battle"); await Pump(2); }
+            if (box.ButtonPressed) selectedFollowup++;
+        }
+        Check("encounter.followup_deployment", nextChoices.Count > 0 && selectedFollowup == nextChoices.Count,
+            $"follow-up deployment ships={nextChoices.Count} selected={selectedFollowup}");
+        await Shot("encounter-deployment-followup");
+        return nextChoices.Count > 0;
+    }
+
     private async Task PhaseTurnsAndBattle()
     {
         Log("--- PHASE turn loop, war, tactical battle ---");
@@ -1489,7 +1867,11 @@ public partial class PlaytestDriver : Node
             }
         }
 
-        // Start tactical battle.
+        // Leave battle coverage on this first encounter (single fast ship retreats until out of gun range),
+        // then advance to the next encounter for the full battle / after-action / Resolve checks.
+        if (!await RunLeaveBattleAndFindFollowup()) return;
+
+        // Start tactical battle (follow-up full encounter).
         var tactical = FindActionButton("Fight tactical battle");
         Check("battle.tactical_button", tactical is not null && !tactical.Disabled, tactical is null ? "not found" : $"visible={VisibleInTree(tactical)} disabled={tactical.Disabled}");
         if (tactical is null || tactical.Disabled) return;
@@ -1624,12 +2006,13 @@ public partial class PlaytestDriver : Node
         var speedPicker = (OptionButton)Field(battle, "_speed")!;
         await SelectOption(speedPicker, speedPicker.ItemCount - 1, "battle speed max");
         await Pump(4);
+        var combatStatusLabel = (RichTextLabel)Field(battle, "_status")!;
         bool sawCombat = await WaitUntil(() =>
         {
             var bs = Field(battle, "_sim") as BattleSimulation;
-            return bs is not null && (BattleShotsFired(battle) > 0 || bs.Winner is not null);
-        }, 20, "battle shots fired");
-        Log("saw combat shots: " + sawCombat + " time=" + battle!.Time.ToString("F1"));
+            return bs is not null && (bs.Winner is not null || combatStatusLabel.GetParsedText().Contains("Shoot info", StringComparison.OrdinalIgnoreCase));
+        }, 35, "battle Shoot info");
+        Log("saw combat shoot info: " + sawCombat + " time=" + battle!.Time.ToString("F1"));
         await Shot("battle-combat");
         statusText = (Field(battle, "_status") as RichTextLabel)?.GetParsedText() ?? "";
         logText = (Field(battle, "_log") as RichTextLabel)?.GetParsedText() ?? "";
@@ -1646,7 +2029,8 @@ public partial class PlaytestDriver : Node
         if (Field(battle, "_crewStations") is Label[] st2) crewAfter.AddRange(st2.Select(l => l.Text));
         _facts["battleCrewCardCombat"] = crewAfter;
         Log("battle crew card during combat: " + string.Join(" | ", crewAfter));
-        Check("battle.combat_runs", sawCombat && statusText.Contains("Shoot info", StringComparison.OrdinalIgnoreCase), $"shots={sawCombat}; shootInfoHasChance={statusText.Contains("hit chance", StringComparison.OrdinalIgnoreCase)}; reportLines={logText.Split('\n').Length}");
+        Check("battle.combat_runs", sawCombat && statusText.Contains("Shoot info", StringComparison.OrdinalIgnoreCase) && BattleShotsFired(battle) > 0,
+            $"shootInfoShown={statusText.Contains("Shoot info", StringComparison.OrdinalIgnoreCase)}; shotsFired={BattleShotsFired(battle)}; hitChanceShown={statusText.Contains("hit chance", StringComparison.OrdinalIgnoreCase)}; reportLines={logText.Split('\n').Length}");
         // Division card reflects vanquished/objective readout.
         var divNow = (Field(battle, "_divisionStats") as Label)?.Text ?? "";
         Log("division card during combat: " + divNow.Replace("\n", " | "));
@@ -1735,7 +2119,7 @@ public partial class PlaytestDriver : Node
             }
         }
         else Note("battle.resolve", "Resolve remaining was not clickable (battle may already be decided).");
-        Note("battle.leave_battle", $"Leave battle button state at battle start: '{_facts.GetValueOrDefault("battleButtons")}'.");
+        Log($"big battle Leave button state at start: '{_facts.GetValueOrDefault("battleButtons")}'");
 
         // Map log should include battle/diplomacy events.
         await ClickTextButton("WORLD", "category WORLD after battle");
@@ -1749,18 +2133,119 @@ public partial class PlaytestDriver : Node
         bool battleEntry = feed.Any(e => e.StartsWith("[Battle]", StringComparison.Ordinal) && e.Contains("Battle", StringComparison.OrdinalIgnoreCase));
         Check("battle.map_log_entry", battleEntry, battleEntry ? feed.LastOrDefault(e => e.StartsWith("[Battle]", StringComparison.Ordinal)) ?? "" : "no Battle-log entry");
         Log("map date/cash after battle: " + Sim.CurrentDate.ToString("yyyy-MM-dd") + $" turn {Sim.CurrentTurn} cash {Human?.Cash:N0} atBoundary={Sim.IsAtTurnBoundary}");
-        // Advance one more month to confirm the campaign loop continues after the battle.
-        if (Sim.IsAtTurnBoundary || Sim.PendingWartimeEncounter is not null)
+        Check("turn.boundary_after_big_battle", Sim.IsAtTurnBoundary, $"atBoundary={Sim.IsAtTurnBoundary} tab='{CurrentTabName}' date={Sim.CurrentDate:yyyy-MM-dd}");
+        _facts["feedFinal"] = FeedEntries();
+    }
+
+    private static string Sha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var hash = SHA256.Create();
+        return Convert.ToHexString(hash.ComputeHash(stream));
+    }
+
+    /// <summary>Exercises top-bar Inspect on a real vanilla .bin save and, when loadable, its read-only import.</summary>
+    private async Task PhaseVanillaInspect()
+    {
+        Log("--- PHASE vanilla save Inspect (read-only preview/import) ---");
+        string? savePath = System.Environment.GetEnvironmentVariable("OPENUAD_PLAYTEST_VANILLA_SAVE");
+        if (string.IsNullOrWhiteSpace(savePath) || !File.Exists(savePath))
         {
-            int beforeTurn = Sim.CurrentTurn;
-            bool advanced = await PressNextTurn("post-battle month");
-            bool newEncounter = Sim.PendingWartimeEncounter is not null;
-            Check("turn.after_battle", advanced && Sim.CurrentTurn > beforeTurn, $"turn {beforeTurn}->{Sim.CurrentTurn} date={Sim.CurrentDate:yyyy-MM-dd} cash={Human?.Cash:N0} atBoundary={Sim.IsAtTurnBoundary} newEncounter={newEncounter} tab='{CurrentTabName}'");
-            if (newEncounter) Note("turn.after_battle_encounter", "Advancing a further month during the ongoing war immediately produced another wartime encounter (the war is still active).");
-            await Shot(newEncounter ? "encounter-after-battle" : "map-post-battle-turn");
-            _facts["feedFinal"] = FeedEntries();
+            Note("vanilla.inspect_skipped", "No OPENUAD_PLAYTEST_VANILLA_SAVE file provided; Inspect coverage skipped.");
+            Log("vanilla Inspect skipped: no save path supplied");
+            return;
         }
-        else Note("turn.after_battle", $"Campaign not at turn boundary after battle return (tab='{CurrentTabName}', encounter={Sim.PendingWartimeEncounter is not null}).");
+        string fullPath = Path.GetFullPath(savePath);
+        string hashBefore = Sha256(fullPath);
+        DateTime writeBefore = File.GetLastWriteTimeUtc(fullPath);
+        long lengthBefore = new FileInfo(fullPath).Length;
+        Log($"vanilla Inspect source: {fullPath} len={lengthBefore} sha256={hashBefore}");
+
+        if (CurrentTabName != "Campaign Map")
+        {
+            // Top bar is always visible; stay on whichever tab is active, but ensure a turn boundary was reached.
+            await ClickTextButton("WORLD", "category WORLD before Inspect");
+            await Pump(6);
+        }
+        bool inspectClicked = await ClickTextButton("Inspect", "top bar Inspect");
+        FileDialog? fileDialog = null;
+        var dialogClock = System.Diagnostics.Stopwatch.StartNew();
+        while (dialogClock.Elapsed.TotalSeconds < 8 && fileDialog is null)
+        {
+            await Pump(1);
+            fileDialog = Descendants<FileDialog>(GetTree().Root)
+                .FirstOrDefault(f => WindowShown(f) && (f.Title?.Contains("vanilla", StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+        await Pump(8);
+        Check("vanilla.inspect_dialog_opens", inspectClicked && fileDialog is not null && WindowShown(fileDialog),
+            fileDialog is null ? "null" : $"title='{fileDialog.Title}' file='{fileDialog.CurrentFile}' visible={fileDialog.Visible}");
+        if (fileDialog is null) return;
+        await Shot("dialog-inspect-vanilla");
+        fileDialog.CurrentDir = Path.GetDirectoryName(fullPath)!;
+        fileDialog.CurrentFile = Path.GetFileName(fullPath);
+        await Pump(8);
+        var openOk = fileDialog.GetOkButton();
+        await ClickControl(openOk, "vanilla Inspect dialog Open");
+        await Pump(6);
+        if (WindowShown(fileDialog))
+        {
+            Log("vanilla Inspect dialog still open after Open click; trying Enter key");
+            await PressKey(Key.Enter);
+            await Pump(6);
+        }
+        if (WindowShown(fileDialog))
+        {
+            Note("input.inspect_dialog_fallback", "Vanilla Inspect file dialog did not close via mouse/Enter; falling back to emitting FileSelected.");
+            fileDialog.EmitSignal(FileDialog.SignalName.FileSelected, fullPath);
+            await Pump(6);
+        }
+        Check("vanilla.inspect_dialog_closes", !WindowShown(fileDialog), $"visible={WindowShown(fileDialog)}");
+
+        AcceptDialog? preview = null;
+        var previewClock = System.Diagnostics.Stopwatch.StartNew();
+        while (previewClock.Elapsed.TotalSeconds < 10 && preview is null)
+        {
+            await Pump(1);
+            preview = Descendants<AcceptDialog>(GetTree().Root).FirstOrDefault(d => WindowShown(d) && (d.Title?.StartsWith("Vanilla save", StringComparison.Ordinal) ?? false));
+        }
+        Check("vanilla.inspect_preview", preview is not null, preview is null ? "no preview dialog" : $"title='{preview.Title}'");
+        if (preview is null) return;
+        string previewText = preview.DialogText ?? "";
+        _facts["vanillaInspectPreview"] = previewText;
+        Log("vanilla preview text: " + previewText.Replace("\n", " | "));
+        await Shot("vanilla-inspect-preview");
+        bool previewContentsOk = previewText.Contains("Start year", StringComparison.Ordinal) && previewText.Contains("provinces", StringComparison.Ordinal) &&
+            previewText.Contains("ship records", StringComparison.Ordinal) && previewText.Contains("Player:", StringComparison.Ordinal);
+        Check("vanilla.inspect_preview_contents", previewContentsOk, $"preview lines={previewText.Split('\n').Length}; sample='{Trunc(previewText.Replace("\n", " | "), 240)}'");
+        string hashAfterPreview = Sha256(fullPath);
+        Check("vanilla.inspect_readonly_preview", hashAfterPreview == hashBefore && File.GetLastWriteTimeUtc(fullPath) == writeBefore,
+            $"sha256 unchanged={hashAfterPreview == hashBefore}; lastWrite unchanged={File.GetLastWriteTimeUtc(fullPath) == writeBefore}");
+
+        var loadButton = DescendantsInternal<Button>(preview).FirstOrDefault(b => VisibleInTree(b) && b.Text == "Load campaign");
+        Check("vanilla.inspect_loadable_button", loadButton is not null, loadButton is null ? "preview is read-only (no Load campaign button)" : "Load campaign button offered");
+        if (loadButton is null)
+        {
+            var okBtn = preview.GetOkButton();
+            await ClickControl(okBtn, "vanilla preview OK");
+            await Pump(4);
+            return;
+        }
+        await ClickControl(loadButton, "vanilla preview Load campaign");
+        bool imported = await WaitUntil(() => Field(_shell, "_vanillaTrial") is true, 30, "vanilla import loaded");
+        await Pump(30);
+        string hashAfterImport = Sha256(fullPath);
+        string importLog = (Field(_shell, "_mapLogText") as RichTextLabel)?.GetParsedText() ?? "";
+        string importStatus = (Field(_shell, "_campaignFileStatus") as Label)?.Text ?? "";
+        var human = Human;
+        Log($"vanilla import: imported={imported} nations={Sim.Nations.Count} human={human?.DisplayName} turn={Sim.CurrentTurn} log='{Trunc(importLog, 180)}' status='{importStatus}'");
+        Check("vanilla.import_loaded", imported && CurrentTabName == "Campaign Map" && Sim.Nations.Count > 0,
+            $"imported={imported} tab='{CurrentTabName}' nations={Sim.Nations.Count} human={human?.DisplayName} turn={Sim.CurrentTurn}");
+        Check("vanilla.import_log", importLog.Contains("Imported vanilla save", StringComparison.OrdinalIgnoreCase) && importStatus.Contains("read-only", StringComparison.OrdinalIgnoreCase),
+            $"log='{Trunc(importLog, 180)}' status='{importStatus}'");
+        Check("vanilla.import_readonly_source", hashAfterImport == hashBefore && File.GetLastWriteTimeUtc(fullPath) == writeBefore && new FileInfo(fullPath).Length == lengthBefore,
+            $"sha256 unchanged={hashAfterImport == hashBefore}; lastWrite unchanged={File.GetLastWriteTimeUtc(fullPath) == writeBefore}; length unchanged={new FileInfo(fullPath).Length == lengthBefore}");
+        await Shot("vanilla-imported-map");
+        _facts["vanillaImport"] = $"human={human?.DisplayName}; turn={Sim.CurrentTurn}; sha256={hashAfterImport}";
     }
 
     private static int BattleShotsFired(BattleView? battle)

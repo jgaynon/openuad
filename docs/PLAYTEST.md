@@ -25,7 +25,7 @@ For repeatable visual/UI checks without taking over the mouse and keyboard, run:
 
 `.\scripts\run_offscreen_playtest.ps1`
 
-It launches the built client hidden at `(-4000,-4000)` and 1920x1080, with an isolated `APPDATA` folder, and drives the real UI through Godot's internal `Input.ParseInputEvent` pipeline. It never injects OS input or activates the window. The harness writes screenshots, `playtest-log.txt`, `playtest-summary.json` (pass/fail checks, notes, facts) and the generated feedback JSON to a new temp folder (or `-OutDir <path>`); options include `-Resolution 1440x900` and `-TimeoutSeconds`. The `PlaytestDriver` autoload is inert during normal launches unless `OPENUAD_PLAYTEST_DIR` is set by the script. The scripted checks live in `src/OpenUad.Client.Godot/scripts/PlaytestDriver.cs`; update them when screens or controls change.
+It launches the built client hidden at `(-4000,-4000)` and 1920x1080, with an isolated `APPDATA` folder, and drives the real UI through Godot's internal `Input.ParseInputEvent` pipeline. It never injects OS input or activates the window. The harness writes screenshots, `playtest-log.txt`, `playtest-summary.json` (pass/fail checks, notes, facts) and the generated feedback JSON to a new temp folder (or `-OutDir <path>`); options include `-Resolution 1440x900`, `-TimeoutSeconds`, and `-VanillaSave <path>` (adds the Inspect preview and read-only import checks for a real `.bin` save, verified unchanged by SHA-256). The `PlaytestDriver` autoload is inert during normal launches unless `OPENUAD_PLAYTEST_DIR` is set by the script. The scripted checks live in `src/OpenUad.Client.Godot/scripts/PlaytestDriver.cs`; update them when screens or controls change.
 
 ## Sending feedback
 

@@ -31,6 +31,14 @@ public partial class CampaignChart : Control
     private readonly List<(Vector2[] Shape, Color Color)> _visibleTerritory = new();
     private readonly Dictionary<string, Color> _ownerColors = new(StringComparer.Ordinal);
     private readonly List<Rect2> _placeLabelRects = new();
+    private IReadOnlyList<Rect2> _overlayObstacles = Array.Empty<Rect2>();
+
+    /// <summary>Returns map-local rectangles covered by floating HUD cards; labels under them are skipped.</summary>
+    public Func<IReadOnlyList<Rect2>>? OverlayObstacles { get; set; }
+
+    /// <summary>Number of place/province labels skipped during the last draw because a HUD card covered them.</summary>
+    public int HiddenLabelsUnderOverlays { get; private set; }
+
     private VanillaWorldMap? _worldMap;
     private bool _worldMapResolved;
     private Func<VanillaWorldMap?>? _worldMapLoader;
@@ -354,6 +362,8 @@ public partial class CampaignChart : Control
     {
         DrawRect(new Rect2(Vector2.Zero, Size), Water);
         _placeLabelRects.Clear();
+        HiddenLabelsUnderOverlays = 0;
+        _overlayObstacles = OverlayObstacles?.Invoke() ?? Array.Empty<Rect2>();
         EnsureWorldMap();
         if (_landDirty) PrepareChart();
         if (_chart.Size.X <= 0 || _chart.Size.Y <= 0) return;
@@ -886,6 +896,7 @@ public partial class CampaignChart : Control
         x = Math.Clamp(x, minX, MathF.Max(minX, _chart.End.X - width - 2));
         y = Math.Clamp(y, minY, MathF.Max(minY, _chart.End.Y - font.GetDescent(fontSize) - 2));
         var rect = new Rect2(x, y - font.GetAscent(fontSize), width, font.GetHeight(fontSize));
+        if (ObstructedByOverlay(rect)) return;
         if (!reserve && _placeLabelRects.Any(other => other.Intersects(rect.Grow(3f)))) return;
         _placeLabelRects.Add(rect.Grow(3f));
         var labelColor = kind == CampaignPlaceKind.SeaArea ? new Color("#2c3d37", 0.92f) : new Color(color.R, color.G, color.B, 0.98f).Darkened(0.18f);
@@ -923,11 +934,20 @@ public partial class CampaignChart : Control
             var at = new Vector2(point.X - size.X * 0.5f, point.Y - size.Y * 0.5f);
             var label = new Rect2(at, size);
             if (!_chart.Encloses(label)) continue;
+            if (ObstructedByOverlay(label)) continue;
             var padded = label.Grow(4f);
             if (occupied.Any(other => other.Intersects(padded))) continue;
             occupied.Add(padded);
             DrawMapLabel(font, at + new Vector2(0, font.GetAscent(fontSize)), name, fontSize, color, true);
         }
+    }
+
+    private bool ObstructedByOverlay(Rect2 label)
+    {
+        if (_overlayObstacles.Count == 0) return false;
+        foreach (var obstacle in _overlayObstacles)
+            if (obstacle.Intersects(label)) { HiddenLabelsUnderOverlays++; return true; }
+        return false;
     }
 
 }

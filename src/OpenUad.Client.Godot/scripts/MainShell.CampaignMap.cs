@@ -211,6 +211,26 @@ public partial class MainShell
         };
         _mapLogText.AddThemeFontSizeOverride("normal_font_size", 13);
         logBox.AddChild(_mapLogText);
+
+        // Floating map cards hide labels underneath them (the Log, legend/minimap and right sidebar cards).
+        _campaignChart.OverlayObstacles = () =>
+        {
+            var origin = _campaignChart.GetGlobalRect().Position;
+            var obstacles = new System.Collections.Generic.List<Rect2>();
+            void Add(Control? card)
+            {
+                if (card is null || !card.IsVisibleInTree()) return;
+                var rect = card.GetGlobalRect();
+                if (rect.Size.X <= 0f || rect.Size.Y <= 0f) return;
+                obstacles.Add(new Rect2(rect.Position - origin, rect.Size));
+            }
+            Add(topLeft);
+            Add(minimapCard);
+            Add(right);
+            Add(logCard);
+            Add(_turnPanel);
+            return obstacles;
+        };
         RefreshMapLog();
         return frame;
     }
