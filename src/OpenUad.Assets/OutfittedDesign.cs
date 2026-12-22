@@ -152,7 +152,7 @@ public static class OutfittedDesign
         float beam = ship.HullModel.Size.X * MathF.Max(0.5f, 1f + design.BeamPercent / 100f);
         return new BattleShipSpec(name ?? ship.Hull.DisplayName, side, type, design.TargetDisplacementTons, ship.HullModel.Size.Z, beam,
             design.DesignSpeedKnots, design.Armor, min, max,
-            Guns(ship, catalog, design.Tech.WeaponDamageBonus, design.Tech).Select(g => g.Spec).ToArray())
+            Guns(ship, catalog, design.Tech.WeaponDamageBonus, design.Tech, design.PlacedParts).Select(g => g.Spec).ToArray())
         {
             Survivability = design.Survivability / 4f,
             CrewQuarters = design.Quarters,
@@ -221,26 +221,31 @@ public static class OutfittedDesign
 
     /// <summary>The ship's guns in battle order, each with the fitting that shows it.</summary>
     public static IReadOnlyList<(BattleGunSpec Spec, ShipFitting Fitting)> Guns(OutfittedShip ship, ShipCatalog catalog,
-        float weaponDamageBonus = 1f, DesignTech? tech = null)
+        float weaponDamageBonus = 1f, DesignTech? tech = null, IReadOnlyList<PlacedPart>? placements = null)
     {
         var guns = new List<(BattleGunSpec, ShipFitting)>();
         foreach (var f in ship.Fittings)
         {
             if (f.Role is not (FittingRole.MainGun or FittingRole.SecondaryGun or FittingRole.Casemate)) continue;
-            string key = ((int)MathF.Round(f.Part.CaliberInches)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var placed = placements?.FirstOrDefault(p => string.Equals(p.MountKey, f.MountKey, StringComparison.Ordinal));
+            float baseCaliber = f.Part.Caliber > 25f ? f.Part.Caliber / 25.4f : f.Part.CaliberInches;
+            float caliberInches = placed?.CaliberOverride ?? baseCaliber;
+            string key = ((int)MathF.Round(caliberInches)).ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (!catalog.Guns.TryGetValue(key, out var gun)) continue;
-            float caliberInches = f.Part.Caliber > 25f ? f.Part.Caliber / 25.4f : f.Part.CaliberInches;
-            gun = catalog.ResolveGun(gun, caliberInches);
+            gun = catalog.ResolveGun(gun, caliberInches + (placed?.BoreInches ?? 0f));
             float arc = f.Role switch { FittingRole.MainGun => MainGunArc, FittingRole.Casemate => CasemateArc, _ => SideGunArc };
-            int barrels = Math.Max(1, f.Part.Barrels);
+            int barrels = Math.Max(1, placed?.BarrelsOverride ?? f.Part.Barrels);
             float turretAccuracy = tech is null ? 1f
                 : MathF.Max(0f, 1f + 0.01f * tech.Effects.GetValueOrDefault($"turret_b_accuracy;{barrels}"));
+            float lengthRatio = f.GunModel?.LengthModifier ?? 1f;
+            if (placed?.Length is { } lengthStep)
+                lengthRatio *= Math.Clamp(1f + lengthStep * 0.02f, 0.7f, 1.4f);
             guns.Add((new BattleGunSpec(f.Part.DisplayName, gun, Grade(ship.Hull), barrels, f.Role == FittingRole.MainGun,
                 f.Position.X, f.Position.Z, Yaw(f), arc)
             {
                 WeaponDamageBonus = weaponDamageBonus,
                 TurretAccuracy = turretAccuracy,
-                BarrelLengthRatio = f.GunModel?.LengthModifier ?? 1f,
+                BarrelLengthRatio = lengthRatio,
                 IsCasemate = f.Role == FittingRole.Casemate,
             }, f));
         }

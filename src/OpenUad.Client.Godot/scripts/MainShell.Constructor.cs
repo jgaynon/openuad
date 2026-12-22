@@ -22,8 +22,10 @@ public partial class MainShell
     private Label? _partsStatus, _partsList;
     private Button? _addPartButton, _removePartButton;
     private SpinBox? _partOffsetX, _partOffsetY, _partOffsetZ, _partYaw;
+    private SpinBox? _partCaliber, _partBarrels, _partBore, _partLength;
     private Label? _poolStatus;
     private bool _updatingPartTransform;
+    private bool _updatingGunFields;
     private string? _selectedMountKey;
 
     private static readonly (string Key, string Label)[] ArmorZoneList =
@@ -174,10 +176,30 @@ public partial class MainShell
             transformGrid.AddChild(spin);
             return spin;
         }
-        _partOffsetX = OffsetBox("X", -12f, 12f, 0.25f);
-        _partOffsetY = OffsetBox("Y", -8f, 8f, 0.25f);
-        _partOffsetZ = OffsetBox("Z", -20f, 20f, 0.25f);
+        _partOffsetX = OffsetBox("X", -60f, 60f, 0.25f);
+        _partOffsetY = OffsetBox("Y", -30f, 30f, 0.25f);
+        _partOffsetZ = OffsetBox("Z", -180f, 180f, 0.25f);
         _partYaw = OffsetBox("Yaw", -180f, 180f, 5f);
+
+        // Per-gun fitting: calibre override, barrel count, bore widening and barrel-length step.
+        box.AddChild(Ui.Label("Gun fitting (selected mount)", 11, UiTheme.TextSecondary));
+        var gunGrid = new GridContainer { Columns = 4 };
+        gunGrid.AddThemeConstantOverride("h_separation", 4);
+        gunGrid.AddThemeConstantOverride("v_separation", 2);
+        box.AddChild(gunGrid);
+        SpinBox GunBox(string title, float min, float max, float step, string tooltip)
+        {
+            gunGrid.AddChild(Ui.Label(title, 11, UiTheme.TextSecondary));
+            var spin = new SpinBox { MinValue = min, MaxValue = max, Step = step, Value = 0, CustomMinimumSize = new Vector2(66, 0),
+                TooltipText = tooltip };
+            spin.ValueChanged += _ => ApplyGunFieldsFromControls();
+            gunGrid.AddChild(spin);
+            return spin;
+        }
+        _partCaliber = GunBox("Cal", 0f, 24f, 0.25f, "Calibre override in inches (0 uses the part's own calibre).");
+        _partBarrels = GunBox("Barrels", 0f, 6f, 1f, "Barrel count override (0 uses the part's own barrel count).");
+        _partBore = GunBox("Bore", -1f, 1f, 0.1f, "Bore widening/narrowing in inches toward the next/previous calibre.");
+        _partLength = GunBox("Length", -20f, 20f, 1f, "Barrel length step (0 standard, positive longer, negative shorter).");
         var poolRow = new HBoxContainer();
         poolRow.AddThemeConstantOverride("separation", 6);
         box.AddChild(poolRow);
@@ -347,7 +369,9 @@ public partial class MainShell
         string? mount = _mountPicker.GetItemMetadata(_mountPicker.Selected).AsString();
         string? current = _customParts.TryGetValue(mount ?? "", out var placed) ? placed.PartName : null;
         _partsStatus.Text = current is not null ? $"Mounted on {mount}: {current}" : $"Empty mount: {mount}";
-        SyncPartTransformFields(mount is not null && _customParts.TryGetValue(mount, out var selectedPlaced) ? selectedPlaced : null);
+        PlacedPart? selectedPlaced = mount is not null && _customParts.TryGetValue(mount, out var placedOnMount) ? placedOnMount : null;
+        SyncPartTransformFields(selectedPlaced);
+        SyncGunFields(mount, selectedPlaced);
         if (_partsList is not null)
         {
             var summary = _customParts.Count > 0
@@ -382,6 +406,54 @@ public partial class MainShell
         {
             OffsetX = (float)_partOffsetX.Value, OffsetY = (float)_partOffsetY.Value,
             OffsetZ = (float)_partOffsetZ.Value, YawOffset = (float)_partYaw.Value,
+        };
+        Rebuild3DShipPreview();
+        RefreshDesignerStats();
+        UpdatePartsSummaryOnly();
+        CommitDesignerState();
+    }
+
+    private void SyncGunFields(string? mount, PlacedPart? placed)
+    {
+        if (_partCaliber is null || _partBarrels is null || _partBore is null || _partLength is null) return;
+        _updatingGunFields = true;
+        try
+        {
+            PartSpec? spec = null;
+            if (placed is not null) _shipCatalog.Parts.TryGetValue(placed.PartName, out spec);
+            else if (mount is not null && _ship is not null)
+                spec = _ship.Fittings.FirstOrDefault(f => string.Equals(f.MountKey, mount, StringComparison.Ordinal))?.Part;
+            bool isGun = spec?.Type == "gun";
+            foreach (var box in new[] { _partCaliber, _partBarrels, _partBore, _partLength })
+            {
+                box.Editable = isGun;
+                if (!isGun) box.SetValueNoSignal(0);
+            }
+            if (isGun)
+            {
+                _partCaliber.SetValueNoSignal(placed?.CaliberOverride ?? 0f);
+                _partBarrels.SetValueNoSignal(placed?.BarrelsOverride ?? spec?.Barrels ?? 0);
+                _partBore.SetValueNoSignal(placed?.BoreInches ?? 0f);
+                _partLength.SetValueNoSignal(placed?.Length ?? 0f);
+            }
+        }
+        finally { _updatingGunFields = false; }
+    }
+
+    private void ApplyGunFieldsFromControls()
+    {
+        if (_updatingGunFields || _ship is null || _mountPicker is null || _mountPicker.ItemCount == 0 ||
+            _partCaliber is null || _partBarrels is null || _partBore is null || _partLength is null) return;
+        string mount = _mountPicker.GetItemMetadata(_mountPicker.Selected).AsString();
+        EnsureCustomPartsSeeded();
+        if (!_customParts.TryGetValue(mount, out var placed)) return;
+        if (!_shipCatalog.Parts.TryGetValue(placed.PartName, out var spec) || spec.Type != "gun") return;
+        _customParts[mount] = placed with
+        {
+            CaliberOverride = _partCaliber.Value > 0f ? (float)_partCaliber.Value : null,
+            BarrelsOverride = _partBarrels.Value > 0f ? (int)_partBarrels.Value : null,
+            BoreInches = (float)_partBore.Value,
+            Length = (float)_partLength.Value,
         };
         Rebuild3DShipPreview();
         RefreshDesignerStats();
@@ -443,7 +515,10 @@ public partial class MainShell
 
     private string ArmorStateString() => string.Join(";", ArmorZoneList.Select(z => $"{z.Key}={ArmorValue(_armorScheme, z.Key):F2}"));
     private string PartsStateString() => string.Join(";", _customParts.Values.OrderBy(p => p.MountKey, StringComparer.Ordinal)
-        .Select(p => $"{p.MountKey}={p.PartName}|{p.OffsetX:F2},{p.OffsetY:F2},{p.OffsetZ:F2},{p.YawOffset:F1}"));
+        .Select(p => $"{p.MountKey}={p.PartName}|{p.OffsetX:F2},{p.OffsetY:F2},{p.OffsetZ:F2},{p.YawOffset:F1}" +
+            $"|{p.CaliberOverride?.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) ?? ""}," +
+            $"{p.BarrelsOverride?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? ""}," +
+            $"{p.BoreInches:F1},{p.Length?.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) ?? ""}"));
     private string ComponentsStateString() => string.Join(",", _selectedComponents.OrderBy(c => c, StringComparer.Ordinal));
 
     private void RestoreArmorStateString(string raw)
@@ -470,20 +545,31 @@ public partial class MainShell
             string body = entry[(eq + 1)..];
             string part = body;
             float ox = 0, oy = 0, oz = 0, yaw = 0;
-            int bar = body.IndexOf('|');
-            if (bar >= 0)
+            var segments = body.Split('|');
+            if (segments.Length >= 2)
             {
-                part = body[..bar];
-                var numbers = body[(bar + 1)..].Split(',');
+                part = segments[0];
+                var numbers = segments[1].Split(',');
                 if (numbers.Length >= 4 &&
                     float.TryParse(numbers[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ox) &&
                     float.TryParse(numbers[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out oy) &&
                     float.TryParse(numbers[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out oz) &&
                     float.TryParse(numbers[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out yaw)) { }
             }
+            float? caliberOverride = null; int? barrelsOverride = null; float bore = 0f; float? lengthStep = null;
+            if (segments.Length >= 3)
+            {
+                var gunParts = segments[2].Split(',');
+                var invariant = System.Globalization.CultureInfo.InvariantCulture;
+                if (gunParts.Length >= 1 && float.TryParse(gunParts[0], System.Globalization.NumberStyles.Float, invariant, out float cal)) caliberOverride = cal;
+                if (gunParts.Length >= 2 && int.TryParse(gunParts[1], System.Globalization.NumberStyles.Integer, invariant, out int barrels)) barrelsOverride = barrels;
+                if (gunParts.Length >= 3 && float.TryParse(gunParts[2], System.Globalization.NumberStyles.Float, invariant, out float boreValue)) bore = boreValue;
+                if (gunParts.Length >= 4 && float.TryParse(gunParts[3], System.Globalization.NumberStyles.Float, invariant, out float len)) lengthStep = len;
+            }
             _customParts[entry[..eq]] = new PlacedPart(entry[..eq], part)
             {
                 OffsetX = ox, OffsetY = oy, OffsetZ = oz, YawOffset = yaw,
+                CaliberOverride = caliberOverride, BarrelsOverride = barrelsOverride, BoreInches = bore, Length = lengthStep,
             };
         }
         RefreshPartsStatus();

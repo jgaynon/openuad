@@ -267,6 +267,9 @@ internal static class ShipAssemblyTests
         True(OutfittedDesign.Guns(outfit, catalog).Single().Spec.BarrelLengthRatio == 1.35f, "selected model length");
         outfit = outfit with { Fittings = new[] { fitting with { GunModel = null } } };
         True(OutfittedDesign.Guns(outfit, catalog).Single().Spec.BarrelLengthRatio == 1f, "missing model length is neutral");
+        var placed = new PlacedPart("fixture", "fixture-gun", CaliberOverride: 6f, BarrelsOverride: 4) { Length = 10f, BoreInches = 0.5f };
+        var tuned = OutfittedDesign.Guns(outfit, catalog, 1f, null, new[] { placed }).Single().Spec;
+        True(tuned.Barrels == 4 && MathF.Abs(tuned.BarrelLengthRatio - 1.2f) < 0.001f, "placed gun overrides barrels and barrel length");
     }
 
     private static void BattleSpecs(Game game)
