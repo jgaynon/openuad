@@ -59,6 +59,7 @@ internal static class P1Tests
         yield return ("Minor surface battles record tactical state, losses, logs and persist through saves", MinorTacticalBattleRecordsAndPersistence);
         yield return ("AI needed tonnage includes allied coalition forces and secondary sea-zone fronts", AiCoalitionAndSecondaryFrontPlanning);
         yield return ("AI front allocation prioritizes invasion/high-need fronts over raw plan order", AiFrontPriorityOptimizer);
+        yield return ("AI rebalancer moves ships from over-covered detachments to higher unmet fronts", AiGlobalRebalanceOptimizer);
         yield return ("Design pool checksums migrate legacy files and reject tampered designs", DesignPoolChecksumMigrationAndTamperDetection);
     }
 
@@ -890,6 +891,62 @@ internal static class P1Tests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    private static void AiGlobalRebalanceOptimizer()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var personality = AiPersonality.FromGameData(data)["german_ai"];
+        var p = Params(("ai_needed_tonnage_min", "5000"), ("ai_needed_tonnage_ratio", "0.5"),
+            ("ai_max_detached_squadrons", "2"), ("ai_max_ships_per_detachment", "6"),
+            ("ai_home_reserve_tonnage_fraction", "0.05"), ("minor_diplomacy_event_chance", "0"),
+            ("minor_pact_chance", "0"), ("minor_non_aggression_chance", "0"),
+            ("minor_trade_agreement_chance", "0"), ("ai_secondary_front_areas", "0"));
+        var sim = Sim(p);
+        var human = sim.Nations[0];
+        var ai = sim.Nations[1];
+        ai.Personality = personality;
+        var other = new NationState("c", "Nation C", false, 100_000_000, 1_200_000)
+        {
+            IsMajorPower = true, Personality = personality,
+        };
+        sim.Nations.Add(other);
+        sim.Relations.Add(new DiplomaticRelation("b", "c") { AtWar = true, Tension = -100f });
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        for (int i = 0; i < 6; i++) ai.Fleet.Add(Ship($"AI {i + 1}", 10_000f));
+        for (int i = 0; i < 5; i++) human.Fleet.Add(Ship($"Human {i + 1}", 10_000f));
+        for (int i = 0; i < 4; i++) other.Fleet.Add(Ship($"Other {i + 1}", 10_000f));
+        var places = new List<CampaignPlace>();
+        var stations = new List<FleetStation>();
+        int index = 0;
+        foreach (var nation in sim.Nations)
+        {
+            string home = $"home-{nation.Id}";
+            string patrol = nation.Id == "a" ? "seaA" : nation.Id == "c" ? "seaC" : "seaB";
+            places.Add(new CampaignPlace(home, $"{nation.DisplayName} port", CampaignPlaceKind.Port, index++ * 4, 50, nation.Id));
+            stations.Add(new FleetStation(nation.Id, $"{nation.DisplayName} port")
+            {
+                HomePortId = home, PatrolAreaId = patrol, LocationId = home,
+            });
+        }
+        places.Add(new CampaignPlace("seaA", "Sea A", CampaignPlaceKind.SeaArea, 20, 55));
+        places.Add(new CampaignPlace("seaB", "Sea B", CampaignPlaceKind.SeaArea, 30, 58));
+        places.Add(new CampaignPlace("seaC", "Sea C", CampaignPlaceKind.SeaArea, 40, 61));
+        var passages = new[]
+        {
+            new SeaPassage("home-a", "seaA", 1), new SeaPassage("home-b", "seaB", 1),
+            new SeaPassage("home-b", "seaA", 1), new SeaPassage("home-b", "seaC", 1),
+            new SeaPassage("home-c", "seaC", 1),
+        };
+        sim.ConfigureFleetTheatre(new CampaignMap(places, passages), stations);
+        sim.NextTurn();
+        var detachments = sim.TaskForces.Where(t => t.NationId == ai.Id && !t.IsMain && t.ShipNames.Count > 0).ToList();
+        var detA = detachments.FirstOrDefault(d => d.PatrolAreaId == "seaA");
+        var detC = detachments.FirstOrDefault(d => d.PatrolAreaId == "seaC");
+        Assert(detA is not null && detC is not null && detA.ShipNames.Count == 2 && detC.ShipNames.Count == 2,
+            $"global rebalance moves a ship from over-covered seaA to unmet seaC " +
+            $"(A={detA?.ShipNames.Count}, C={detC?.ShipNames.Count})");
     }
 
     private static void AiFrontPriorityOptimizer()

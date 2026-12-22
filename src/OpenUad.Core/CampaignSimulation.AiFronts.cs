@@ -177,84 +177,107 @@ public sealed partial class CampaignSimulation
         (force.Route.Count > 0 && string.Equals(force.Route[^1], areaId, StringComparison.Ordinal)) ||
         (!force.IsMain && string.Equals(force.LocationId, areaId, StringComparison.Ordinal));
 
-    /// <summary>Moves ships from the main reserve or over-tonnage detachments into under-tonnage front squadrons.</summary>
+    /// <summary>
+    /// Greedily moves ships from the main reserve or other detachments to the front where the weighted
+    /// reduction in unmet needed tonnage is largest, allowing redistribution from over-covered detachments
+    /// even when removing a ship drops the donor below its own requirement.
+    /// </summary>
     private void RebalanceAiDetachments(NationState nation, TaskForceState main, List<TaskForceState> detachments,
         IReadOnlyList<AiFrontPlan> detachmentPlans, IReadOnlyList<AiFrontPlan> plans, int maxShipsPerDetachment,
         float reserveFraction)
     {
         if (detachments.Count == 0 || plans.Count == 0) return;
+        int linked = Math.Min(detachments.Count, detachmentPlans.Count);
+        if (linked == 0) return;
         float ShipTonnage(string name) => nation.Fleet.FirstOrDefault(s => s.Name == name)?.Spec.Tonnage ?? 0f;
         float MainTonnage() => main.ShipNames.Sum(ShipTonnage);
         float DetachmentTonnage(TaskForceState force) => force.ShipNames.Sum(ShipTonnage);
-        float DetachmentAssigned(string areaId)
+        float Weight(AiFrontPlan plan) => plan.IsInvasion ? 1.5f : plan.IsHomePatrol ? 0.4f : plan.IsSecondary ? 0.7f : 1f;
+
+        var planIndices = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (int i = 0; i < linked; i++)
         {
-            float total = 0f;
-            for (int i = 0; i < detachments.Count && i < detachmentPlans.Count; i++)
-                if (string.Equals(detachmentPlans[i].AreaId, areaId, StringComparison.Ordinal))
-                    total += DetachmentTonnage(detachments[i]);
-            return total;
+            string areaId = detachmentPlans[i].AreaId;
+            if (!planIndices.TryGetValue(areaId, out var list))
+            {
+                list = new List<int>();
+                planIndices[areaId] = list;
+            }
+            list.Add(i);
         }
         float reserveTonnage = MainTonnage() * Math.Clamp(reserveFraction, 0f, 0.8f);
-        var orderedPlans = plans
-            .OrderByDescending(p => p.IsInvasion)
-            .ThenBy(p => p.IsHomePatrol)
-            .ThenByDescending(p => p.NeededTonnage - DetachmentAssigned(p.AreaId))
-            .ThenBy(p => p.AreaId, StringComparer.Ordinal)
-            .ToList();
-        foreach (var plan in orderedPlans)
+
+        for (int guard = 0; guard < 256; guard++)
         {
-            var targetIndices = new List<int>();
-            for (int i = 0; i < detachments.Count; i++)
-                if (string.Equals(detachmentPlans[i].AreaId, plan.AreaId, StringComparison.Ordinal)) targetIndices.Add(i);
-            if (targetIndices.Count == 0) continue;
-            float assigned = targetIndices.Sum(i => DetachmentTonnage(detachments[i]));
-            while (assigned < plan.NeededTonnage)
+            float bestGain = 0.05f;
+            string? bestShip = null;
+            int bestTarget = -1, bestDonor = -1;
+            bool bestFromMain = false;
+            foreach (var plan in plans.OrderBy(p => p.AreaId, StringComparer.Ordinal))
             {
-                var target = targetIndices.Select(i => detachments[i])
-                    .FirstOrDefault(force => force.ShipNames.Count < maxShipsPerDetachment);
-                if (target is null) break;
-                bool moved = false;
-                var mainShip = main.ShipNames
-                    .Select(name => (Name: name, Ship: nation.Fleet.FirstOrDefault(s => s.Name == name)))
-                    .Where(x => x.Ship is not null && !x.Ship.IsSunk)
-                    .OrderByDescending(x => x.Ship!.Spec.Tonnage).ThenBy(x => x.Name, StringComparer.Ordinal)
-                    .FirstOrDefault();
-                if (mainShip.Ship is not null && main.ShipNames.Count > 2)
+                if (!planIndices.TryGetValue(plan.AreaId, out var targetIndices)) continue;
+                int targetIndex = -1;
+                foreach (int index in targetIndices)
+                    if (detachments[index].ShipNames.Count < maxShipsPerDetachment) { targetIndex = index; break; }
+                if (targetIndex < 0) continue;
+                float assigned = targetIndices.Sum(index => DetachmentTonnage(detachments[index]));
+                float targetWeight = Weight(plan);
+                float GainFor(float tonnes) => targetWeight *
+                    (MathF.Min(plan.NeededTonnage, assigned + tonnes) - MathF.Min(plan.NeededTonnage, assigned));
+
+                if (main.ShipNames.Count > 2)
                 {
-                    float tonnage = mainShip.Ship.Spec.Tonnage;
-                    if (MainTonnage() - tonnage >= reserveTonnage)
+                    foreach (string name in main.ShipNames.OrderBy(n => n, StringComparer.Ordinal))
                     {
-                        main.ShipNames.Remove(mainShip.Name);
-                        target.ShipNames.Add(mainShip.Name);
-                        assigned += tonnage;
-                        moved = true;
+                        var ship = nation.Fleet.FirstOrDefault(s => s.Name == name);
+                        if (ship is null || ship.IsSunk) continue;
+                        float tonnes = ship.Spec.Tonnage;
+                        if (MainTonnage() - tonnes + 1e-4f < reserveTonnage) continue;
+                        float gain = GainFor(tonnes);
+                        if (gain > bestGain)
+                        {
+                            bestGain = gain;
+                            bestShip = name;
+                            bestTarget = targetIndex;
+                            bestDonor = -1;
+                            bestFromMain = true;
+                        }
                     }
                 }
-                if (!moved)
+                for (int donorIndex = 0; donorIndex < linked; donorIndex++)
                 {
-                    for (int donorIndex = 0; donorIndex < detachments.Count && !moved; donorIndex++)
+                    if (donorIndex == targetIndex) continue;
+                    if (string.Equals(detachmentPlans[donorIndex].AreaId, plan.AreaId, StringComparison.Ordinal)) continue;
+                    var donor = detachments[donorIndex];
+                    if (donor.ShipNames.Count <= 1) continue;
+                    float donorAssigned = DetachmentTonnage(donor);
+                    float donorNeeded = detachmentPlans[donorIndex].NeededTonnage;
+                    float donorWeight = Weight(detachmentPlans[donorIndex]);
+                    foreach (string name in donor.ShipNames.OrderBy(n => n, StringComparer.Ordinal))
                     {
-                        if (targetIndices.Contains(donorIndex)) continue;
-                        var donor = detachments[donorIndex];
-                        if (donor.ShipNames.Count <= 1) continue;
-                        var donorPlan = detachmentPlans[donorIndex];
-                        float donorAssigned = DetachmentTonnage(donor);
-                        string? donorShip = donor.ShipNames
-                            .Select(name => (Name: name, Ship: nation.Fleet.FirstOrDefault(s => s.Name == name)))
-                            .Where(x => x.Ship is not null && !x.Ship.IsSunk)
-                            .OrderByDescending(x => x.Ship!.Spec.Tonnage).ThenBy(x => x.Name, StringComparer.Ordinal)
-                            .Select(x => x.Name)
-                            .FirstOrDefault(name => donorAssigned - ShipTonnage(name) >= donorPlan.NeededTonnage);
-                        if (donorShip is null) continue;
-                        float tonnage = ShipTonnage(donorShip);
-                        donor.ShipNames.Remove(donorShip);
-                        target.ShipNames.Add(donorShip);
-                        assigned += tonnage;
-                        moved = true;
+                        var ship = nation.Fleet.FirstOrDefault(s => s.Name == name);
+                        if (ship is null || ship.IsSunk) continue;
+                        float tonnes = ship.Spec.Tonnage;
+                        float targetGain = GainFor(tonnes);
+                        if (targetGain <= 0f) continue;
+                        float donorBefore = MathF.Min(donorNeeded, donorAssigned);
+                        float donorAfter = MathF.Min(donorNeeded, donorAssigned - tonnes);
+                        float gain = targetGain - donorWeight * MathF.Max(0f, donorBefore - donorAfter);
+                        if (gain > bestGain)
+                        {
+                            bestGain = gain;
+                            bestShip = name;
+                            bestTarget = targetIndex;
+                            bestDonor = donorIndex;
+                            bestFromMain = false;
+                        }
                     }
                 }
-                if (!moved) break;
             }
+            if (bestShip is null) break;
+            if (bestFromMain) main.ShipNames.Remove(bestShip);
+            else detachments[bestDonor].ShipNames.Remove(bestShip);
+            detachments[bestTarget].ShipNames.Add(bestShip);
         }
     }
 }
