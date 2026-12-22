@@ -1793,6 +1793,21 @@ public partial class MainShell : Control
                         $"losses {b.AttackerLosses}/{b.DefenderLosses}",
                         13, UiTheme.Danger));
             }
+            var minorBattles = _sim.MinorBattles.OrderByDescending(b => b.StartedTurn).Take(6).ToList();
+            if (minorBattles.Count > 0)
+            {
+                list.AddChild(Ui.SectionHeader(Loc.T("overview.minorBattles", "Minor battles")));
+                var latestBattle = minorBattles[0];
+                string latestLocation = _sim.FleetTheatre?.Map.FindPlace(latestBattle.LocationId)?.Name ?? latestBattle.LocationId;
+                list.AddChild(new MinorBattlePlot(latestBattle, NationName(latestBattle.AttackerId),
+                    NationName(latestBattle.DefenderId), latestLocation) { SizeFlagsHorizontal = SizeFlags.ExpandFill });
+                foreach (var battle in minorBattles.Skip(1))
+                    list.AddChild(Ui.Label(Loc.Format("minorBattle.recentRow",
+                        "Turn {0}: {1} vs {2} at {3} - {4}, losses {5}/{6}", battle.StartedTurn,
+                        NationName(battle.AttackerId), NationName(battle.DefenderId), battle.LocationId,
+                        MinorBattlePlotGeometry.LocalizedOutcome(battle.Result), battle.AttackerLosses,
+                        battle.DefenderLosses), 11, UiTheme.TextSecondary));
+            }
             var aiFronts = _sim.Nations.Where(n => !n.IsHuman && n.IsMajorPower && !n.IsDisabled)
                 .SelectMany(n => _sim.AiFrontPlans(n).Select(p => (Nation: n, Plan: p)))
                 .OrderByDescending(x => x.Plan.IsInvasion).ThenByDescending(x => x.Plan.Deficit)

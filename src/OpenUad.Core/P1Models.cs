@@ -90,6 +90,27 @@ public sealed class SubmarineBattleState
     public int DepthChargesMissed { get; set; }
 }
 
+/// <summary>A resolved abstract minor-nation surface action with forces, losses, log and outcome.</summary>
+public sealed class MinorBattleState
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string AttackerId { get; set; } = "";
+    public string DefenderId { get; set; } = "";
+    public string LocationId { get; set; } = "";
+    public int StartedTurn { get; set; }
+    public bool MinorVsMinor { get; set; }
+    public float AttackerPower { get; set; }
+    public float DefenderPower { get; set; }
+    public int AttackerShipsBefore { get; set; }
+    public int DefenderShipsBefore { get; set; }
+    public int AttackerLosses { get; set; }
+    public int DefenderLosses { get; set; }
+    public float DefenderShipDamage { get; set; }
+    public string? DamagedShipName { get; set; }
+    public string Result { get; set; } = "";
+    public List<string> Log { get; set; } = new();
+}
+
 public enum SubmarineBattleAction { Attack = 0, Evade = 1, Withdraw = 2 }
 
 /// <summary>A minefield laid either by ships or submarines at a map location.</summary>

@@ -475,6 +475,19 @@ public static class Loc
         ["submarines.plot.posture"] = new() { ["de"] = "Haltung: {0}  Kriegswertung {1}", ["fr"] = "Posture : {0}  Score de guerre {1}", ["es"] = "Postura: {0}  Puntuación de guerra {1}" },
         ["submarines.plot.resultSummary"] = new() { ["de"] = "{0} Transporter versenkt, {1} Kriegswertung", ["fr"] = "{0} transport(s) coulé(s), {1} score de guerre", ["es"] = "{0} transporte(s) hundido(s), {1} puntuación de guerra" },
         ["submarines.plot.depth"] = new() { ["de"] = "{0} m", ["fr"] = "{0} m", ["es"] = "{0} m" },
+        ["overview.minorBattles"] = new() { ["de"] = "Gefechte kleiner Nationen", ["fr"] = "Batailles mineures", ["es"] = "Batallas menores" },
+        ["minorBattle.title"] = new() { ["de"] = "Seekampf kleiner Nationen", ["fr"] = "Action navale mineure", ["es"] = "Acción naval menor" },
+        ["minorBattle.turnLocation"] = new() { ["de"] = "Runde {0} bei {1}", ["fr"] = "Tour {0} à {1}", ["es"] = "Turno {0} en {1}" },
+        ["minorBattle.power"] = new() { ["de"] = "{0} Stärke gegen {1} Stärke", ["fr"] = "{0} puissance contre {1} puissance", ["es"] = "{0} poder contra {1} poder" },
+        ["minorBattle.losses"] = new() { ["de"] = "Verluste {0} / {1}", ["fr"] = "Pertes {0} / {1}", ["es"] = "Pérdidas {0} / {1}" },
+        ["minorBattle.damaged"] = new() { ["de"] = "Beschädigtes Schiff: {0} (-{1} Zustand)", ["fr"] = "Navire endommagé : {0} (-{1} état)", ["es"] = "Buque dañado: {0} (-{1} estado)" },
+        ["minorBattle.noDamage"] = new() { ["de"] = "Kein verteidigendes Schiff beschädigt.", ["fr"] = "Aucun navire défenseur endommagé.", ["es"] = "Ningún buque defensor dañado." },
+        ["minorBattle.resultAttacker"] = new() { ["de"] = "Sieg des Angreifers", ["fr"] = "Victoire de l'attaquant", ["es"] = "Victoria del atacante" },
+        ["minorBattle.resultDefender"] = new() { ["de"] = "Sieg des Verteidigers", ["fr"] = "Victoire du défenseur", ["es"] = "Victoria del defensor" },
+        ["minorBattle.resultStalemate"] = new() { ["de"] = "Patt", ["fr"] = "Égalité", ["es"] = "Empate" },
+        ["minorBattle.resultRepelled"] = new() { ["de"] = "Überfall abgewehrt", ["fr"] = "Raid repoussé", ["es"] = "Incursión rechazada" },
+        ["minorBattle.recentRow"] = new() { ["de"] = "Runde {0}: {1} gegen {2} bei {3} - {4}, Verluste {5}/{6}", ["fr"] = "Tour {0} : {1} contre {2} à {3} - {4}, pertes {5}/{6}", ["es"] = "Turno {0}: {1} contra {2} en {3} - {4}, pérdidas {5}/{6}" },
+        ["minorBattle.sidePower"] = new() { ["de"] = "{0} Stärke", ["fr"] = "{0} puissance", ["es"] = "{0} poder" },
     };
 
     public static string T(string key, string fallback)

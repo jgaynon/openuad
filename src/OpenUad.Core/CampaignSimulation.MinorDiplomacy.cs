@@ -378,19 +378,42 @@ public sealed partial class CampaignSimulation
                 float damageChance = Math.Clamp(ratio * 0.25f, 0.02f, 0.30f);
                 var targetNames = targetForces.SelectMany(t => t.ShipNames).ToHashSet(StringComparer.Ordinal);
                 string? damagedShip = null;
+                float damageApplied = 0f;
                 for (int i = 0; i < targetNation.Fleet.Count; i++)
                 {
                     var ship = targetNation.Fleet[i];
                     if (!targetNames.Contains(ship.Name) || !IsDeployable(ship)) continue;
                     if (random.NextFloat() >= Math.Clamp(0.5f + ratio, 0.5f, 1f)) continue;
-                    targetNation.Fleet[i] = ship with { Condition = Math.Clamp(ship.Condition - damageChance, 0.05f, 1f) };
+                    float newCondition = Math.Clamp(ship.Condition - damageChance, 0.05f, 1f);
+                    damageApplied = MathF.Max(0f, ship.Condition - newCondition);
+                    targetNation.Fleet[i] = ship with { Condition = newCondition };
                     damagedShip = ship.Name;
                     break;
                 }
+                int attackerShipsBefore = minor.Ships;
+                int defenderShipsBefore = targetNation.Fleet.Count(ship => !ship.IsSunk);
                 ApplyMinorBattleResult(minor.Id, losses);
                 anyCasualty = true;
                 string resultText = losses > 0 ? $"{losses} ship(s) lost" : "no ships lost";
                 if (damagedShip is not null) resultText += $", {damagedShip} damaged";
+                string outcome = MinorBattleOutcome(minor.FleetPower, enemyPower, losses, damagedShip is null ? 0 : 1, false);
+                RecordMinorBattle(new MinorBattleState
+                {
+                    AttackerId = minor.Id, DefenderId = targetNation.Id, LocationId = location,
+                    StartedTurn = Math.Max(0, CurrentTurn), MinorVsMinor = false,
+                    AttackerPower = minor.FleetPower, DefenderPower = enemyPower,
+                    AttackerShipsBefore = attackerShipsBefore, DefenderShipsBefore = defenderShipsBefore,
+                    AttackerLosses = losses, DefenderLosses = 0,
+                    DefenderShipDamage = damageApplied, DamagedShipName = damagedShip, Result = outcome,
+                    Log =
+                    {
+                        $"Contact at {location}: {minor.DisplayName} ({minor.FleetPower:F0} power) vs {targetNation.DisplayName} ({enemyPower:F0} power).",
+                        damagedShip is null
+                            ? $"{minor.DisplayName} lost {losses} ship(s); no defending ship was damaged."
+                            : $"{minor.DisplayName} lost {losses} ship(s); {targetNation.DisplayName} ship {damagedShip} damaged (-{damageApplied:P0} condition).",
+                        $"Outcome: {outcome}.",
+                    },
+                });
                 Report("Battle", $"{minor.DisplayName} squadron fought {targetNation.DisplayName} at {location}: {resultText}.");
             }
             else if (MinorNationById(targetId) is { IsDissolved: false } targetMinor)
@@ -408,15 +431,51 @@ public sealed partial class CampaignSimulation
                 float aRatio = total > 0f ? aPower / total : 0.5f;
                 int aLosses = Math.Min(minor.Ships, (int)((1f - aRatio) * 2.5f + random.NextFloat()));
                 int bLosses = Math.Min(currentTarget.Ships, (int)(aRatio * 2.5f + random.NextFloat()));
+                int aShipsBefore = minor.Ships, bShipsBefore = currentTarget.Ships;
                 ApplyMinorBattleResult(minor.Id, aLosses);
                 ApplyMinorBattleResult(targetId, bLosses);
                 anyCasualty = true;
+                string outcome = MinorBattleOutcome(aPower, bPower, aLosses, bLosses, true);
+                RecordMinorBattle(new MinorBattleState
+                {
+                    AttackerId = minor.Id, DefenderId = targetId, LocationId = location,
+                    StartedTurn = Math.Max(0, CurrentTurn), MinorVsMinor = true,
+                    AttackerPower = aPower, DefenderPower = bPower,
+                    AttackerShipsBefore = aShipsBefore, DefenderShipsBefore = bShipsBefore,
+                    AttackerLosses = aLosses, DefenderLosses = bLosses, Result = outcome,
+                    Log =
+                    {
+                        $"Contact at {location}: {minor.DisplayName} ({aPower:F0} power) vs {currentTarget.DisplayName} ({bPower:F0} power).",
+                        $"Surface exchange: {minor.DisplayName} lost {aLosses} ship(s), {currentTarget.DisplayName} lost {bLosses} ship(s).",
+                        $"Outcome: {outcome}.",
+                    },
+                });
                 Report("Battle", $"{minor.DisplayName} and {currentTarget.DisplayName} squadrons fought at {location}: " +
                     $"{aLosses} and {bLosses} ship(s) lost.");
             }
         }
         if (anyCasualty) EnsureMinorTaskForces();
     }
+
+    private static string MinorBattleOutcome(float attackerPower, float defenderPower, int attackerLosses,
+        int defenderLosses, bool minorVsMinor)
+    {
+        if (minorVsMinor)
+            return attackerLosses < defenderLosses ? "Attacker victory"
+                : attackerLosses > defenderLosses ? "Defender victory" : "Stalemate";
+        if (attackerLosses == 0 && defenderLosses == 0) return "Raid repelled";
+        float total = attackerPower + defenderPower;
+        float ratio = total > 0f ? attackerPower / total : 0.5f;
+        return ratio >= 0.5f ? "Attacker victory" : "Defender victory";
+    }
+
+    private void RecordMinorBattle(MinorBattleState battle)
+    {
+        MinorBattles.Add(battle);
+        if (MinorBattles.Count > MaxMinorBattles) MinorBattles.RemoveRange(0, MinorBattles.Count - MaxMinorBattles);
+    }
+
+    private const int MaxMinorBattles = 200;
 
     private void ApplyMinorBattleResult(string minorId, int losses)
     {

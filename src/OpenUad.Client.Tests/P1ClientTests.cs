@@ -280,6 +280,40 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void MinorBattlePlotGeometryBalancesForcesAndOutcomes()
+    {
+        Check.That(Math.Abs(MinorBattlePlotGeometry.PowerShare(1600f, 1600f) - 0.5f) < 0.001f &&
+            Math.Abs(MinorBattlePlotGeometry.PowerShare(1200f, 400f) - 0.75f) < 0.001f &&
+            Math.Abs(MinorBattlePlotGeometry.PowerShare(0f, 0f) - 0.5f) < 0.001f,
+            "minor battle power share balances forces and handles zero totals");
+        var slots = MinorBattlePlotGeometry.ShipSlots(5, 10f, 20f, 20f);
+        Check.That(slots.Count == 5 && slots[0] == new Vector2(10f, 20f) && slots[4] == new Vector2(90f, 20f) &&
+            MinorBattlePlotGeometry.ShipSlots(9, 0f, 0f, 10f, max: 3).Count == 3,
+            "minor battle ship slots lay out deterministically with a visibility cap");
+        Check.That(Math.Abs(MinorBattlePlotGeometry.LossRatio(4, 1) - 0.25f) < 0.001f &&
+            MinorBattlePlotGeometry.LossRatio(0, 2) == 0f && MinorBattlePlotGeometry.LossRatio(2, 5) == 1f,
+            "loss ratio clamps to 0..1 and handles empty squadrons");
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "en";
+            Check.That(MinorBattlePlotGeometry.LocalizedOutcome("Raid repelled") == "Raid repelled" &&
+                MinorBattlePlotGeometry.OutcomeColor("Attacker victory") != MinorBattlePlotGeometry.OutcomeColor("Defender victory"),
+                "English outcomes and distinct outcome colours are defined");
+            Loc.Language = "de";
+            Check.That(MinorBattlePlotGeometry.LocalizedOutcome("Attacker victory") != "Attacker victory" &&
+                MinorBattlePlotGeometry.LocalizedOutcome("Defender victory") != "Defender victory" &&
+                MinorBattlePlotGeometry.LocalizedOutcome("Stalemate") != "Stalemate" &&
+                MinorBattlePlotGeometry.LocalizedOutcome("Raid repelled") != "Raid repelled",
+                "minor battle outcomes localize through the Loc catalog");
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");

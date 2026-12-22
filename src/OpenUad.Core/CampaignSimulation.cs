@@ -73,6 +73,8 @@ public sealed partial class CampaignSimulation
     public List<MinorAllianceState> MinorAlliances { get; } = new();
     /// <summary>Defensive pacts between simulated minor nations.</summary>
     public List<MinorPactState> MinorPacts { get; } = new();
+    /// <summary>Recent resolved minor-nation surface actions (abstract tactical records).</summary>
+    public List<MinorBattleState> MinorBattles { get; } = new();
     /// <summary>Calls to arms waiting for the player's answer.</summary>
     public List<AllianceCallToArms> CallToArms { get; } = new();
     /// <summary>Active naval invasions and conquest events.</summary>

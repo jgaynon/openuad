@@ -55,6 +55,7 @@ internal static class P1Tests
         yield return ("Land battles model entrenchment, supply, deterministic monthly rolls, casualties and stalled offensives", RicherLandBattleResolution);
         yield return ("Minor non-aggression and trade treaty tiers block war, add trade income and persist in saves", MinorNonAggressionAndTradeTreaties);
         yield return ("AI design library refreshes plans by year and retires oldest plans as obsolete", AiDesignLibraryRefreshAndObsoleteManagement);
+        yield return ("Minor surface battles record tactical state, losses, logs and persist through saves", MinorTacticalBattleRecordsAndPersistence);
     }
 
     private static void Assert(bool cond, string msg)
@@ -771,6 +772,124 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MinorTacticalBattleRecordsAndPersistence()
+    {
+        var p = Params(("minor_diplomacy_event_chance", "0"), ("minor_pact_chance", "0"),
+            ("minor_non_aggression_chance", "0"), ("minor_trade_agreement_chance", "0"),
+            ("minor_peace_chance", "0"), ("minor_invasion_chance", "0"), ("minor_war_min_months", "99"),
+            ("minor_nation_income_growth", "0"), ("minor_nation_research_rate", "0"),
+            ("minor_nation_fleet_build_months", "999"), ("minor_nation_max_ships", "8"));
+        CampaignSimulation MakeTheatreSim(bool playerAtSea = false)
+        {
+            var sim = Sim(p);
+            var places = new List<CampaignPlace>();
+            var stations = new List<FleetStation>();
+            int index = 0;
+            foreach (var nation in sim.Nations)
+            {
+                string home = $"home-{nation.Id}";
+                places.Add(new CampaignPlace(home, $"{nation.DisplayName} port", CampaignPlaceKind.Port, index++ * 3, 50, nation.Id));
+                bool atSea = playerAtSea && nation.Id == "a";
+                stations.Add(new FleetStation(nation.Id, $"{nation.DisplayName} port",
+                    atSea ? FleetPosition.PatrolArea : FleetPosition.HomePort)
+                {
+                    HomePortId = home, PatrolAreaId = "sea", LocationId = atSea ? "sea" : home,
+                });
+            }
+            places.Add(new CampaignPlace("home-m1", "Minor One port", CampaignPlaceKind.Port, 10, 50, "m1"));
+            places.Add(new CampaignPlace("home-m2", "Minor Two port", CampaignPlaceKind.Port, 13, 50, "m2"));
+            places.Add(new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 20, 55));
+            var passages = sim.Nations.Select(n => new SeaPassage($"home-{n.Id}", "sea", 1))
+                .Append(new SeaPassage("home-m1", "sea", 1)).Append(new SeaPassage("home-m2", "sea", 1)).ToArray();
+            sim.ConfigureFleetTheatre(new CampaignMap(places, passages), stations);
+            return sim;
+        }
+
+        var sim = MakeTheatreSim();
+        sim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 2, Ships = 4, FleetPower = 1600, RivalId = "m2", Tension = 100f,
+            WarTargetId = "m2", WarStartTurn = 0,
+        });
+        sim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, true)
+        {
+            ProvinceCount = 2, Ships = 4, FleetPower = 1600, RivalId = "m1", Tension = 100f,
+            WarTargetId = "m1", WarStartTurn = 0,
+        });
+        sim.NextTurn();
+        sim.EnsureTaskForces();
+        foreach (string id in new[] { "m1", "m2" })
+        {
+            var force = sim.TaskForces.First(t => t.NationId == id);
+            force.LocationId = "sea";
+            force.PatrolAreaId = "sea";
+            force.Route.Clear();
+            force.InTransit = false;
+        }
+        sim.NextTurn();
+        var battle = sim.MinorBattles.LastOrDefault(b => b.MinorVsMinor);
+        Assert(battle is not null && battle.LocationId == "sea" &&
+            battle.AttackerId is "m1" or "m2" && battle.DefenderId is "m1" or "m2" &&
+            battle.AttackerId != battle.DefenderId, "minor-vs-minor battle records both sides and the sea area");
+        Assert(battle!.AttackerPower > 0f && battle.DefenderPower > 0f &&
+            battle.AttackerShipsBefore > 0 && battle.DefenderShipsBefore > 0 &&
+            battle.AttackerLosses >= 0 && battle.DefenderLosses >= 0 &&
+            battle.Result is "Attacker victory" or "Defender victory" or "Stalemate",
+            "minor battle record captures forces, ships before, losses and outcome");
+        Assert(battle.Log.Count >= 3 && battle.Log[0].Contains("Contact at sea") &&
+            battle.Log.Any(line => line.Contains("lost")) && battle.Log.Any(line => line.Contains("Outcome:")),
+            "minor battle record keeps a detailed contact/exchange/outcome log");
+        string folder = Path.Combine(Path.GetTempPath(), $"openuad-minor-battles-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string path = Path.Combine(folder, "minor-battles.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            var saved = reloaded.MinorBattles.FirstOrDefault(b => b.Id == battle.Id);
+            Assert(saved is not null && saved.AttackerId == battle.AttackerId && saved.DefenderId == battle.DefenderId &&
+                saved.AttackerLosses == battle.AttackerLosses && saved.DefenderLosses == battle.DefenderLosses &&
+                saved.Result == battle.Result && saved.Log.SequenceEqual(battle.Log),
+                "minor battle tactical records persist through save/load");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        var majorSim = MakeTheatreSim(playerAtSea: true);
+        majorSim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 2, Ships = 3, FleetPower = 1200, RivalId = "a", Tension = 100f,
+            WarTargetId = "a", WarStartTurn = 0,
+        });
+        majorSim.Nations[0].Fleet.Add(Ship("Player flagship", 30_000f));
+        majorSim.NextTurn();
+        majorSim.EnsureTaskForces();
+        var minorForce = majorSim.TaskForces.First(t => t.NationId == "m1");
+        minorForce.LocationId = "sea";
+        minorForce.PatrolAreaId = "sea";
+        minorForce.Route.Clear();
+        minorForce.InTransit = false;
+        var playerForce = majorSim.TaskForces.First(t => t.NationId == "a");
+        playerForce.LocationId = "sea";
+        playerForce.PatrolAreaId = "sea";
+        playerForce.Route.Clear();
+        playerForce.InTransit = false;
+        majorSim.NextTurn();
+        var majorBattle = majorSim.MinorBattles.LastOrDefault(b => !b.MinorVsMinor && b.DefenderId == "a");
+        Assert(majorBattle is not null && majorBattle.LocationId == "sea" &&
+            majorBattle.DefenderPower > 0f && majorBattle.DefenderShipsBefore > 0 &&
+            majorBattle.Log.Count >= 3 &&
+            (majorBattle.DamagedShipName is not null || majorBattle.Log.Any(line => line.Contains("no defending ship"))),
+            $"minor-vs-major battle record captures defender power, ship damage and log " +
+            $"(battles={majorSim.MinorBattles.Count}, " +
+            $"battle={(majorBattle is null ? "null" : $"{majorBattle.LocationId}/{majorBattle.DefenderPower}/{majorBattle.DefenderShipsBefore}/{majorBattle.Log.Count}")}, " +
+            $"minorForce={minorForce.LocationId}/{minorForce.InTransit}/{minorForce.Route.Count}, " +
+            $"playerForce={playerForce.LocationId}/{playerForce.InTransit}/{playerForce.Route.Count}, " +
+            $"target={majorSim.MinorNationById("m1")?.WarTargetId})");
     }
 
     private static void AiDesignLibraryRefreshAndObsoleteManagement()
