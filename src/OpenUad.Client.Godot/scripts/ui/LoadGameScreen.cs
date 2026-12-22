@@ -37,7 +37,7 @@ public partial class LoadGameScreen : Control
         column.AddThemeConstantOverride("separation", UiTheme.SpacingLarge);
         center.AddChild(column);
 
-        var title = Ui.Label("Load Game", UiTheme.FontSizeTitle);
+        var title = Ui.Label(Loc.T("menu.load", "Load Game"), UiTheme.FontSizeTitle);
         title.HorizontalAlignment = HorizontalAlignment.Center;
         column.AddChild(title);
 
@@ -59,10 +59,10 @@ public partial class LoadGameScreen : Control
         var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         row.AddThemeConstantOverride("separation", UiTheme.SpacingLarge);
         var browse = Ui.SecondaryButton("Browse for a save…");
-        browse.TooltipText = "Open a .openuad save or a vanilla .bin save kept elsewhere.";
+        browse.TooltipText = Loc.T("load.browseTip", "Open a .openuad save or a vanilla .bin save kept elsewhere.");
         browse.Pressed += () => { UiSfx.Click(this); BrowsePressed?.Invoke(); };
         row.AddChild(browse);
-        var back = Ui.SecondaryButton("Back");
+        var back = Ui.SecondaryButton(Loc.T("options.back", "Back"));
         back.Pressed += () => { UiSfx.Click(this); BackPressed?.Invoke(); };
         row.AddChild(back);
         column.AddChild(row);
@@ -90,7 +90,7 @@ public partial class LoadGameScreen : Control
 
         if (infos.Count == 0)
         {
-            var empty = Ui.Label("No saved campaigns yet. Start a new campaign and save it.", 0, UiTheme.TextSecondary);
+            var empty = Ui.Label(Loc.T("shell.noSaved", "No saved campaigns yet. Start a new campaign and save it."), 0, UiTheme.TextSecondary);
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             empty.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             _list.AddChild(empty);

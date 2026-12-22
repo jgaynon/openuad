@@ -14,11 +14,11 @@ public partial class FeedbackDialog : ConfirmationDialog
 
     public FeedbackDialog(string? campaign = null)
     {
-        Title = "Send feedback";
-        OkButtonText = "Save feedback";
+        Title = Loc.T("feedback.title", "Send feedback");
+        OkButtonText = Loc.T("feedback.save", "Save feedback");
         var body = new VBoxContainer { CustomMinimumSize = new Vector2(520, 0) };
         body.AddThemeConstantOverride("separation", UiTheme.Spacing);
-        var intro = Ui.Label("Describe what happened, what you expected\nand how to reproduce it.", 0, UiTheme.TextSecondary);
+        var intro = Ui.Label(Loc.T("feedback.intro", "Describe what happened, what you expected\nand how to reproduce it."), 0, UiTheme.TextSecondary);
         body.AddChild(intro);
         _message = new TextEdit
         {
@@ -28,8 +28,8 @@ public partial class FeedbackDialog : ConfirmationDialog
             WrapMode = TextEdit.LineWrappingMode.Boundary,
         };
         body.AddChild(_message);
-        body.AddChild(Ui.Label("Contact (optional)", 0, UiTheme.TextSecondary));
-        _contact = new LineEdit { PlaceholderText = "Email, forum or Discord name" };
+        body.AddChild(Ui.Label(Loc.T("feedback.contact", "Contact (optional)"), 0, UiTheme.TextSecondary));
+        _contact = new LineEdit { PlaceholderText = Loc.T("feedback.contactPlaceholder", "Email, forum or Discord name") };
         body.AddChild(_contact);
         var note = Ui.Label(
             (campaign is null ? "" : $"Context: {campaign}\n") +

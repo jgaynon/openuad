@@ -66,10 +66,10 @@ public partial class MainShell
         if (_demoCampaign || _gameData is null) return;
         var nations = CampaignFactory.PlayableNations(_gameData);
         if (nations.Count == 0) return;
-        var button = _newCampaignButton = new Button { Text = "New campaign" };
+        var button = _newCampaignButton = new Button { Text = Loc.T("top.newCampaign", "New campaign") };
         row.AddChild(button);
 
-        var dialog = _newCampaignDialog = new ConfirmationDialog { Title = "New campaign", OkButtonText = "Start" };
+        var dialog = _newCampaignDialog = new ConfirmationDialog { Title = Loc.T("newcampaign.title", "New campaign"), OkButtonText = Loc.T("newcampaign.start", "Start") };
         var grid = new GridContainer { Columns = 2 };
         grid.AddThemeConstantOverride("h_separation", 12);
         grid.AddThemeConstantOverride("v_separation", 6);
@@ -84,31 +84,31 @@ public partial class MainShell
             return picker;
         }
         // Show the active data source on this screen too, not only behind the dialog on the main menu.
-        grid.AddChild(new Label { Text = "Data source" });
+        grid.AddChild(new Label { Text = Loc.T("newcampaign.dataSource", "Data source") });
         grid.AddChild(Ui.Label(_dataSourceLabel, 0, UiTheme.TextSecondary));
         var years = CampaignFactory.StartYears;
-        var year = Picker("Start year", years.Select(y => y.ToString()), years.ToList().IndexOf(_sim.StartYear));
+        var year = Picker(Loc.T("newcampaign.startYear", "Start year"), years.Select(y => y.ToString()), years.ToList().IndexOf(_sim.StartYear));
         string current = _sim.Nations.FirstOrDefault(n => n.IsHuman)?.Id ?? "britain";
-        var nation = Picker("Nation", nations.Select(n => n.Name), nations.Select(n => n.Id).ToList().IndexOf(current));
+        var nation = Picker(Loc.T("newcampaign.nation", "Nation"), nations.Select(n => n.Name), nations.Select(n => n.Id).ToList().IndexOf(current));
         var difficulties = Enum.GetValues<CampaignDifficulty>();
-        var difficulty = Picker("Difficulty", difficulties.Select(d => d.ToString()), Array.IndexOf(difficulties, _sim.Difficulty));
+        var difficulty = Picker(Loc.T("newcampaign.difficulty", "Difficulty"), difficulties.Select(d => d.ToString()), Array.IndexOf(difficulties, _sim.Difficulty));
         var prepYears = new[] { 0, 2, 5, 8 };
-        var prepPicker = Picker("Preparation years", prepYears.Select(y => y == 0 ? "0 (none)" : $"{y} years"), 2);
-        grid.AddChild(new Label { Text = "Historical AI" });
+        var prepPicker = Picker(Loc.T("newcampaign.prepYears", "Preparation years"), prepYears.Select(y => y == 0 ? Loc.T("newcampaign.yearsNone", "0 (none)") : Loc.Format("newcampaign.years", $"{y} years", y)), 2);
+        grid.AddChild(new Label { Text = Loc.T("newcampaign.historical", "Historical AI") });
         var historical = new CheckBox { ButtonPressed = _sim.Ruleset.HistoricalAi,
-            TooltipText = "On: computer nations take their historical personalities. Off: each takes a random one." };
+            TooltipText = Loc.T("newcampaign.historicalTip", "On: computer nations take their historical personalities. Off: each takes a random one.") };
         grid.AddChild(historical);
-        grid.AddChild(new Label { Text = "Shared designs" });
+        grid.AddChild(new Label { Text = Loc.T("newcampaign.shared", "Shared designs") });
         var shared = new CheckBox { ButtonPressed = _sim.Ruleset.SharedDesigns,
-            TooltipText = "Import designs from the local shared design pool into the new campaign's Designs list." };
+            TooltipText = Loc.T("newcampaign.sharedTip", "Import designs from the local shared design pool into the new campaign's Designs list.") };
         grid.AddChild(shared);
-        grid.AddChild(new Label { Text = "Saved designs" });
+        grid.AddChild(new Label { Text = Loc.T("newcampaign.saved", "Saved designs") });
         var saved = new CheckBox { ButtonPressed = _sim.Ruleset.SavedDesigns,
-            TooltipText = "Import designs from the local saved-design library (user://saved-designs.json) into this campaign." };
+            TooltipText = Loc.T("newcampaign.savedTip", "Import designs from the local saved-design library (user://saved-designs.json) into this campaign.") };
         grid.AddChild(saved);
-        grid.AddChild(new Label { Text = "Create own fleet" });
+        grid.AddChild(new Label { Text = Loc.T("newcampaign.ownFleet", "Create own fleet") });
         var ownFleet = new CheckBox { ButtonPressed = false,
-            TooltipText = "Open a starting-fleet setup stage after creating the campaign to choose your own ships." };
+            TooltipText = Loc.T("newcampaign.ownFleetTip", "Open a starting-fleet setup stage after creating the campaign to choose your own ships.") };
         grid.AddChild(ownFleet);
         AddChild(dialog);
         button.Pressed += OpenNewCampaignDialog;
@@ -126,8 +126,8 @@ public partial class MainShell
             // Without the game's data files there is no year/nation list to choose from; explain instead of doing nothing.
             var notice = new AcceptDialog
             {
-                Title = "New campaign",
-                DialogText = "Starting a new campaign needs the game's data files (a local Steam install of Ultimate Admiral: Dreadnoughts).",
+                Title = Loc.T("newcampaign.title", "New campaign"),
+                DialogText = Loc.T("newcampaign.noData", "Starting a new campaign needs the game's data files (a local Steam install of Ultimate Admiral: Dreadnoughts)."),
             };
             AddChild(notice);
             notice.Confirmed += notice.QueueFree;

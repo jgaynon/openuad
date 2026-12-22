@@ -18,7 +18,7 @@ public partial class MainShell
 
     private void BuildTaskForceManagement(VBoxContainer parent)
     {
-        var (panel, body) = Ui.Panel("Task forces, areas and canals");
+        var (panel, body) = Ui.Panel(Loc.T("taskforces.panel", "Task forces, areas and canals"));
         panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _taskForceBody = body;
         parent.AddChild(panel);
@@ -44,7 +44,7 @@ public partial class MainShell
         var forces = _sim.TaskForcesOf(human.Id).ToList();
         if (forces.Count == 0)
         {
-            box.AddChild(Ui.Label("No task forces yet.", 12, UiTheme.TextSecondary));
+            box.AddChild(Ui.Label(Loc.T("taskforces.noForces", "No task forces yet."), 12, UiTheme.TextSecondary));
             return;
         }
         if (_selectedTaskForceId is null || forces.All(t => t.Id != _selectedTaskForceId))
@@ -93,9 +93,9 @@ public partial class MainShell
                 _selectedTaskForceDestination = dest.GetItemMetadata((int)index).AsString();
                 RefreshTaskForceView();
             };
-            controls.AddChild(new Label { Text = "Destination" });
+            controls.AddChild(new Label { Text = Loc.T("taskforces.destination", "Destination") });
             controls.AddChild(dest);
-            var sail = new Button { Text = "Sail here", Disabled = !boundary };
+            var sail = new Button { Text = Loc.T("taskforces.sailHere", "Sail here"), Disabled = !boundary };
             sail.Pressed += () =>
             {
                 _taskForceMessage = _sim.TryOrderTaskForce(human, selected, _selectedTaskForceDestination!, out string? problem)
@@ -114,7 +114,7 @@ public partial class MainShell
             _taskForceMessage = problem ?? $"{selected.Name} role set to {CampaignSimulation.RoleName((int)index)}.";
             RefreshAllViews();
         };
-        controls.AddChild(new Label { Text = "Role" });
+        controls.AddChild(new Label { Text = Loc.T("taskforces.role", "Role") });
         controls.AddChild(role);
         var priority = new OptionButton { Disabled = !boundary };
         for (int i = 0; i <= 3; i++) priority.AddItem(CampaignSimulation.RepairPriorityName(i));
@@ -125,20 +125,20 @@ public partial class MainShell
             _taskForceMessage = problem ?? $"{selected.Name} repair priority set to {CampaignSimulation.RepairPriorityName((int)index)}.";
             RefreshAllViews();
         };
-        controls.AddChild(new Label { Text = "Repair priority" });
+        controls.AddChild(new Label { Text = Loc.T("taskforces.repairPriority", "Repair priority") });
         controls.AddChild(priority);
         box.AddChild(controls);
 
         var actionRow = new HBoxContainer();
         actionRow.AddThemeConstantOverride("separation", 6);
-        var back = new Button { Text = "Return to port", Disabled = !boundary || selected.Route.Count == 0 && selected.LocationId == selected.HomePortId };
+        var back = new Button { Text = Loc.T("map.returnPort", "Return to port"), Disabled = !boundary || selected.Route.Count == 0 && selected.LocationId == selected.HomePortId };
         back.Pressed += () =>
         {
             _taskForceMessage = _sim.TryOrderTaskForceReturn(human, selected, out string? problem)
                 ? $"{selected.Name} returns to port." : problem ?? "Cannot return.";
             RefreshAllViews();
         };
-        var cancel = new Button { Text = "Cancel order", Disabled = !boundary || selected.Route.Count == 0 };
+        var cancel = new Button { Text = Loc.T("map.cancelOrder", "Cancel order"), Disabled = !boundary || selected.Route.Count == 0 };
         cancel.Pressed += () =>
         {
             _sim.TryCancelTaskForceOrder(human, selected, out string? problem);
@@ -170,7 +170,7 @@ public partial class MainShell
             box.AddChild(shipPicker);
             var splitRow = new HBoxContainer();
             splitRow.AddThemeConstantOverride("separation", 6);
-            var split = new Button { Text = "Split off into new task force", Disabled = !boundary || ships.Count < 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            var split = new Button { Text = Loc.T("taskforces.splitNew", "Split off into new task force"), Disabled = !boundary || ships.Count < 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
             split.Pressed += () =>
             {
                 if (_sim.TrySplitTaskForce(human, selected, new[] { _selectedTaskForceShip! }, null, out var created, out string? problem))
@@ -200,7 +200,7 @@ public partial class MainShell
                     RefreshTaskForceView();
                 };
                 splitRow.AddChild(targetPicker);
-                var move = new Button { Text = "Move ship / merge", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                var move = new Button { Text = Loc.T("taskforces.moveShip", "Move ship / merge"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
                 move.Pressed += () =>
                 {
                     var target = _sim.TaskForce(_selectedTaskForceTarget!);
@@ -221,8 +221,8 @@ public partial class MainShell
         if (areas.Count > 0)
         {
             box.AddChild(new HSeparator());
-            box.AddChild(Ui.Label("Areas", 13, UiTheme.TextPrimary));
-            var areaTable = new SimpleTable("Area", "Fleets", "Subs", "Tonnage", "Power", "Minefields");
+            box.AddChild(Ui.Label(Loc.T("taskforces.areas", "Areas"), 13, UiTheme.TextPrimary));
+            var areaTable = new SimpleTable(Loc.T("taskforces.area", "Area"), Loc.T("taskforces.fleets", "Fleets"), Loc.T("taskforces.subs", "Subs"), Loc.T("taskforces.tonnage", "Tonnage"), Loc.T("taskforces.power", "Power"), Loc.T("taskforces.minefields", "Minefields"));
             foreach (var area in areas)
             {
                 string fleets = string.Join(", ", area.TaskForces.Select(t => t.Name));
@@ -235,7 +235,7 @@ public partial class MainShell
         }
         if (_sim.Minefields.Count > 0)
         {
-            box.AddChild(Ui.Label("Minefields: " + string.Join("; ", _sim.Minefields.Where(m => m.Active).Select(m =>
+            box.AddChild(Ui.Label(Loc.T("taskforces.minefields", "Minefields") + ": " + string.Join("; ", _sim.Minefields.Where(m => m.Active).Select(m =>
                 $"{placeName(m.LocationId)} - {_sim.Nation(m.OwnerId)?.DisplayName ?? m.OwnerId} {m.Strength:F0}" +
                 $"{(m.SubmarineLaid ? " (submarine)" : "")}{(m.Polygon.Count >= 3 ? $" (polygon {m.Polygon.Count} pts)" : "")}")),
                 11, UiTheme.TextSecondary));
@@ -243,8 +243,8 @@ public partial class MainShell
         if (_sim.Canals.Count > 0)
         {
             box.AddChild(new HSeparator());
-            box.AddChild(Ui.Label("Canals and straits", 13, UiTheme.TextPrimary));
-            var canalTable = new SimpleTable("Waterway", "Province", "Opens", "Status");
+            box.AddChild(Ui.Label(Loc.T("taskforces.canalHeader", "Canals and straits"), 13, UiTheme.TextPrimary));
+            var canalTable = new SimpleTable(Loc.T("taskforces.waterway", "Waterway"), Loc.T("taskforces.province", "Province"), Loc.T("taskforces.opens", "Opens"), Loc.T("taskforces.status", "Status"));
             foreach (var canal in _sim.Canals)
             {
                 string status = canal.Open ? (_sim.IsCanalPassable(canal, human.Id) ? "open" : "closed to you") :
@@ -257,7 +257,7 @@ public partial class MainShell
 
     private void BuildBlockadeManagement(VBoxContainer parent)
     {
-        var (panel, body) = Ui.Panel("Blockades");
+        var (panel, body) = Ui.Panel(Loc.T("taskforces.blockades", "Blockades"));
         panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _blockadeBody = body;
         parent.AddChild(panel);
@@ -272,11 +272,10 @@ public partial class MainShell
         if (human is null) return;
         if (_sim.Blockades.Count == 0)
         {
-            _blockadeBody.AddChild(Ui.Label("No blockades are in force. Blockades need naval control of the enemy coast " +
-                "(or task forces at sea against a weaker navy) during a war.", 12, UiTheme.TextSecondary));
+            _blockadeBody.AddChild(Ui.Label(Loc.T("taskforces.noBlockades", "No blockades are in force. Blockades need naval control of the enemy coast (or task forces at sea against a weaker navy) during a war."), 12, UiTheme.TextSecondary));
             return;
         }
-        var table = new SimpleTable("Blockader", "Blocked", "State", "Influence", "Power");
+        var table = new SimpleTable(Loc.T("taskforces.blockader", "Blockader"), Loc.T("taskforces.blocked", "Blocked"), Loc.T("taskforces.state", "State"), Loc.T("taskforces.influence", "Influence"), Loc.T("taskforces.power", "Power"));
         foreach (var blockade in _sim.Blockades.OrderByDescending(b => b.Active).ThenByDescending(b => b.Influence))
         {
             string state = blockade.Active ? "active" : blockade.Ending ? $"lifting ({blockade.EndingTurnsLeft} mo)" : "ended";

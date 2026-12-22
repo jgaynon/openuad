@@ -156,66 +156,66 @@ public partial class MainShell
         _importedPanel = new VBoxContainer { Visible = false };
         _importedPanel.AddThemeConstantOverride("separation", 8);
         controls.AddChild(_importedPanel);
-        _importedTfPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Imported task forces" };
+        _importedTfPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.importedTaskForces", "Imported task forces") };
         _importedTfPicker.ItemSelected += i => SelectImportedTaskForce(_importedTfPicker.GetItemMetadata((int)i).AsString());
         _importedPanel.AddChild(_importedTfPicker);
-        _importedPlacePicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Imported ports and sea areas" };
+        _importedPlacePicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.importedPlaces", "Imported ports and sea areas") };
         _importedPlacePicker.ItemSelected += i => SelectMapPlace(_importedPlacePicker.GetItemMetadata((int)i).AsString());
         _importedPanel.AddChild(_importedPlacePicker);
         _importedDetails = ChartLabel(_importedPanel, 14);
         _importedDestPicker = new OptionButton
         {
             FitToLongestItem = false, ClipText = true,
-            TooltipText = "Destination port or sea area for the selected task force",
+            TooltipText = Loc.T("map.destinationTip", "Destination port or sea area for the selected task force"),
         };
         _importedDestPicker.ItemSelected += _ => _importedOrderNote = null;
         _importedPanel.AddChild(_importedDestPicker);
         _importedMoveButton = new Button
         {
-            Text = "Order task force movement",
-            TooltipText = "Sails the selected task force along a charted monthly route to the chosen destination.",
+            Text = Loc.T("map.orderTaskForce", "Order task force movement"),
+            TooltipText = Loc.T("map.orderTaskForceTip", "Sails the selected task force along a charted monthly route to the chosen destination."),
         };
         _importedMoveButton.Pressed += OrderImportedMovement;
         _importedPanel.AddChild(_importedMoveButton);
         _importedPanel.AddChild(new HSeparator());
-        _importedPanel.AddChild(Ui.Label("Task force ships (tick to split or move):", 12, UiTheme.TextSecondary));
+        _importedPanel.AddChild(Ui.Label(Loc.T("map.taskForceShips", "Task force ships (tick to split or move):"), 12, UiTheme.TextSecondary));
         var shipScroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, 82), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
         _importedShipList = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         shipScroll.AddChild(_importedShipList);
         _importedPanel.AddChild(shipScroll);
-        _importedSplitButton = new Button { Text = "Split selected into new task force" };
+        _importedSplitButton = new Button { Text = Loc.T("map.splitSelected", "Split selected into new task force") };
         _importedSplitButton.Pressed += SplitImportedSelection;
         _importedPanel.AddChild(_importedSplitButton);
-        _importedTargetPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Other task force of the same nation" };
+        _importedTargetPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.otherTaskForceTip", "Other task force of the same nation") };
         _importedPanel.AddChild(_importedTargetPicker);
-        _importedMoveShipButton = new Button { Text = "Move selected ships to task force" };
+        _importedMoveShipButton = new Button { Text = Loc.T("map.moveSelected", "Move selected ships to task force") };
         _importedMoveShipButton.Pressed += MoveImportedSelectionToTaskForce;
         _importedPanel.AddChild(_importedMoveShipButton);
-        _importedPortPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Destination port (hot favourite ports are marked with a star)" };
+        _importedPortPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.portTip", "Destination port (hot favourite ports are marked with a star)") };
         _importedPanel.AddChild(_importedPortPicker);
-        _importedMovePortButton = new Button { Text = "Move selected ships to port (tonnage limit)" };
+        _importedMovePortButton = new Button { Text = Loc.T("map.moveToPort", "Move selected ships to port (tonnage limit)") };
         _importedMovePortButton.Pressed += MoveImportedSelectionToPort;
         _importedPanel.AddChild(_importedMovePortButton);
         _importedRolePicker = new OptionButton { FitToLongestItem = false, ClipText = true };
         for (int role = 0; role <= 5; role++) _importedRolePicker.AddItem(CampaignSimulation.RoleName(role));
         _importedPanel.AddChild(_importedRolePicker);
-        _importedRoleButton = new Button { Text = "Set task force role" };
+        _importedRoleButton = new Button { Text = Loc.T("map.setRole", "Set task force role") };
         _importedRoleButton.Pressed += SetImportedSelectionRole;
         _importedPanel.AddChild(_importedRoleButton);
         _importedPriorityPicker = new OptionButton { FitToLongestItem = false, ClipText = true };
         for (int priority = 0; priority <= 3; priority++) _importedPriorityPicker.AddItem(CampaignSimulation.RepairPriorityName(priority));
         _importedPanel.AddChild(_importedPriorityPicker);
-        _importedPriorityButton = new Button { Text = "Set task force repair priority" };
+        _importedPriorityButton = new Button { Text = Loc.T("map.setRepair", "Set task force repair priority") };
         _importedPriorityButton.Pressed += SetImportedSelectionPriority;
         _importedPanel.AddChild(_importedPriorityButton);
-        _importedFavButton = new Button { Text = "Favourite / unfavourite port", Visible = false };
+        _importedFavButton = new Button { Text = Loc.T("map.favPort", "Favourite / unfavourite port"), Visible = false };
         _importedFavButton.Pressed += ToggleImportedPortFavorite;
         _importedPanel.AddChild(_importedFavButton);
         _importedPanel.AddChild(new HSeparator());
-        _importedOpponentPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Opponent nation" };
+        _importedOpponentPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.opponentTip", "Opponent nation") };
         _importedOpponentPicker.ItemSelected += _ => RefreshImportedBattleButton();
         _importedPanel.AddChild(_importedOpponentPicker);
-        _importedCapPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Ships per side" };
+        _importedCapPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.shipsPerSideTip", "Ships per side") };
         _importedCapPicker.AddItem("3 ships per side");
         _importedCapPicker.SetItemMetadata(0, 3);
         _importedCapPicker.AddItem("6 ships per side");
@@ -223,7 +223,7 @@ public partial class MainShell
         _importedCapPicker.AddItem("All sailable ships");
         _importedCapPicker.SetItemMetadata(2, 0);
         _importedPanel.AddChild(_importedCapPicker);
-        _importedBattleButton = new Button { Text = "Launch tactical battle" };
+        _importedBattleButton = new Button { Text = Loc.T("map.launchTactical", "Launch tactical battle") };
         _importedBattleButton.Pressed += LaunchImportedBattle;
         _importedPanel.AddChild(_importedBattleButton);
 
@@ -952,7 +952,7 @@ public partial class MainShell
                     _importedShipList.AddChild(check);
                 }
                 if (selectedForce.VesselIds.Count == 0)
-                    _importedShipList.AddChild(Ui.Label("No ships in this task force.", 11, UiTheme.TextSecondary));
+                    _importedShipList.AddChild(Ui.Label(Loc.T("map.noShipsInTf", "No ships in this task force."), 11, UiTheme.TextSecondary));
             }
         }
         // Other task forces of the same nation as the selected force.

@@ -116,8 +116,21 @@ public class P1ClientTests : TestClass
             "French translates primary UI strings and formats placeholders");
         Loc.Language = "es";
         Check.That(Loc.T("menu.options", "Options") == "Opciones" && Loc.T("missing.key", "Fallback") == "Fallback" &&
-            Loc.T("battle.leave", "Leave battle") == "Salir de la batalla",
-            "Spanish translates known keys and falls back for unknown ones");
+            Loc.T("battle.leave", "Leave battle") == "Salir de la batalla" &&
+            Loc.T("taskforces.panel", "Task forces, areas and canals") == "Fuerzas, \u00e1reas y canales" &&
+            Loc.T("politics.declareWar", "Declare war") == "Declarar guerra",
+            "Spanish translates known primary and secondary keys and falls back for unknown ones");
+        Loc.Language = "de";
+        Check.That(Loc.T("map.orderTaskForce", "Order task force movement") == "Verbandsbewegung befehlen" &&
+            Loc.T("feedback.title", "Send feedback") == "Feedback senden" &&
+            Loc.T("battle.battleStations", "Battle Stations") == "Gefechtsstationen" &&
+            Loc.T("newcampaign.historical", "Historical AI") == "Historische KI",
+            "German translates imported-panel, dialog and battle secondary keys");
+        Loc.Language = "fr";
+        Check.That(Loc.T("politics.proposeAlliance", "Propose alliance") == "Proposer une alliance" &&
+            Loc.T("load.browse", "Browse for a save.") == "Parcourir les sauvegardes." &&
+            Loc.T("fleet.default", "Use default fleet") == "Utiliser la flotte par d\u00e9faut",
+            "French translates secondary UI keys");
         Loc.Language = "en";
     }
 
@@ -174,6 +187,29 @@ public class P1ClientTests : TestClass
         difficulty!.EmitSignal(BaseButton.SignalName.Pressed);
         Check.That(screen.SelectedDifficulty == CampaignDifficulty.Hard &&
             Buttons(screen).Any(b => b.Text == "Difficulty: Hard"), "difficulty cycles to Hard and updates its label");
+    }
+
+    [Test]
+    public void SecondaryUiScreensUseLocalizedLabels()
+    {
+        string previous = Loc.Language;
+        Loc.Language = "de";
+        try
+        {
+            var fleet = new FleetCreationScreen(null!, null!, Array.Empty<OpenUad.Core.ShipDesign.PartSpec>(), "britain", "Britain", 1900);
+            var buttons = Buttons(fleet).ToList();
+            Check.That(buttons.Any(b => b.Text == "Standardflotte verwenden") &&
+                buttons.Any(b => b.Text == "Meine Flotte bauen") &&
+                Descendants(fleet).OfType<Label>().Any(l => l.Text == "Startflotte"),
+                "own-fleet screen uses localized title and action buttons");
+            var feedback = new FeedbackDialog("test campaign");
+            Check.That(feedback.Title == "Feedback senden" && feedback.OkButtonText == "Feedback speichern",
+                "feedback dialog uses localized title and OK button");
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
     }
 
     private static IEnumerable<Button> Buttons(Node root) =>

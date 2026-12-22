@@ -29,16 +29,16 @@ public partial class MainShell
 
         if (_sim.Outcome is { } outcome)
         {
-            var (resultCard, resultBox) = Ui.Panel("Campaign ended");
+            var (resultCard, resultBox) = Ui.Panel(Loc.T("politics.campaignEnded", "Campaign ended"));
             resultBox.AddChild(Ui.Label(outcome.Message, 16, outcome.PlayerWon ? UiTheme.Accent : UiTheme.Danger));
             resultBox.AddChild(Ui.Label($"Turn {outcome.Turn} — {_sim.CurrentDate:MMMM yyyy}", 13, UiTheme.TextSecondary));
-            resultBox.AddChild(Ui.KeyValueRow("Reason", outcome.Reason.ToString()));
-            resultBox.AddChild(Ui.KeyValueRow("Duration", _sim.FormatDuration()));
-            resultBox.AddChild(Ui.KeyValueRow("Cash", $"${Ui.Money(human.Cash)}"));
-            resultBox.AddChild(Ui.KeyValueRow("Reputation", $"{human.Reputation:F1}"));
-            resultBox.AddChild(Ui.KeyValueRow("Ships built", $"{human.ShipsBuilt}"));
-            resultBox.AddChild(Ui.KeyValueRow("Ships lost", $"{human.ShipsLost}"));
-            var menu = new Button { Text = "Return to main menu" };
+            resultBox.AddChild(Ui.KeyValueRow(Loc.T("politics.reason", "Reason"), outcome.Reason.ToString()));
+            resultBox.AddChild(Ui.KeyValueRow(Loc.T("politics.duration", "Duration"), _sim.FormatDuration()));
+            resultBox.AddChild(Ui.KeyValueRow(Loc.T("politics.cash", "Cash"), $"${Ui.Money(human.Cash)}"));
+            resultBox.AddChild(Ui.KeyValueRow(Loc.T("politics.reputation", "Reputation"), $"{human.Reputation:F1}"));
+            resultBox.AddChild(Ui.KeyValueRow(Loc.T("politics.shipsBuilt", "Ships built"), $"{human.ShipsBuilt}"));
+            resultBox.AddChild(Ui.KeyValueRow(Loc.T("politics.shipsLost", "Ships lost"), $"{human.ShipsLost}"));
+            var menu = new Button { Text = Loc.T("politics.returnMenu", "Return to main menu") };
             menu.Pressed += ReturnToMainMenu;
             resultBox.AddChild(menu);
             list.AddChild(resultCard);
@@ -49,19 +49,19 @@ public partial class MainShell
             var ally = _sim.Nation(call.AllyId);
             var enemy = _sim.Nation(call.EnemyId);
             if (ally is null || enemy is null) continue;
-            var (callCard, callBox) = Ui.Panel("Call to arms");
+            var (callCard, callBox) = Ui.Panel(Loc.T("politics.callToArms", "Call to arms"));
             callBox.AddChild(Ui.Label($"Your ally {ally.DisplayName} is at war with {enemy.DisplayName}. Join the war?",
                 13, UiTheme.TextPrimary));
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 6);
-            var join = new Button { Text = "Join war", Disabled = !_sim.IsAtTurnBoundary };
+            var join = new Button { Text = Loc.T("politics.joinWar", "Join war"), Disabled = !_sim.IsAtTurnBoundary };
             join.Pressed += () =>
             {
                 _sim.ResolveCallToArms(call, true, out string message);
                 _diplomacyMessage = message;
                 RefreshAllViews();
             };
-            var decline = new Button { Text = "Decline", Disabled = !_sim.IsAtTurnBoundary };
+            var decline = new Button { Text = Loc.T("politics.decline", "Decline"), Disabled = !_sim.IsAtTurnBoundary };
             decline.Pressed += () =>
             {
                 _sim.ResolveCallToArms(call, false, out string message);
@@ -76,12 +76,12 @@ public partial class MainShell
 
         BuildEventDialog(list);
 
-        var (card, content) = Ui.Panel("Diplomacy");
-        content.AddChild(Ui.KeyValueRow("Reputation", $"{human.Reputation:F1}"));
-        content.AddChild(Ui.KeyValueRow("Government", GovernmentName(human.Government)));
-        content.AddChild(Ui.KeyValueRow("Governing party", PartyName(human.MainParty)));
+        var (card, content) = Ui.Panel(Loc.T("politics.diplomacy", "Diplomacy"));
+        content.AddChild(Ui.KeyValueRow(Loc.T("politics.reputation", "Reputation"), $"{human.Reputation:F1}"));
+        content.AddChild(Ui.KeyValueRow(Loc.T("politics.government", "Government"), GovernmentName(human.Government)));
+        content.AddChild(Ui.KeyValueRow(Loc.T("politics.party", "Governing party"), PartyName(human.MainParty)));
         if (human.PartyShares.Length == PartyNames.Length)
-            content.AddChild(Ui.Label("Parties: " + string.Join(", ", PartyNames.Select((name, i) => $"{name} {human.PartyShares[i]:P0}")),
+            content.AddChild(Ui.Label(Loc.T("politics.parties", "Parties: ") + string.Join(", ", PartyNames.Select((name, i) => $"{name} {human.PartyShares[i]:P0}")),
                 12, UiTheme.TextSecondary));
 
         var rivals = _sim.Nations.Where(n => n.Id != human.Id && n.IsMajorPower && !n.IsDisabled)
@@ -108,7 +108,7 @@ public partial class MainShell
             var relation = _diplomacyNationId is { } otherId ? _sim.FindRelation(human.Id, otherId) : null;
             if (relation is null)
             {
-                content.AddChild(Ui.Label("No diplomatic relation.", 12, UiTheme.TextSecondary));
+                content.AddChild(Ui.Label(Loc.T("politics.noRelation", "No diplomatic relation."), 12, UiTheme.TextSecondary));
             }
             else
             {
@@ -140,14 +140,14 @@ public partial class MainShell
                     grid.AddChild(button);
                     return button;
                 }
-                AddAction("Improve relations", DiplomacyAction.ImproveRelations);
-                AddAction("Increase tension", DiplomacyAction.IncreaseTension);
-                AddAction("Propose alliance", DiplomacyAction.ProposeAlliance);
-                AddAction("Cancel alliance", DiplomacyAction.CancelAlliance);
-                AddAction("Propose peace", DiplomacyAction.PeaceTreaty);
+                AddAction(Loc.T("politics.improve", "Improve relations"), DiplomacyAction.ImproveRelations);
+                AddAction(Loc.T("politics.increaseTension", "Increase tension"), DiplomacyAction.IncreaseTension);
+                AddAction(Loc.T("politics.proposeAlliance", "Propose alliance"), DiplomacyAction.ProposeAlliance);
+                AddAction(Loc.T("politics.cancelAlliance", "Cancel alliance"), DiplomacyAction.CancelAlliance);
+                AddAction(Loc.T("politics.proposePeace", "Propose peace"), DiplomacyAction.PeaceTreaty);
                 var warButton = new Button
                 {
-                    Text = "Declare war",
+                    Text = Loc.T("politics.declareWar", "Declare war"),
                     SizeFlagsHorizontal = SizeFlags.ExpandFill,
                     Disabled = relation.AtWar || !_sim.IsAtTurnBoundary || human.IsDisabled,
                 };
@@ -174,10 +174,10 @@ public partial class MainShell
             .OrderBy(m => m.DisplayName, StringComparer.Ordinal).Take(4).ToList();
         foreach (var minor in minorWars)
         {
-            var (minorCard, minorBox) = Ui.Panel($"Minor war: {minor.DisplayName}");
+            var (minorCard, minorBox) = Ui.Panel(Loc.Format("politics.minorWar", $"Minor war: {minor.DisplayName}", minor.DisplayName));
             string cause = minor.WarTargetId is { Length: > 0 } war
                 ? _sim.OwnerDisplayName(war) : "its major ally's war";
-            minorBox.AddChild(Ui.Label($"{minor.DisplayName} is hostile to {human.DisplayName} via {cause}.", 12, UiTheme.Danger));
+            minorBox.AddChild(Ui.Label(Loc.Format("politics.hostileVia", $"{minor.DisplayName} is hostile to {human.DisplayName} via {cause}.", minor.DisplayName, human.DisplayName, cause), 12, UiTheme.Danger));
             BuildInvasionControls(minorBox, human, minor.Id);
             list.AddChild(minorCard);
         }
@@ -188,11 +188,11 @@ public partial class MainShell
         var targets = _sim.Provinces.Where(p => p.ControllerId == enemyId).ToList();
         if (targets.Count == 0)
         {
-            content.AddChild(Ui.Label("No enemy provinces to invade.", 12, UiTheme.TextSecondary));
+            content.AddChild(Ui.Label(Loc.T("politics.noEnemyProvinces", "No enemy provinces to invade."), 12, UiTheme.TextSecondary));
             return;
         }
         content.AddChild(new HSeparator());
-        content.AddChild(Ui.Label("Naval invasion / land offensive", 13, UiTheme.TextPrimary));
+        content.AddChild(Ui.Label(Loc.T("politics.invasionSection", "Naval invasion / land offensive"), 13, UiTheme.TextPrimary));
         var picker = new OptionButton { FitToLongestItem = false, ClipText = true };
         foreach (var province in targets)
         {
@@ -203,7 +203,7 @@ public partial class MainShell
         content.AddChild(picker);
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 6);
-        var invade = new Button { Text = "Start naval invasion", SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
+        var invade = new Button { Text = Loc.T("politics.startInvasion", "Start naval invasion"), SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
         invade.Pressed += () =>
         {
             string provinceId = picker.GetItemMetadata(picker.Selected).AsString();
@@ -211,7 +211,7 @@ public partial class MainShell
                 ? $"Naval invasion of {provinceId} started." : problem ?? "Naval invasion cannot start.";
             RefreshAllViews();
         };
-        var offensive = new Button { Text = "Launch land offensive", SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
+        var offensive = new Button { Text = Loc.T("politics.startOffensive", "Launch land offensive"), SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
         offensive.Pressed += () =>
         {
             string provinceId = picker.GetItemMetadata(picker.Selected).AsString();
@@ -228,7 +228,7 @@ public partial class MainShell
     {
         var pending = _sim.PendingPlayerEvent;
         if (pending is null) return;
-        var (card, content) = Ui.Panel("Event");
+        var (card, content) = Ui.Panel(Loc.T("politics.event", "Event"));
         content.AddChild(Ui.Label(pending.Title, 15, UiTheme.Accent));
         var text = Ui.Label(pending.Text, 13, UiTheme.TextPrimary);
         text.AutowrapMode = TextServer.AutowrapMode.WordSmart;

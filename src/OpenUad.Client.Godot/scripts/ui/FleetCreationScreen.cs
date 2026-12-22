@@ -57,14 +57,13 @@ public partial class FleetCreationScreen : Control
         root.AddThemeConstantOverride("separation", 10);
         margin.AddChild(root);
 
-        root.AddChild(Ui.Label($"Create your own fleet - {_nationName}, {year}", UiTheme.FontSizeTitle, UiTheme.Accent));
-        var intro = Ui.Label("Choose the starting ships of your navy. Hulls are limited to those your nation can build in the " +
-            "start year; up to 12 ships in total. Saved/shared designs matching a class can equip its starting ships.",
+        root.AddChild(Ui.Label(Loc.Format("fleet.createTitle", $"Create your own fleet - {_nationName}, {year}", _nationName, year), UiTheme.FontSizeTitle, UiTheme.Accent));
+        var intro = Ui.Label(Loc.T("fleet.intro", "Choose the starting ships of your navy. Hulls are limited to those your nation can build in the start year; up to 12 ships in total. Saved/shared designs matching a class can equip its starting ships."),
             13, UiTheme.TextPrimary);
         intro.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         root.AddChild(intro);
 
-        var (card, box) = Ui.Panel("Starting fleet");
+        var (card, box) = Ui.Panel(Loc.T("fleet.title", "Starting fleet"));
         var scroll = new ScrollContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         var rows = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         rows.AddThemeConstantOverride("separation", 6);
@@ -105,7 +104,7 @@ public partial class FleetCreationScreen : Control
             row.AddChild(picker);
             _hullPickers[cls] = picker;
             var designPicker = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            designPicker.AddItem("Standard outfit");
+            designPicker.AddItem(Loc.T("fleet.standardOutfit", "Standard outfit"));
             designPicker.SetItemMetadata(0, "");
             var matchingDesigns = _designs.Where(d => catalog.Parts.TryGetValue(d.HullPartName, out var dh) &&
                 dh.Params.ShipType.Equals(cls, StringComparison.OrdinalIgnoreCase) &&
@@ -118,8 +117,8 @@ public partial class FleetCreationScreen : Control
             designPicker.Select(0);
             designPicker.Disabled = matchingDesigns.Count == 0;
             designPicker.TooltipText = matchingDesigns.Count == 0
-                ? "No saved/shared design matching this class and year."
-                : "Start ships of this class from a saved/shared design or the standard outfit.";
+                ? Loc.T("fleet.noDesignTip", "No saved/shared design matching this class and year.")
+                : Loc.T("fleet.designTip", "Start ships of this class from a saved/shared design or the standard outfit.");
             designPicker.ItemSelected += _ => UpdateSummary();
             row.AddChild(designPicker);
             _designPickers[cls] = designPicker;
@@ -134,11 +133,11 @@ public partial class FleetCreationScreen : Control
 
         var actions = new HBoxContainer();
         actions.AddThemeConstantOverride("separation", 10);
-        var defaultButton = new Button { Text = "Use default fleet", SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            TooltipText = "Keep the game's standard mixed starting squadron." };
+        var defaultButton = new Button { Text = Loc.T("fleet.default", "Use default fleet"), SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = Loc.T("fleet.defaultTip", "Keep the game's standard mixed starting squadron.") };
         defaultButton.Pressed += () => DefaultChosen?.Invoke();
         actions.AddChild(defaultButton);
-        _buildButton = new Button { Text = "Build my fleet", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _buildButton = new Button { Text = Loc.T("fleet.build", "Build my fleet"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _buildButton.Pressed += () =>
         {
             var choices = CurrentChoices();
