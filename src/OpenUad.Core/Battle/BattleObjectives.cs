@@ -12,7 +12,11 @@ public enum BattleObjectiveKind { Sink, Kill, Protect, SinkTonnage, Close }
 /// One objective: <c>sink</c>, <c>kill(percent;class)</c>, <c>protect(percent[;class])</c> or
 /// <c>sink_tonnage(percent[;class])</c>. A null class means every ship.
 /// </summary>
-public sealed record BattleObjective(BattleObjectiveKind Kind, float Percent, string? ShipClass = null);
+public sealed record BattleObjective(BattleObjectiveKind Kind, float Percent, string? ShipClass = null)
+{
+    /// <summary>For <c>close</c>: optional data-driven flagship distance threshold in metres (null uses the 1500 m default).</summary>
+    public float? ThresholdMeters { get; init; }
+}
 
 /// <summary>What the objectives need to know of one ship in the battle.</summary>
 public readonly record struct ObjectiveShip(int Side, string? ShipClass, float Tonnage, bool Out);
@@ -61,7 +65,12 @@ public static class BattleObjectives
                 case "kill" when percent is float k: result.Add(new BattleObjective(BattleObjectiveKind.Kill, k, shipClass)); break;
                 case "protect" when percent is float q: result.Add(new BattleObjective(BattleObjectiveKind.Protect, q, shipClass)); break;
                 case "sink_tonnage" when percent is float t: result.Add(new BattleObjective(BattleObjectiveKind.SinkTonnage, t, shipClass)); break;
-                case "close": result.Add(new BattleObjective(BattleObjectiveKind.Close, 100f)); break;
+                case "close":
+                    result.Add(new BattleObjective(BattleObjectiveKind.Close, 100f)
+                    {
+                        ThresholdMeters = percent is float threshold && threshold > 0f ? threshold : null,
+                    });
+                    break;
             }
         }
         return result;

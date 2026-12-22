@@ -34,6 +34,12 @@ public sealed record MissionSetup(
     public IReadOnlyList<string> ChoiceTechnologies { get; init; } = Array.Empty<string>();
     /// <summary>Total construction cost of the player's mission fleet.</summary>
     public double PlayerConstructionCost { get; init; }
+    /// <summary>dont_shoot side override: player, enemy or both.</summary>
+    public string? DontShoot { get; init; }
+    /// <summary>dont_shoot_guns side override: player, enemy or both.</summary>
+    public string? DontShootGuns { get; init; }
+    /// <summary>dont_shoot_torpedoes side override: player, enemy or both.</summary>
+    public string? DontShootTorpedoes { get; init; }
 }
 
 /// <summary>One allowed hull the player can add to a mission fleet before it starts.</summary>
@@ -71,7 +77,7 @@ public static class MissionBuilder
         enemyNation ??= "germany";
         double moneyBonus = 0;
         bool enemyHolds = false, playerHolds = false, noRetreat = false, runsAway = false;
-        string? weather = null, daytime = null;
+        string? weather = null, daytime = null, dontShoot = null, dontShootGuns = null, dontShootTorpedoes = null;
         foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
         {
             string name = match.Groups[1].Value.ToLowerInvariant();
@@ -86,6 +92,9 @@ public static class MissionBuilder
                 case "run_away": runsAway = true; break;
                 case "weather" when arg.Length > 0: weather = arg; break;
                 case "daytime" when arg.Length > 0: daytime = arg; break;
+                case "dont_shoot" when arg.Length > 0: dontShoot = arg.ToLowerInvariant(); break;
+                case "dont_shoot_guns" when arg.Length > 0: dontShootGuns = arg.ToLowerInvariant(); break;
+                case "dont_shoot_torpedoes" when arg.Length > 0: dontShootTorpedoes = arg.ToLowerInvariant(); break;
             }
         }
         // Choice branches: the later choices (usually money/trades) still show in the mission card; a money(...) branch applies.
@@ -148,6 +157,7 @@ public static class MissionBuilder
             moneyBonus, enemyHolds, playerHolds, noRetreat, runsAway, weather, daytime)
         {
             PlayerTech = playerTech, ChoiceTechnologies = choiceTechIds, PlayerConstructionCost = playerCost,
+            DontShoot = dontShoot, DontShootGuns = dontShootGuns, DontShootTorpedoes = dontShootTorpedoes,
         };
     }
 
@@ -430,17 +440,25 @@ public static class MissionBuilder
             string[] args = match.Groups[2].Value.Split(';', StringSplitOptions.TrimEntries);
             if (args.Length < 2) continue;
             string rawType = args[0].ToLowerInvariant();
-            string type = rawType switch
-            {
-                "gun_small" or "gun_medium" => "gun_sec",
-                "gun_large" or "gun_verylarge" or "gun_xlarge" => "gun_main",
-                _ => rawType,
-            };
-            if (!int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int level) ||
-                !float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float levelF))
+            if (!float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float levelF))
                 continue;
-            var rows = table.Order.Where(id => id != "default" && table.Rows.TryGetValue(id, out var r) &&
+            // Real mission tech rows use the type names directly (gun_small through gun_xlarge, projectile_explosive);
+            // keep the legacy gun_sec/gun_main aliases as a fallback for synthetic/older data.
+            List<string> RowsOfType(string type) => table.Order.Where(id => id != "default" && table.Rows.TryGetValue(id, out var r) &&
                 r.GetValueOrDefault("type", "").Trim().Equals(type, StringComparison.OrdinalIgnoreCase)).ToList();
+            string type = rawType;
+            var rows = RowsOfType(type);
+            if (rows.Count == 0)
+            {
+                type = rawType switch
+                {
+                    "gun_small" or "gun_medium" => "gun_sec",
+                    "gun_large" or "gun_verylarge" or "gun_xlarge" => "gun_main",
+                    _ => rawType,
+                };
+                rows = RowsOfType(type);
+            }
+            if (rows.Count == 0) continue;
             var bySuffix = new List<string>();
             foreach (string id in rows)
             {

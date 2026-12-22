@@ -39,6 +39,7 @@ internal static class P1Tests
         yield return ("AI admiral names, personality fleet strategy and legacy save conversion work and persist", AiAdmiralsStrategyAndSaveMigration);
         yield return ("AI task forces deploy on the map and AI design libraries record/save plans", AiTaskForceDeploymentAndDesignLibrary);
         yield return ("Medium/minor squadrons deploy with allies and AI uses multi-front task forces and withdrawals", MinorTaskForcesAndMultiFrontAi);
+        yield return ("Mission tech choices map real types, close thresholds are data-driven and dont_shoot flags parse", MissionTechMappingThresholdsAndCustomFlags);
         yield return ("Refit flaw repair and random convoy loss events update economy and bookkeeping", RefitFlawRepairAndRandomConvoyEvents);
     }
 
@@ -798,6 +799,35 @@ internal static class P1Tests
             loadedPlayer.ConvoyEventTransportsLost == p2.ConvoyEventTransportsLost &&
             loadedPlayer.LastConvoyLossTurn == p2.LastConvoyLossTurn && loadedPlayer.TransportsLost == p2.TransportsLost,
             "convoy loss event counters survive save/load");
+    }
+
+    private static void MissionTechMappingThresholdsAndCustomFlags()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var tech = MissionBuilder.ResolveChoiceTechnologies(data,
+            "tech(gun_small;7), tech(gun_medium;3), tech(gun_large;6), tech(projectile_explosive;2)");
+        Assert(tech.Count > 0 && tech.Any(id => id.StartsWith("gun_sec_", StringComparison.Ordinal)) &&
+            tech.Any(id => id.StartsWith("gun_main_", StringComparison.Ordinal)) &&
+            tech.Any(id => id.StartsWith("projectile_explosive_", StringComparison.Ordinal)),
+            "real mission tech types resolve directly to their technology rows");
+        var close = MissionBuilder.MissionObjectives("close(2500)");
+        Assert(close is { Count: 1 } && close[0].Kind == BattleObjectiveKind.Close && close[0].ThresholdMeters == 2500f,
+            "data-driven close objective parses its distance threshold");
+        var defaultClose = MissionBuilder.MissionObjectives("close");
+        Assert(defaultClose is { Count: 1 } && defaultClose[0].Kind == BattleObjectiveKind.Close &&
+            defaultClose[0].ThresholdMeters is null, "plain close keeps the default 1500 m threshold");
+        var mission = new MissionSpec("flags", "Flags", true, true, "Sink the enemy", "", 60f, 0f, "sink", "b_2",
+            2, "", 1900, "b_2", 1900, 4000f, 500f,
+            "country_player(britain), country_enemy(germany), dont_shoot(enemy), dont_shoot_guns(player), dont_shoot_torpedoes(both)",
+            Array.Empty<string>())
+        {
+            PlayerHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            EnemyHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+        };
+        var setup = MissionBuilder.Build(data, catalog, mission, 0, seed: 77UL);
+        Assert(setup is not null && setup.DontShoot == "enemy" && setup.DontShootGuns == "player" &&
+            setup.DontShootTorpedoes == "both", "mission dont_shoot custom params parse into setup flags");
     }
 
     private static void MinorTaskForcesAndMultiFrontAi()

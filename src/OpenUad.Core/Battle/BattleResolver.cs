@@ -115,6 +115,16 @@ public sealed partial class FleetEngagement
     public bool OfferFightOn { get; set; }
     private const float _closeThresholdMeters = 1500f;
 
+    private static float CloseThreshold(BattleObjectiveSet? objectives)
+    {
+        if (objectives is null) return _closeThresholdMeters;
+        var own = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
+        foreach (var objective in own)
+            if (objective.Kind == BattleObjectiveKind.Close && objective.ThresholdMeters is float meters && meters > 0f)
+                return meters;
+        return _closeThresholdMeters;
+    }
+
     internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds, BattleObjectiveSet? objectives = null)
     {
         Simulation = simulation;
@@ -161,7 +171,7 @@ public sealed partial class FleetEngagement
         if (Result is not null || Objectives is not { } objectives || Simulation.Winner is not null) return false;
         var own = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
         if (own.Any(o => o.Kind == BattleObjectiveKind.Close) &&
-            Simulation.CloseObjectiveMet(objectives.MainSide, _closeThresholdMeters)) return true;
+            Simulation.CloseObjectiveMet(objectives.MainSide, CloseThreshold(objectives))) return true;
         return BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp: false) is not null;
     }
 
@@ -171,7 +181,7 @@ public sealed partial class FleetEngagement
         if (!CanMeetObjectivesNow() || Objectives is not { } objectives) return false;
         var own = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
         _forcedWinner = own.Any(o => o.Kind == BattleObjectiveKind.Close) &&
-            Simulation.CloseObjectiveMet(objectives.MainSide, _closeThresholdMeters)
+            Simulation.CloseObjectiveMet(objectives.MainSide, CloseThreshold(objectives))
             ? objectives.MainSide
             : BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp: false);
         FinishIfReady(force: true);
@@ -193,7 +203,7 @@ public sealed partial class FleetEngagement
             {
                 var mainObjectives = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
                 if (mainObjectives.Any(o => o.Kind == BattleObjectiveKind.Close) &&
-                    Simulation.CloseObjectiveMet(objectives.MainSide, _closeThresholdMeters))
+                    Simulation.CloseObjectiveMet(objectives.MainSide, CloseThreshold(objectives)))
                     decided = objectives.MainSide;
                 else
                     decided = BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp);

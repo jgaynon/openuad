@@ -134,6 +134,12 @@ public partial class MainShell
         if (setup.NoRetreat) sim.GeneralRetreatAllowed = false;
         if (setup.EnemyRunsAway)
             foreach (var division in sim.Divisions.Where(d => d.Side == 1)) sim.Retreat(division, true);
+        bool Applies(string? side, int shipSide) => side == "both" || (shipSide == 0 && side == "player") || (shipSide == 1 && side == "enemy");
+        foreach (var ship in sim.Ships)
+        {
+            if (Applies(setup.DontShoot, ship.Spec.Side) || Applies(setup.DontShootGuns, ship.Spec.Side)) ship.HoldFire = true;
+            if (Applies(setup.DontShoot, ship.Spec.Side) || Applies(setup.DontShootTorpedoes, ship.Spec.Side)) ship.HoldTorpedoes = true;
+        }
     }
 
     private void EnterBattleTab()
