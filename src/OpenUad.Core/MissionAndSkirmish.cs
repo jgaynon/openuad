@@ -168,7 +168,7 @@ public static class MissionBuilder
         }
         var random = new BattleRandom(seed == 0 ? 1 : seed);
         string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
-        var choiceTechIds = ResolveChoiceTechnologies(data, selectedChoice);
+        var choiceTechIds = ResolveChoiceTechnologies(data, selectedChoice, playerYear);
         var playerTech = DesignTech.ForYearWithTechnologies(data, playerYear, choiceTechIds);
         List<FleetShip> player;
         if (playerChoices is not null)
@@ -477,7 +477,7 @@ public static class MissionBuilder
         if (data is null || catalog is null) return Array.Empty<MissionShipOption>();
         int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
         string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
-        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
+        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice, year));
         var options = new List<MissionShipOption>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in mission.PlayerHullEntries)
@@ -515,7 +515,7 @@ public static class MissionBuilder
         if (data is null || catalog is null) { problem = "Game data is not loaded."; return false; }
         int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
         string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
-        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
+        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice, year));
         return TryValidateSelection(data, catalog, mission, choices, nation, year, tech, seed,
             EffectiveMoneyLimit(mission, difficulty), out _, out totalCost, out problem);
     }
@@ -641,7 +641,7 @@ public static class MissionBuilder
         int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
         nation ??= PlayerNationFor(mission);
         string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
-        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
+        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice, year));
         return AutoFillPlayerChoices(data, catalog, mission, nation, tech, year, seed,
             EffectiveMoneyLimit(mission, difficulty)).ToArray();
     }
@@ -679,10 +679,12 @@ public static class MissionBuilder
     }
 
     /// <summary>
-    /// Resolves a mission choice branch's <c>tech(type;level)</c> entries to technology row ids. The mission table's
-    /// gun branch names map onto the catalog's gun_sec/gun_main groups; level limits the numeric row suffix.
+    /// Resolves a mission choice branch's <c>tech(type;count)</c> entries to technology row ids. Matching rows
+    /// from the technologies table are filtered to technologies newer than the mission year (when a year is
+    /// supplied and row years are available), ordered by year then table order, and limited to the given count.
+    /// Legacy gun aliases (gun_sec/gun_main) remain a fallback for synthetic data.
     /// </summary>
-    public static IReadOnlyList<string> ResolveChoiceTechnologies(LoadedGameData data, string? choice)
+    public static IReadOnlyList<string> ResolveChoiceTechnologies(LoadedGameData data, string? choice, int year = -1)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(choice) || data.GetTable("technologies") is not { } table) return Array.Empty<string>();
@@ -692,8 +694,10 @@ public static class MissionBuilder
             string[] args = match.Groups[2].Value.Split(';', StringSplitOptions.TrimEntries);
             if (args.Length < 2) continue;
             string rawType = args[0].ToLowerInvariant();
-            if (!float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float levelF))
-                continue;
+            if (!float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float countF) ||
+                !float.IsFinite(countF)) continue;
+            int count = Math.Clamp((int)MathF.Floor(countF), 0, 10_000);
+            if (count <= 0) continue;
             // Real mission tech rows use the type names directly (gun_small through gun_xlarge, projectile_explosive);
             // keep the legacy gun_sec/gun_main aliases as a fallback for synthetic/older data.
             List<string> RowsOfType(string type) => table.Order.Where(id => id != "default" && table.Rows.TryGetValue(id, out var r) &&
@@ -711,15 +715,20 @@ public static class MissionBuilder
                 rows = RowsOfType(type);
             }
             if (rows.Count == 0) continue;
-            var bySuffix = new List<string>();
-            foreach (string id in rows)
+            var candidates = rows.Select((id, index) =>
             {
-                int split = id.LastIndexOf('_');
-                if (split > 0 && int.TryParse(id[(split + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n <= levelF)
-                    bySuffix.Add(id);
-            }
-            if (bySuffix.Count > 0) foreach (string id in bySuffix) result.Add(id);
-            else foreach (string id in rows.Take(Math.Clamp((int)levelF, 0, rows.Count))) result.Add(id);
+                var row = table.Rows[id];
+                int rowYear = int.TryParse(row.GetValueOrDefault("year", "").Trim(), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out int parsedYear) ? parsedYear : 0;
+                return (Id: id, Year: rowYear, Index: index);
+            });
+            if (year > 0)
+                candidates = candidates.Where(c => c.Year <= 0 || c.Year > year);
+            foreach (var candidate in candidates
+                .OrderBy(c => c.Year <= 0 ? int.MaxValue : c.Year)
+                .ThenBy(c => c.Index)
+                .Take(count))
+                result.Add(candidate.Id);
         }
         return result.ToArray();
     }

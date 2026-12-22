@@ -1918,6 +1918,34 @@ internal static class P1Tests
             tech.Any(id => id.StartsWith("gun_main_", StringComparison.Ordinal)) &&
             tech.Any(id => id.StartsWith("projectile_explosive_", StringComparison.Ordinal)),
             "real mission tech types resolve directly to their technology rows");
+        var techTable = data.GetTable("technologies")!;
+        int RowYear(string id) => int.TryParse(techTable.Rows[id].GetValueOrDefault("year", "").Trim(),
+            System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int y) ? y : 0;
+        var futureTech = MissionBuilder.ResolveChoiceTechnologies(data,
+            "tech(gun_small;7), tech(gun_medium;3), tech(gun_large;6), tech(projectile_explosive;2)", 1890);
+        Assert(futureTech.Count == 15 && futureTech.All(id => RowYear(id) > 1890) &&
+            futureTech.Any(id => id.StartsWith("gun_sec_", StringComparison.Ordinal)) &&
+            futureTech.Any(id => id.StartsWith("gun_main_", StringComparison.Ordinal)) &&
+            futureTech.Any(id => id.StartsWith("projectile_explosive_", StringComparison.Ordinal)),
+            $"year-aware tech choices take future rows above the mission year and deduplicate shared groups (count={futureTech.Count})");
+        var earlyTech = MissionBuilder.ResolveChoiceTechnologies(data, "tech(engine_engine;2)", 1900);
+        Assert(earlyTech.Count == 2 && earlyTech.All(id => RowYear(id) > 1900) &&
+            earlyTech.SequenceEqual(new[] { "engine_engine_4", "engine_engine_5" }),
+            $"future technology rows are ordered by year/table order ({string.Join(",", earlyTech)})");
+        var unfilteredTech = MissionBuilder.ResolveChoiceTechnologies(data, "tech(engine_engine;2)");
+        Assert(unfilteredTech.Count == 2 && unfilteredTech.Contains("engine_engine_1") && unfilteredTech.Contains("engine_engine_2"),
+            "yearless tech resolution still orders rows by year and takes the requested count");
+        var choiceMission = new MissionSpec("tech_choice", "Tech choice", true, true, "Sink the enemy", "", 60f, 0f, "sink", "b_2",
+            2, "", 1900, "b_2", 1900, 4000f, 500f, "",
+            new[] { "tech(engine_engine;2)", "money(+1000)" })
+        {
+            PlayerHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            EnemyHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+        };
+        var choiceSetup = MissionBuilder.Build(data, catalog, choiceMission, 0, seed: 78UL);
+        Assert(choiceSetup is not null && choiceSetup.ChoiceTechnologies.Count == 2 &&
+            choiceSetup.ChoiceTechnologies.All(id => RowYear(id) > 1900),
+            "mission build passes the mission year into tech-choice resolution");
         var close = MissionBuilder.MissionObjectives("close(2500)");
         Assert(close is { Count: 1 } && close[0].Kind == BattleObjectiveKind.Close && close[0].ThresholdMeters == 2500f,
             "data-driven close objective parses its distance threshold");
