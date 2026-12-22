@@ -64,6 +64,8 @@ public sealed partial class BattleView : Control
     private FleetEngagement? _fleetBattle;
     private string? _playerFlagToken;
     private string? _enemyFlagToken;
+    private string? _playerFlagGovernment;
+    private string? _enemyFlagGovernment;
     private readonly IReadOnlyList<string> _flagDirectories;
     private bool _resolving;
     public event Action<FleetEngagement>? FleetBattleFinished;
@@ -867,11 +869,14 @@ public sealed partial class BattleView : Control
     }
 
     public void StartFleetBattle(FleetEngagement encounter, IReadOnlyDictionary<BattleShipSpec, OutfittedShip> outfits,
-        string? playerFlag = null, string? enemyFlag = null)
+        string? playerFlag = null, string? enemyFlag = null,
+        string? playerFlagGovernment = null, string? enemyFlagGovernment = null)
     {
         ResetBattle();
         _playerFlagToken = string.IsNullOrWhiteSpace(playerFlag) ? null : playerFlag.Trim().ToLowerInvariant();
         _enemyFlagToken = string.IsNullOrWhiteSpace(enemyFlag) ? null : enemyFlag.Trim().ToLowerInvariant();
+        _playerFlagGovernment = string.IsNullOrWhiteSpace(playerFlagGovernment) ? null : playerFlagGovernment.Trim();
+        _enemyFlagGovernment = string.IsNullOrWhiteSpace(enemyFlagGovernment) ? null : enemyFlagGovernment.Trim();
         encounter.OfferFightOn = true;
         var sim = encounter.Simulation;
         try
@@ -988,6 +993,8 @@ public sealed partial class BattleView : Control
         _log.Text = "";
         _playerFlagToken = null;
         _enemyFlagToken = null;
+        _playerFlagGovernment = null;
+        _enemyFlagGovernment = null;
     }
 
     private void AddShip(BattleSimulation sim, PartSpec hull, int side, float x, float z)
@@ -1168,7 +1175,9 @@ public sealed partial class BattleView : Control
         label.AddChild(status);
         // The tactical overview rings each ship with the reach of its guns and torpedoes.
         var flagToken = ship.Spec.Side == 0 ? _playerFlagToken : _enemyFlagToken;
-        if (flagToken is { Length: > 0 }) AddMissionFlag(node, flagToken, ship, hullMinZ, deckY);
+        if (flagToken is { Length: > 0 })
+            AddMissionFlag(node, flagToken, ship, hullMinZ, deckY,
+                ship.Spec.Side == 0 ? _playerFlagGovernment : _enemyFlagGovernment);
         // The tactical overview rings each ship with the reach of its guns and torpedoes.
         var gunRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.7f, 0.9f, 1f, 0.7f) : new Color(1f, 0.55f, 0.45f, 0.7f));
         var torpedoRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.5f, 1f, 0.75f, 0.5f) : new Color(1f, 0.8f, 0.4f, 0.5f));
@@ -1181,7 +1190,8 @@ public sealed partial class BattleView : Control
     }
 
     /// <summary>Flies a small 3D flag token at the stern from the mission's flag_player/flag_enemy token.</summary>
-    private void AddMissionFlag(Node3D shipNode, string token, BattleShip ship, float hullMinZ, float deckY)
+    private void AddMissionFlag(Node3D shipNode, string token, BattleShip ship, float hullMinZ, float deckY,
+        string? government = null)
     {
         var stripes = MissionFlags.StripesFor(token);
         if (stripes.Count == 0) return;
@@ -1198,7 +1208,7 @@ public sealed partial class BattleView : Control
         shipNode.AddChild(pole);
         const float flagHeight = 1.65f, flagWidth = 2.5f;
         float top = deckY + poleHeight - 0.25f;
-        if (MissionFlags.TryLoadTexture(token, _flagDirectories) is { } texture)
+        if (MissionFlags.TryLoadTexture(token, _flagDirectories, government) is { } texture)
         {
             shipNode.AddChild(new MeshInstance3D
             {

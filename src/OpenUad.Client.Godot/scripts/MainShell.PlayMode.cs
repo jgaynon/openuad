@@ -99,13 +99,29 @@ public partial class MainShell
             _battle.CanSaveBattle = true;
             _battle.CampaignSaveCallback = null;
             _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>(),
-                setup.PlayerFlag, setup.EnemyFlag);
+                setup.PlayerFlag, setup.EnemyFlag,
+                FlagGovernmentForToken(setup.PlayerFlag, setup.PlayerNation),
+                FlagGovernmentForToken(setup.EnemyFlag, setup.EnemyNation));
             EnterBattleTab();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or KeyNotFoundException or InvalidOperationException)
         {
             GD.PushWarning($"Cannot start mission '{mission.Id}': {ex.Message}");
         }
+    }
+
+    /// <summary>Resolves the campaign nation's government tag for a mission flag token when it matches a nation.</summary>
+    private string? FlagGovernmentForToken(string? token, string? fallbackNationId = null)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return null;
+        string key = token.Trim();
+        var nation = _sim?.Nations.FirstOrDefault(n =>
+            string.Equals(n.Id, key, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.DisplayName, key, StringComparison.OrdinalIgnoreCase));
+        if (nation is null && !string.IsNullOrWhiteSpace(fallbackNationId))
+            nation = _sim?.Nations.FirstOrDefault(n =>
+                string.Equals(n.Id, fallbackNationId, StringComparison.OrdinalIgnoreCase));
+        return nation is null ? null : MissionFlags.GovernmentTag(nation.Government, nation.MainParty);
     }
 
     private BattleConditions? MissionConditions(MissionSetup setup) =>
@@ -249,9 +265,11 @@ public partial class MainShell
             _battle.StandaloneEngagement = state.Kind == "skirmish";
             _battle.CanSaveBattle = true;
             _battle.CampaignSaveCallback = null;
+            string? savedPlayerFlag = _activeMission is { } savedMission ? MissionBuilder.PlayerFlagFor(savedMission) : null;
+            string? savedEnemyFlag = _activeMission is { } savedEnemyMission ? MissionBuilder.EnemyFlagFor(savedEnemyMission) : null;
             _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>(),
-                _activeMission is { } savedMission ? MissionBuilder.PlayerFlagFor(savedMission) : null,
-                _activeMission is { } savedEnemyMission ? MissionBuilder.EnemyFlagFor(savedEnemyMission) : null);
+                savedPlayerFlag, savedEnemyFlag,
+                FlagGovernmentForToken(savedPlayerFlag), FlagGovernmentForToken(savedEnemyFlag));
             EnterBattleTab();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or InvalidOperationException)

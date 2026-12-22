@@ -587,6 +587,49 @@ public class P1ClientTests : TestClass
         }
     }
 
+    [Test]
+    public void MissionFlagsResolveTableAliasesAndGovernmentVariants()
+    {
+        Check.That(MissionFlags.GovernmentTag(0, 0) == "Monarchy" &&
+            MissionFlags.GovernmentTag(1, 2) == "Monarchy" &&
+            MissionFlags.GovernmentTag(2, 4) == "Communists" &&
+            MissionFlags.GovernmentTag(2, 1) == "Fascists" &&
+            MissionFlags.GovernmentTag(2, 2) == "Democracy",
+            "government kind and party map to vanilla flag table government keys");
+        string folder = Directory.CreateTempSubdirectory("openuad-flag-table-").FullName;
+        try
+        {
+            string flagsDir = Path.Combine(folder, "Flags");
+            Directory.CreateDirectory(flagsDir);
+            File.WriteAllText(Path.Combine(folder, "flags.csv"),
+                "# comment row\n" +
+                "@name,civilFlag,navalFlag,civilGovFlags,navalGovFlags\n" +
+                "netherlands,dutch.png,dutchNaval.png,\"Monarchy(dutch.png), Fascists(dutchFascist.png), Communists(dutchCommunist.png), Democracy(dutch.png)\"," +
+                "\"Monarchy(dutchNaval.png), Fascists(dutchFascistNaval.png), Communists(dutchNaval.png), Democracy(dutchNaval.png)\"\n");
+            foreach (string name in new[] { "dutch.png", "dutchNaval.png", "dutchFascistNaval.png" })
+                File.WriteAllBytes(Path.Combine(flagsDir, name), Array.Empty<byte>());
+            var directories = MissionFlags.DefaultDirectories(folder);
+            string? alias = MissionFlags.ResolveTexturePath("netherlands", directories);
+            string? fascist = MissionFlags.ResolveTexturePath("netherlands", directories, "Fascists");
+            string? fallbackGov = MissionFlags.ResolveTexturePath("netherlands", directories, "Communists");
+            Check.That(alias is not null && alias.EndsWith("dutchNaval.png", StringComparison.OrdinalIgnoreCase),
+                "flags.csv maps an alias token to its default naval jack file");
+            Check.That(fascist is not null && fascist.EndsWith("dutchFascistNaval.png", StringComparison.OrdinalIgnoreCase),
+                "flags.csv selects the government-specific naval variant");
+            Check.That(fallbackGov is not null && fallbackGov.EndsWith("dutchNaval.png", StringComparison.OrdinalIgnoreCase),
+                "missing government variant falls back to the default naval file");
+            var table = MissionFlags.ParseFlagTable(File.ReadLines(Path.Combine(folder, "flags.csv")));
+            Check.That(table.TryGetValue("netherlands", out var entry) &&
+                entry.CivilGovernment.TryGetValue("Democracy", out var democracy) && democracy == "dutch.png" &&
+                entry.NavalGovernment.TryGetValue("Fascists", out var fascists) && fascists == "dutchFascistNaval.png",
+                "flag table parser keeps quoted government override maps");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     private static IEnumerable<Button> Buttons(Node root) =>
         root.GetChildren().SelectMany(Descendants).OfType<Button>();
 
