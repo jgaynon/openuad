@@ -725,7 +725,7 @@ public partial class MainShell : Control
         }
     }
 
-    private void PrepareFleets(bool skipHumanFleet = false)
+    private void PrepareFleets(bool skipHumanFleet = false, int? preparationYears = null)
     {
         if (_demoCampaign)
         {
@@ -751,7 +751,8 @@ public partial class MainShell : Control
         // at turn 0 while live AI building is enabled for every AI major (including the primary rival).
         var skip = new HashSet<string>(StringComparer.Ordinal) { _enemyNation.Id };
         _sim.ConfigureAiShipbuilding(_gameData, _shipCatalog);
-        _sim.GenerateStartingFleets(_gameData, _shipCatalog, skipHuman: true, maxShipsPerNation: 12, skipNations: skip);
+        _sim.GenerateStartingFleets(_gameData, _shipCatalog, skipHuman: true, preparationYears: preparationYears,
+            maxShipsPerNation: 12, skipNations: skip);
         ConfigureDefaultFleetTheatre(_sim);
         ApplyTheatrePortCapacities(_sim);
         RefreshFleetView();

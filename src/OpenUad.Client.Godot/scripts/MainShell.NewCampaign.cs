@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using OpenUad.Assets;
 using OpenUad.Core;
+using OpenUad.Core.Battle;
 using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
 
@@ -90,6 +92,8 @@ public partial class MainShell
         var nation = Picker("Nation", nations.Select(n => n.Name), nations.Select(n => n.Id).ToList().IndexOf(current));
         var difficulties = Enum.GetValues<CampaignDifficulty>();
         var difficulty = Picker("Difficulty", difficulties.Select(d => d.ToString()), Array.IndexOf(difficulties, _sim.Difficulty));
+        var prepYears = new[] { 0, 2, 5, 8 };
+        var prepPicker = Picker("Preparation years", prepYears.Select(y => y == 0 ? "0 (none)" : $"{y} years"), 2);
         grid.AddChild(new Label { Text = "Historical AI" });
         var historical = new CheckBox { ButtonPressed = _sim.Ruleset.HistoricalAi,
             TooltipText = "On: computer nations take their historical personalities. Off: each takes a random one." };
@@ -109,7 +113,8 @@ public partial class MainShell
         AddChild(dialog);
         button.Pressed += OpenNewCampaignDialog;
         dialog.Confirmed += () => StartNewCampaign(years[year.Selected], nations[nation.Selected].Id,
-            difficulties[difficulty.Selected], historical.ButtonPressed, shared.ButtonPressed, saved.ButtonPressed, ownFleet.ButtonPressed);
+            difficulties[difficulty.Selected], historical.ButtonPressed, shared.ButtonPressed, saved.ButtonPressed, ownFleet.ButtonPressed,
+            prepYears[Math.Clamp(prepPicker.Selected, 0, prepYears.Length - 1)]);
         if (OS.GetCmdlineUserArgs().Contains("--new-campaign-dialog")) dialog.CallDeferred(Window.MethodName.PopupCentered);
     }
 
@@ -140,7 +145,7 @@ public partial class MainShell
     private FleetCreationScreen? _fleetCreationScreen;
 
     private void StartNewCampaign(int year, string nation, CampaignDifficulty difficulty, bool historicalAi,
-        bool sharedDesigns = false, bool savedDesigns = false, bool createOwnFleet = false)
+        bool sharedDesigns = false, bool savedDesigns = false, bool createOwnFleet = false, int preparationYears = 5)
     {
         if (_gameData is null || !_sim.IsAtTurnBoundary) return;
         if (CampaignFactory.NewCampaignProblem(_gameData, year, nation) is { } problem)
@@ -165,11 +170,15 @@ public partial class MainShell
         _battleLog.Text = "";
         _fleetResultPanel?.Hide();
         _selectedProvince = null;
-        PrepareFleets(skipHumanFleet: createOwnFleet);
+        PrepareFleets(skipHumanFleet: createOwnFleet, preparationYears: preparationYears);
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (createOwnFleet && human is not null && _gameData is not null && _shipCatalog is not null && _hulls.Count > 0)
         {
-            _fleetCreationScreen = new FleetCreationScreen(_gameData, _shipCatalog, _hulls, human.Id, human.DisplayName, year);
+            var startupDesigns = human.Designs
+                .Concat(DesignPoolStore.Load(SharedDesignPoolPath))
+                .Concat(DesignPoolStore.Load(SavedDesignsPath))
+                .GroupBy(d => d.Name, StringComparer.Ordinal).Select(g => g.First()).ToList();
+            _fleetCreationScreen = new FleetCreationScreen(_gameData, _shipCatalog, _hulls, human.Id, human.DisplayName, year, startupDesigns);
             AddChild(_fleetCreationScreen);
             _fleetCreationScreen.FleetChosen += choices => { ApplyStartingFleet(human, choices); FinishNewCampaign(year, nation, difficulty); };
             _fleetCreationScreen.DefaultChosen += () => { ApplyDefaultStartingFleet(human); FinishNewCampaign(year, nation, difficulty); };
@@ -178,17 +187,73 @@ public partial class MainShell
         FinishNewCampaign(year, nation, difficulty);
     }
 
-    private void ApplyStartingFleet(NationState human, IReadOnlyList<(string HullName, int Count)> choices)
+    private void ApplyStartingFleet(NationState human, IReadOnlyList<FleetChoice> choices)
     {
-        var hulls = new List<PartSpec>();
-        foreach (var (hullName, count) in choices)
+        var standardHulls = new List<PartSpec>();
+        int added = 0;
+        var allDesigns = human.Designs
+            .Concat(DesignPoolStore.Load(SharedDesignPoolPath))
+            .Concat(DesignPoolStore.Load(SavedDesignsPath)).ToList();
+        foreach (var choice in choices)
         {
-            var hull = _hulls.FirstOrDefault(h => string.Equals(h.Name, hullName, StringComparison.Ordinal));
+            var hull = _hulls.FirstOrDefault(h => string.Equals(h.Name, choice.HullName, StringComparison.Ordinal));
             if (hull is null) continue;
-            for (int i = 0; i < Math.Clamp(count, 0, 12); i++) hulls.Add(hull);
+            int count = Math.Clamp(choice.Count, 0, 12);
+            var design = choice.DesignName is { Length: > 0 } designName
+                ? allDesigns.FirstOrDefault(d => string.Equals(d.Name, designName, StringComparison.Ordinal)) : null;
+            for (int i = 0; i < count; i++)
+            {
+                if (design is not null && TryAddStartingShipFromDesign(human, hull, design))
+                {
+                    added++;
+                    continue;
+                }
+                standardHulls.Add(hull);
+            }
         }
-        if (hulls.Count == 0) hulls = StartingSquadron(human.Id, 0);
-        AddFleetShips(human, hulls, 0, hulls.Count, 0);
+        if (standardHulls.Count > 0)
+        {
+            AddFleetShips(human, standardHulls, 0, standardHulls.Count, 0);
+            added += standardHulls.Count;
+        }
+        if (added == 0)
+        {
+            var hulls = StartingSquadron(human.Id, 0);
+            AddFleetShips(human, hulls, 0, hulls.Count, 0);
+        }
+    }
+
+    private bool TryAddStartingShipFromDesign(NationState nation, PartSpec hull, ShipBlueprint design)
+    {
+        if (_outfitter is null || _gameData is null || _shipCatalog is null) return false;
+        try
+        {
+            float tonnage = design.TargetDisplacementTons > 0f ? design.TargetDisplacementTons : (hull.TonnageMin + hull.TonnageMax) * 0.5f;
+            if (hull.TonnageMax > 0f) tonnage = Math.Clamp(tonnage, Math.Max(100f, hull.TonnageMin), hull.TonnageMax);
+            var baseOutfit = _outfitter.Outfit(hull, tonnage);
+            if (baseOutfit is null) return false;
+            var outfit = _outfitter.ApplyBlueprint(baseOutfit, design, nation.Id);
+            if (outfit is null || outfit.Fittings.Count == 0) return false;
+            int year = OutfittedDesign.YearOf(hull);
+            string name = NextShipName(nation, $"{nation.DisplayName} {design.Name}");
+            var blueprint = design with { Name = name };
+            var evaluation = ShipDesignEvaluator.Evaluate(blueprint, _shipCatalog, _sim.Params);
+            var spec = OutfittedDesign.ToBattleSpec(outfit, blueprint, _shipCatalog, TorpedoTech.ForYear(_gameData, year), 0, name, _shipStats)
+                with { TotalCrew = evaluation.TotalCrew };
+            nation.Fleet.Add(new FleetShip(name, hull.Params.ShipType, spec)
+            {
+                Blueprint = blueprint, HullPartName = hull.Name, IsStartingShip = true,
+                RangeKm = CampaignFleet.DesignRangeKm(blueprint, _shipCatalog),
+                DesignCost = evaluation.TotalCost is > 0f and var price ? price : null,
+            });
+            _fleetOutfits.Add(spec, outfit);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException or InvalidOperationException)
+        {
+            GD.PushWarning($"Cannot build starting design {design.Name}: {ex.Message}");
+            return false;
+        }
     }
 
     private void ApplyDefaultStartingFleet(NationState human)

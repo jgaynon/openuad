@@ -41,6 +41,7 @@ internal static class P1Tests
         yield return ("Medium/minor squadrons deploy with allies and AI uses multi-front task forces and withdrawals", MinorTaskForcesAndMultiFrontAi);
         yield return ("Mission tech choices map real types, close thresholds are data-driven and dont_shoot flags parse", MissionTechMappingThresholdsAndCustomFlags);
         yield return ("Refit flaw repair and random convoy loss events update economy and bookkeeping", RefitFlawRepairAndRandomConvoyEvents);
+        yield return ("Campaign preparation years control AI starting-fleet generation", PreparationYearsControlStartingFleets);
     }
 
     private static void Assert(bool cond, string msg)
@@ -757,6 +758,23 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void PreparationYearsControlStartingFleets()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var none = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 500);
+        int orderedNone = none.GenerateStartingFleets(data, catalog, skipHuman: true, preparationYears: 0, maxShipsPerNation: 6);
+        Assert(orderedNone == 0 && none.Nations.Where(n => !n.IsHuman).All(n => n.Fleet.Count == 0 && n.Shipyard.Count == 0),
+            "zero preparation years leaves AI nations without starting ships");
+        var shortPrep = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 500);
+        int orderedShort = shortPrep.GenerateStartingFleets(data, catalog, skipHuman: true, preparationYears: 2, maxShipsPerNation: 6);
+        var longPrep = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 500);
+        int orderedLong = longPrep.GenerateStartingFleets(data, catalog, skipHuman: true, preparationYears: 5, maxShipsPerNation: 6);
+        Assert(orderedShort > 0 && orderedLong >= orderedShort, "longer preparation periods generate at least as many AI ships");
+        Assert(longPrep.Nations.Where(n => !n.IsHuman && n.IsMajorPower).Any(n => n.Fleet.Count > 0),
+            "preparation years populate AI starting fleets");
     }
 
     private static void RefitFlawRepairAndRandomConvoyEvents()
