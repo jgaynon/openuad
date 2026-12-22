@@ -340,7 +340,7 @@ public sealed partial class CampaignSimulation
         var priorityPlans = plans.Count == 0 ? plans : plans
             .OrderByDescending(p => p.IsInvasion)
             .ThenBy(p => p.IsHomePatrol)
-            .ThenByDescending(p => p.NeededTonnage)
+            .ThenByDescending(p => p.NeededTonnage * AiFrontWeight(p))
             .ThenBy(p => p.AreaId, StringComparer.Ordinal)
             .ToList();
         var targets = priorityPlans.Select(p => p.AreaId).ToList();
@@ -452,20 +452,25 @@ public sealed partial class CampaignSimulation
                 return patrol;
         }
         if (areas.Count == 0) return null;
-        // Prefer an enemy-held port's connected sea area when a specific invasion province is active.
+        string origin = theatre.StationFor(nation.Id)?.LocationId ?? areas[0].Id;
+        // Prefer an enemy-held port's connected sea area when a specific invasion province is active,
+        // choosing the shortest sea-zone route from that port (then from our own station).
         var enemyPort = theatre.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.Port && enemy is not null &&
             (p.OwnerId == enemy.Id || theatre.StationFor(enemy.Id)?.HomePortId == p.Id));
         if (targetProvince is not null) enemyPort ??= theatre.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.Port && p.OwnerId is not null && p.OwnerId != nation.Id);
         if (enemyPort is not null)
         {
-            foreach (var area in areas)
-                if (FindRoute(theatre, enemyPort.Id, area.Id) is not null) return area.Id;
+            var connected = areas.Where(a => FindRoute(theatre, enemyPort.Id, a.Id) is not null)
+                .OrderBy(a => FindRoute(theatre, enemyPort.Id, a.Id)!.Months)
+                .ThenBy(a => FindRoute(theatre, origin, a.Id)?.Months ?? int.MaxValue)
+                .ThenBy(a => a.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (connected is not null) return connected.Id;
         }
         // Otherwise choose the nearest passable area from the nation's current home/station.
-        string origin = theatre.StationFor(nation.Id)?.LocationId ?? areas[0].Id;
         return areas.Where(a => a.Id != origin && FindRoute(theatre, origin, a.Id) is not null)
-            .OrderBy(a => FindRoute(theatre, origin, a.Id)!.Months).Select(a => a.Id).FirstOrDefault()
-            ?? areas.FirstOrDefault(a => a.Id != origin)?.Id;
+            .OrderBy(a => FindRoute(theatre, origin, a.Id)!.Months).ThenBy(a => a.Id, StringComparer.Ordinal).Select(a => a.Id).FirstOrDefault()
+            ?? areas.Where(a => a.Id != origin).OrderBy(a => a.Id, StringComparer.Ordinal).Select(a => a.Id).FirstOrDefault();
     }
 
     private static SeaRoute? FindRoute(FleetTheatre theatre, string from, string to) => theatre.Map.FindRoute(from, to);

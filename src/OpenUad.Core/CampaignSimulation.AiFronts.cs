@@ -152,16 +152,20 @@ public sealed partial class CampaignSimulation
         result.Add(primary);
         int extras = Math.Max(0, Params.GetInt("ai_secondary_front_areas", 1));
         if (extras <= 0) return result;
+        float maxRouteMonths = MathF.Max(0.5f, Params.GetFloat("ai_secondary_front_max_route_months", 2f));
         string? origin = theatre.StationFor(nation.Id)?.HomePortId ?? theatre.StationFor(nation.Id)?.LocationId;
         var enemyPorts = theatre.Map.Places.Where(p => p.Kind == CampaignPlaceKind.Port &&
             (p.OwnerId == enemy.Id || theatre.StationFor(enemy.Id)?.HomePortId == p.Id)).ToList();
         var candidates = theatre.Map.Places.Where(p => p.Kind == CampaignPlaceKind.SeaArea)
             .Where(a => !string.Equals(a.Id, primary, StringComparison.Ordinal))
-            .Where(a => enemyPorts.Any(port => FindRoute(theatre, port.Id, a.Id) is not null))
-            .Where(a => origin is null || FindRoute(theatre, origin, a.Id) is not null)
-            .OrderBy(a => enemyPorts.Min(port => FindRoute(theatre, port.Id, a.Id)?.Months ?? float.MaxValue))
-            .ThenBy(a => a.Id, StringComparer.Ordinal)
-            .Select(a => a.Id)
+            .Select(a => (Area: a,
+                PortMonths: enemyPorts.Count == 0 ? float.MaxValue : enemyPorts.Min(port => FindRoute(theatre, port.Id, a.Id)?.Months ?? float.MaxValue),
+                PrimaryMonths: FindRoute(theatre, primary, a.Id)?.Months ?? float.MaxValue))
+            .Where(x => origin is null || FindRoute(theatre, origin, x.Area.Id) is not null)
+            .Where(x => x.PortMonths <= maxRouteMonths || x.PrimaryMonths <= maxRouteMonths)
+            .OrderBy(x => x.PortMonths + x.PrimaryMonths)
+            .ThenBy(x => x.Area.Id, StringComparer.Ordinal)
+            .Select(x => x.Area.Id)
             .Distinct(StringComparer.Ordinal)
             .ToList();
         foreach (string area in candidates)
@@ -176,6 +180,14 @@ public sealed partial class CampaignSimulation
         string.Equals(force.PatrolAreaId, areaId, StringComparison.Ordinal) ||
         (force.Route.Count > 0 && string.Equals(force.Route[^1], areaId, StringComparison.Ordinal)) ||
         (!force.IsMain && string.Equals(force.LocationId, areaId, StringComparison.Ordinal));
+
+    /// <summary>Front weight for allocation: objective urgency adjusted for sea-route distance.</summary>
+    private float AiFrontWeight(AiFrontPlan plan)
+    {
+        float baseWeight = plan.IsInvasion ? 1.5f : plan.IsHomePatrol ? 0.4f : plan.IsSecondary ? 0.7f : 1f;
+        float penalty = Math.Clamp(Params.GetFloat("ai_front_distance_penalty", 0.15f), 0f, 1f);
+        return baseWeight / (1f + MathF.Max(0f, plan.DistanceMonths) * penalty);
+    }
 
     /// <summary>
     /// Greedily moves ships from the main reserve or other detachments to the front where the weighted
@@ -192,7 +204,7 @@ public sealed partial class CampaignSimulation
         float ShipTonnage(string name) => nation.Fleet.FirstOrDefault(s => s.Name == name)?.Spec.Tonnage ?? 0f;
         float MainTonnage() => main.ShipNames.Sum(ShipTonnage);
         float DetachmentTonnage(TaskForceState force) => force.ShipNames.Sum(ShipTonnage);
-        float Weight(AiFrontPlan plan) => plan.IsInvasion ? 1.5f : plan.IsHomePatrol ? 0.4f : plan.IsSecondary ? 0.7f : 1f;
+        float Weight(AiFrontPlan plan) => AiFrontWeight(plan);
 
         var planIndices = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         for (int i = 0; i < linked; i++)
