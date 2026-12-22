@@ -259,6 +259,7 @@ public partial class MainShell : Control
                 _settingsScreen.QueueFree();
                 _settingsScreen = null;
             }
+            if (_menu is not null) BuildMainMenu();
         };
     }
 
@@ -1457,11 +1458,12 @@ public partial class MainShell : Control
         int current = _tabs.GetCurrentTab();
         if (current < 0 || _tabs.GetChild(current).Name != "3D Ship Constructor") return;
         if (!(key.CtrlPressed || key.MetaPressed)) return;
+        string action = GameSettings.Current.ActionFor(key.Keycode);
         bool handled = true;
-        if (key.Keycode == Key.Z && key.ShiftPressed) RedoDesignerChange();
-        else if (key.Keycode == Key.Z) UndoDesignerChange();
-        else if (key.Keycode == Key.Y) RedoDesignerChange();
-        else if (key.Keycode == Key.S) SaveCurrentDesign();
+        if (action == "ConstructorUndo" && key.ShiftPressed) RedoDesignerChange();
+        else if (action == "ConstructorUndo") UndoDesignerChange();
+        else if (action == "ConstructorRedo") RedoDesignerChange();
+        else if (action == "ConstructorSave") SaveCurrentDesign();
         else handled = false;
         if (handled) GetViewport().SetInputAsHandled();
     }

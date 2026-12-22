@@ -31,7 +31,8 @@ public static class UiSfx
         {
             float scale = Math.Clamp(VolumeScale, 0f, 1f);
             if (scale <= 0f) return;
-            var player = new AudioStreamPlayer { Stream = stream, VolumeDb = -12f + Mathf.LinearToDb(scale) };
+            string bus = AudioServer.GetBusIndex("SFX") >= 0 ? "SFX" : "Master";
+            var player = new AudioStreamPlayer { Stream = stream, Bus = bus, VolumeDb = -12f + Mathf.LinearToDb(scale) };
             player.Finished += player.QueueFree;
             context.AddChild(player);
             player.Play();

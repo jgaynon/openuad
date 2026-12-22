@@ -42,6 +42,9 @@ public partial class MainShell
 
         var inspect = new Button { Text = "Inspect", TooltipText = "Inspect a vanilla campaign save (.bin) read-only." };
         bar.AddChild(inspect);
+        var convert = new Button { Text = "Convert", TooltipText = "Convert a legacy .openuad JSON save to the current version without changing the source." };
+        bar.AddChild(convert);
+        convert.Pressed += OpenConvertSaveDialog;
         var feedback = new Button
         {
             Text = "Feedback",
@@ -67,6 +70,54 @@ public partial class MainShell
             vanillaFiles.PopupCenteredRatio(0.7f);
         };
         vanillaFiles.FileSelected += InspectVanillaSave;
+    }
+
+    private FileDialog? _convertSourceFileDialog, _convertTargetFileDialog;
+    private string? _convertSourcePath;
+
+    private void OpenConvertSaveDialog()
+    {
+        _convertSourceFileDialog ??= new FileDialog
+        {
+            Access = FileDialog.AccessEnum.Filesystem, FileMode = FileDialog.FileModeEnum.OpenFile,
+            Title = "Choose a legacy OpenUAD save to convert",
+        };
+        if (_convertSourceFileDialog.GetParent() is null)
+        {
+            _convertSourceFileDialog.AddFilter("*.openuad", "OpenUAD campaign saves");
+            AddChild(_convertSourceFileDialog);
+            _convertSourceFileDialog.FileSelected += path =>
+            {
+                _convertSourcePath = path;
+                _convertTargetFileDialog ??= new FileDialog
+                {
+                    Access = FileDialog.AccessEnum.Filesystem, FileMode = FileDialog.FileModeEnum.SaveFile,
+                    Title = "Save converted campaign as",
+                };
+                if (_convertTargetFileDialog.GetParent() is null)
+                {
+                    _convertTargetFileDialog.AddFilter("*.openuad", "OpenUAD campaign saves");
+                    AddChild(_convertTargetFileDialog);
+                    _convertTargetFileDialog.FileSelected += target =>
+                    {
+                        if (_convertSourcePath is null) return;
+                        try
+                        {
+                            OpenUadCampaignSave.ResaveCurrent(_convertSourcePath, target, _sim.Params, _battleRules);
+                            SetCampaignFileStatus($"Converted {Path.GetFileName(_convertSourcePath)} to {Path.GetFileName(target)}.");
+                        }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
+                        {
+                            SetCampaignFileStatus($"Conversion failed: {ex.Message}");
+                        }
+                    };
+                }
+                _convertTargetFileDialog.CurrentPath = Path.GetDirectoryName(Path.GetFullPath(path)) ?? "";
+                _convertTargetFileDialog.CurrentFile = Path.GetFileNameWithoutExtension(path) + "-converted.openuad";
+                _convertTargetFileDialog.PopupCenteredRatio(0.7f);
+            };
+        }
+        _convertSourceFileDialog.PopupCenteredRatio(0.7f);
     }
 
     private void InspectVanillaSave(string path)

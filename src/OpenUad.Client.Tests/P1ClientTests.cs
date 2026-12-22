@@ -52,16 +52,23 @@ public class P1ClientTests : TestClass
     {
         string folder = Directory.CreateTempSubdirectory("openuad-settings-").FullName;
         string path = Path.Combine(folder, "settings.json");
-        var settings = new GameSettings { MasterVolume = 40, MusicVolume = 30, SfxVolume = 0, Fullscreen = true, VSync = false, FpsLimit = 0 };
+        var settings = new GameSettings { MasterVolume = 40, MusicVolume = 30, SfxVolume = 0, Fullscreen = true, VSync = false,
+            FpsLimit = 0, Language = "de", ResolutionWidth = 1600, ResolutionHeight = 900, RenderScale = 125 };
         settings.SetKey("Pause", Key.P);
+        settings.SetKey("ConstructorUndo", Key.U);
         Check.That(settings.Save(path, out string? error), $"settings save: {error}");
         var loaded = GameSettings.Load(path);
         Check.That(loaded.MasterVolume == 40 && loaded.MusicVolume == 30 && loaded.SfxVolume == 0 &&
-            loaded.Fullscreen && !loaded.VSync && loaded.FpsLimit == 0, "settings values round-trip");
+            loaded.Fullscreen && !loaded.VSync && loaded.FpsLimit == 0 && loaded.Language == "de" &&
+            loaded.ResolutionWidth == 1600 && loaded.ResolutionHeight == 900 && loaded.RenderScale == 125,
+            "settings values round-trip");
         Check.That(loaded.KeyFor("Pause") == Key.P && loaded.ActionFor(Key.P) == "Pause" &&
-            loaded.KeyFor("Fire") == Key.F, "key bindings round-trip and keep defaults");
+            loaded.KeyFor("Fire") == Key.F && loaded.KeyFor("ConstructorUndo") == Key.U,
+            "key bindings round-trip and keep defaults");
         loaded.ResetDefaults();
-        Check.That(loaded.KeyFor("Pause") == Key.Space && loaded.MasterVolume == 100 && loaded.FpsLimit == 60,
+        Check.That(loaded.KeyFor("Pause") == Key.Space && loaded.KeyFor("ConstructorUndo") == Key.Z &&
+            loaded.MasterVolume == 100 && loaded.FpsLimit == 60 && loaded.Language == "en" &&
+            loaded.ResolutionWidth == 1920 && loaded.RenderScale == 100,
             "reset restores default options and bindings");
     }
 
@@ -74,8 +81,20 @@ public class P1ClientTests : TestClass
             buttons.Any(b => b.Text == "Reset defaults"), "settings screen has back, save and reset buttons");
         Check.That(Descendants(screen).OfType<HSlider>().Count() >= 3, "settings screen has audio sliders");
         Check.That(Descendants(screen).OfType<CheckBox>().Count() >= 2, "settings screen has graphics checkboxes");
-        Check.That(Descendants(screen).OfType<OptionButton>().Any(), "settings screen has a frame-limit picker");
+        Check.That(Descendants(screen).OfType<OptionButton>().Count() >= 4,
+            "settings screen has language, frame-limit, resolution and render-scale pickers");
         buttons.First(b => b.Text == "Reset defaults").EmitSignal(BaseButton.SignalName.Pressed);
+    }
+
+    [Test]
+    public void LocalizationTranslatesAndFallsBack()
+    {
+        Loc.Language = "en";
+        Check.That(Loc.T("menu.options", "Options") == "Options", "English uses the fallback label");
+        Loc.Language = "es";
+        Check.That(Loc.T("menu.options", "Options") == "Opciones" && Loc.T("missing.key", "Fallback") == "Fallback",
+            "Spanish translates known keys and falls back for unknown ones");
+        Loc.Language = "en";
     }
 
     [Test]

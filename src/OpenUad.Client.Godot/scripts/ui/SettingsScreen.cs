@@ -16,7 +16,7 @@ public partial class SettingsScreen : Control
     private Label? _status;
     private HSlider? _masterSlider, _musicSlider, _sfxSlider;
     private CheckBox? _fullscreen, _vsync;
-    private OptionButton? _fpsPicker;
+    private OptionButton? _fpsPicker, _languagePicker, _resolutionPicker, _renderPicker;
     private Label? _masterValue, _musicValue, _sfxValue;
 
     private static readonly int[] FpsOptions = { 30, 60, 120, 144, 0 };
@@ -42,10 +42,10 @@ public partial class SettingsScreen : Control
 
         var header = new HBoxContainer();
         root.AddChild(header);
-        var title = Ui.Label("Options", UiTheme.FontSizeTitle, UiTheme.Accent);
+        var title = Ui.Label(Loc.T("options.title", "Options"), UiTheme.FontSizeTitle, UiTheme.Accent);
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         header.AddChild(title);
-        var close = new Button { Text = "Back" };
+        var close = new Button { Text = Loc.T("options.back", "Back") };
         close.Pressed += () =>
         {
             _settings.Save(GameSettings.DefaultPath, out _);
@@ -60,46 +60,69 @@ public partial class SettingsScreen : Control
         scroll.AddChild(body);
         root.AddChild(scroll);
 
+        // General: language.
+        var general = new GridContainer { Columns = 2 };
+        general.AddThemeConstantOverride("h_separation", 12);
+        general.AddThemeConstantOverride("v_separation", 6);
+        body.AddChild(general);
+        general.AddChild(new Label { Text = Loc.T("options.language", "Language") });
+        _languagePicker = new OptionButton { FitToLongestItem = false, ClipText = true };
+        foreach (var (code, label) in Loc.Languages)
+        {
+            _languagePicker.AddItem(label);
+            _languagePicker.SetItemMetadata(_languagePicker.ItemCount - 1, code);
+        }
+        for (int i = 0; i < _languagePicker.ItemCount; i++)
+            if (_languagePicker.GetItemMetadata(i).AsString() == _settings.Language) _languagePicker.Select(i);
+        _languagePicker.ItemSelected += i =>
+        {
+            _settings.Language = _languagePicker.GetItemMetadata((int)i).AsString();
+            Loc.Language = _settings.Language;
+            _settings.Apply(this);
+            if (_status is not null) _status.Text = "Language changes apply to rebuilt screens.";
+        };
+        general.AddChild(_languagePicker);
+
         // Audio.
-        body.AddChild(Ui.SectionHeader("Audio"));
+        body.AddChild(Ui.SectionHeader(Loc.T("options.audio", "Audio")));
         var audio = new VBoxContainer();
         audio.AddThemeConstantOverride("separation", 4);
         body.AddChild(audio);
-        (_masterSlider, _masterValue) = SliderRow(audio, "Master volume", _settings.MasterVolume, v =>
+        (_masterSlider, _masterValue) = SliderRow(audio, Loc.T("options.master", "Master volume"), _settings.MasterVolume, v =>
         {
             _settings.MasterVolume = (int)v;
             _settings.Apply(this);
         });
-        (_musicSlider, _musicValue) = SliderRow(audio, "Music volume", _settings.MusicVolume, v =>
+        (_musicSlider, _musicValue) = SliderRow(audio, Loc.T("options.music", "Music volume"), _settings.MusicVolume, v =>
         {
             _settings.MusicVolume = (int)v;
             _settings.Apply(this);
         });
-        (_sfxSlider, _sfxValue) = SliderRow(audio, "UI/effects volume", _settings.SfxVolume, v =>
+        (_sfxSlider, _sfxValue) = SliderRow(audio, Loc.T("options.sfx", "UI/effects volume"), _settings.SfxVolume, v =>
         {
             _settings.SfxVolume = (int)v;
             _settings.Apply(this);
         });
 
         // Graphics.
-        body.AddChild(Ui.SectionHeader("Graphics and display"));
+        body.AddChild(Ui.SectionHeader(Loc.T("options.graphics", "Graphics and display")));
         var graphics = new GridContainer { Columns = 2 };
         graphics.AddThemeConstantOverride("h_separation", 12);
         graphics.AddThemeConstantOverride("v_separation", 6);
         body.AddChild(graphics);
-        graphics.AddChild(new Label { Text = "Fullscreen" });
+        graphics.AddChild(new Label { Text = Loc.T("options.fullscreen", "Fullscreen") });
         _fullscreen = new CheckBox { ButtonPressed = _settings.Fullscreen };
         _fullscreen.Toggled += on => { _settings.Fullscreen = on; _settings.Apply(this); };
         graphics.AddChild(_fullscreen);
-        graphics.AddChild(new Label { Text = "VSync" });
+        graphics.AddChild(new Label { Text = Loc.T("options.vsync", "VSync") });
         _vsync = new CheckBox { ButtonPressed = _settings.VSync };
         _vsync.Toggled += on => { _settings.VSync = on; _settings.Apply(this); };
         graphics.AddChild(_vsync);
-        graphics.AddChild(new Label { Text = "Frame limit" });
+        graphics.AddChild(new Label { Text = Loc.T("options.fps", "Frame limit") });
         _fpsPicker = new OptionButton { FitToLongestItem = false, ClipText = true };
         foreach (int fps in FpsOptions)
         {
-            _fpsPicker.AddItem(fps == 0 ? "Unlimited" : $"{fps} FPS");
+            _fpsPicker.AddItem(fps == 0 ? Loc.T("options.unlimited", "Unlimited") : $"{fps} FPS");
             _fpsPicker.SetItemMetadata(_fpsPicker.ItemCount - 1, fps);
         }
         int selected = _fpsPicker.ItemCount - 1;
@@ -112,9 +135,41 @@ public partial class SettingsScreen : Control
             _settings.Apply(this);
         };
         graphics.AddChild(_fpsPicker);
+        graphics.AddChild(new Label { Text = Loc.T("options.resolution", "Resolution") });
+        _resolutionPicker = new OptionButton { FitToLongestItem = false, ClipText = true };
+        foreach (var (w, h) in GameSettings.Resolutions)
+        {
+            _resolutionPicker.AddItem($"{w} x {h}");
+            _resolutionPicker.SetItemMetadata(_resolutionPicker.ItemCount - 1, $"{w}x{h}");
+            if (w == _settings.ResolutionWidth && h == _settings.ResolutionHeight) _resolutionPicker.Select(_resolutionPicker.ItemCount - 1);
+        }
+        _resolutionPicker.ItemSelected += i =>
+        {
+            string[] parts = _resolutionPicker.GetItemMetadata((int)i).AsString().Split('x');
+            if (parts.Length == 2 && int.TryParse(parts[0], out int w) && int.TryParse(parts[1], out int h))
+            {
+                _settings.ResolutionWidth = w; _settings.ResolutionHeight = h;
+                _settings.Apply(this);
+            }
+        };
+        graphics.AddChild(_resolutionPicker);
+        graphics.AddChild(new Label { Text = Loc.T("options.render", "3D scale") });
+        _renderPicker = new OptionButton { FitToLongestItem = false, ClipText = true };
+        foreach (int scale in GameSettings.RenderScales)
+        {
+            _renderPicker.AddItem($"{scale}%");
+            _renderPicker.SetItemMetadata(_renderPicker.ItemCount - 1, scale);
+            if (scale == _settings.RenderScale) _renderPicker.Select(_renderPicker.ItemCount - 1);
+        }
+        _renderPicker.ItemSelected += i =>
+        {
+            _settings.RenderScale = _renderPicker.GetItemMetadata((int)i).AsInt32();
+            _settings.Apply(this);
+        };
+        graphics.AddChild(_renderPicker);
 
         // Key bindings.
-        body.AddChild(Ui.SectionHeader("Battle key bindings"));
+        body.AddChild(Ui.SectionHeader(Loc.T("options.bindings", "Battle key bindings")));
         body.AddChild(Ui.Label("Choose a binding, then press the new key. Escape cancels capture.", 12, UiTheme.TextSecondary));
         var bindings = new GridContainer { Columns = 2 };
         bindings.AddThemeConstantOverride("h_separation", 12);
@@ -133,7 +188,7 @@ public partial class SettingsScreen : Control
         body.AddChild(_status);
         var actions = new HBoxContainer();
         actions.AddThemeConstantOverride("separation", 8);
-        var reset = new Button { Text = "Reset defaults", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var reset = new Button { Text = Loc.T("options.reset", "Reset defaults"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         reset.Pressed += () =>
         {
             _settings.ResetDefaults();
@@ -141,7 +196,7 @@ public partial class SettingsScreen : Control
             _status!.Text = "Defaults restored (not saved until Save or Back).";
         };
         actions.AddChild(reset);
-        var save = new Button { Text = "Save & Close", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var save = new Button { Text = Loc.T("options.save", "Save & Close"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         save.Pressed += () =>
         {
             bool ok = _settings.Save(GameSettings.DefaultPath, out string? error);
@@ -207,6 +262,15 @@ public partial class SettingsScreen : Control
         if (_fpsPicker is not null)
             for (int i = 0; i < _fpsPicker.ItemCount; i++)
                 if (_fpsPicker.GetItemMetadata(i).AsInt32() == _settings.FpsLimit) _fpsPicker.Select(i);
+        if (_languagePicker is not null)
+            for (int i = 0; i < _languagePicker.ItemCount; i++)
+                if (_languagePicker.GetItemMetadata(i).AsString() == _settings.Language) _languagePicker.Select(i);
+        if (_resolutionPicker is not null)
+            for (int i = 0; i < _resolutionPicker.ItemCount; i++)
+                if (_resolutionPicker.GetItemMetadata(i).AsString() == $"{_settings.ResolutionWidth}x{_settings.ResolutionHeight}") _resolutionPicker.Select(i);
+        if (_renderPicker is not null)
+            for (int i = 0; i < _renderPicker.ItemCount; i++)
+                if (_renderPicker.GetItemMetadata(i).AsInt32() == _settings.RenderScale) _renderPicker.Select(i);
         foreach (var (id, button) in _keyButtons) button.Text = _settings.KeyFor(id).ToString();
     }
 }

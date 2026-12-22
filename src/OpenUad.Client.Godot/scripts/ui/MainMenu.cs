@@ -56,37 +56,37 @@ public partial class MainMenu : Control
 
         column.AddChild(new Control { CustomMinimumSize = new Vector2(0, 12) });
 
-        var newButton = Ui.PrimaryButton("New Campaign");
+        var newButton = Ui.PrimaryButton(Loc.T("menu.new", "New Campaign"));
         newButton.TooltipText = "Choose a start year, nation, difficulty and AI, then begin a fresh campaign.";
         newButton.Pressed += () => { UiSfx.Click(this); NewCampaignPressed?.Invoke(); };
         column.AddChild(newButton);
 
-        var continueButton = Ui.PrimaryButton("Continue");
+        var continueButton = Ui.PrimaryButton(Loc.T("menu.continue", "Continue"));
         continueButton.TooltipText = "Load your most recently saved campaign.";
         continueButton.Pressed += () => { UiSfx.Click(this); ContinuePressed?.Invoke(); };
         column.AddChild(continueButton);
 
-        var missionsButton = Ui.PrimaryButton("Missions & Battles");
+        var missionsButton = Ui.PrimaryButton(Loc.T("menu.missions", "Missions & Battles"));
         missionsButton.TooltipText = "Play scripted missions from missions.csv or resume a saved mid-battle fight.";
         missionsButton.Pressed += () => { UiSfx.Click(this); MissionsPressed?.Invoke(); };
         column.AddChild(missionsButton);
 
-        var optionsButton = Ui.PrimaryButton("Options");
+        var optionsButton = Ui.PrimaryButton(Loc.T("menu.options", "Options"));
         optionsButton.TooltipText = "Audio, display and battle key bindings.";
         optionsButton.Pressed += () => { UiSfx.Click(this); OptionsPressed?.Invoke(); };
         column.AddChild(optionsButton);
 
-        var loadButton = Ui.PrimaryButton("Load Game");
+        var loadButton = Ui.PrimaryButton(Loc.T("menu.load", "Load Game"));
         loadButton.TooltipText = "Pick a saved campaign, or browse for a vanilla save.";
         loadButton.Pressed += () => { UiSfx.Click(this); LoadGamePressed?.Invoke(); };
         column.AddChild(loadButton);
 
-        var feedbackButton = Ui.PrimaryButton("Send Feedback");
+        var feedbackButton = Ui.PrimaryButton(Loc.T("menu.feedback", "Send Feedback"));
         feedbackButton.TooltipText = "Report a problem or idea. Saved locally under user://feedback/.";
         feedbackButton.Pressed += () => { UiSfx.Click(this); FeedbackPressed?.Invoke(); };
         column.AddChild(feedbackButton);
 
-        var quitButton = Ui.PrimaryButton("Quit");
+        var quitButton = Ui.PrimaryButton(Loc.T("menu.quit", "Quit"));
         quitButton.Pressed += () => { UiSfx.Click(this); QuitPressed?.Invoke(); };
         column.AddChild(quitButton);
 
