@@ -356,6 +356,14 @@ internal static class P1Tests
         Assert(repaired.Status == SavedVesselStatus.Repairing &&
             MathF.Abs((repaired.RepairProgress ?? 0f) - expectedBlocked) < 0.05f,
             $"blockade halves repair progress ({repaired.RepairProgress} vs {expectedBlocked})");
+        var personality = AiPersonality.FromGameData(BattleFixtures.LoadVanillaTables())["german_ai"];
+        rival.Personality = personality;
+        rival.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false,
+            ShipyardCapacity: 100_000f, ShipyardExpansionTotalMonths: 5,
+            ShipyardExpansionAmount: 1000f, ShipyardExpansionMonthsLeft: 5);
+        sim.NextTurn();
+        Assert(rival.ImportedEconomy.ShipyardExpansionMonthsLeft == 5,
+            "blockade stalls imported AI shipyard-expansion schemes");
 
         var baseline = Sim(p, rules);
         var baseRival = baseline.Nations[1];
@@ -364,6 +372,10 @@ internal static class P1Tests
         baseRival.ShipyardExpansionMonthsLeft = 5;
         baseRival.ShipyardExpansionTotalMonths = 5;
         baseRival.ShipyardExpansionAmount = 1000f;
+        baseRival.Personality = personality;
+        baseRival.ImportedEconomy = new SavedEconomyInputs(0, 0, 0, 0, 0, 1, 0, 0, false,
+            ShipyardCapacity: 100_000f, ShipyardExpansionTotalMonths: 5,
+            ShipyardExpansionAmount: 1000f, ShipyardExpansionMonthsLeft: 5);
         var baseDamaged = Ship("Damaged imported") with
         {
             Condition = 0.5f,
@@ -373,8 +385,8 @@ internal static class P1Tests
         baseline.NextTurn();
         Assert(baseRival.ShipyardQueue.Single().MonthsRemaining == 4 &&
             baseRival.SubmarineOrders.Single().MonthsRemaining == 4 &&
-            baseRival.ShipyardExpansionMonthsLeft == 4,
-            "unblockaded shipyard advances ships, submarines and development normally");
+            baseRival.ImportedEconomy.ShipyardExpansionMonthsLeft == 4,
+            "unblockaded shipyard advances ships, submarines and imported development normally");
         float expectedNormal = 100f / repairMonths;
         var normalRepair = baseRival.Fleet.Single(ship => ship.Name == "Damaged imported").ImportedState!;
         Assert(normalRepair.Status == SavedVesselStatus.Repairing &&

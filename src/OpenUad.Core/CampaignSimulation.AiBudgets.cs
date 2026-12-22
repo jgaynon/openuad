@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using OpenUad.Core.Battle;
 
 namespace OpenUad.Core;
 
@@ -76,7 +77,18 @@ public sealed partial class CampaignSimulation
         // Shipyard development (2ce190): active work ticks down; an AI with no work starts a scheme when the
         // expected monthly cost clears ai_shipyard_threshold_cost; negative cash cancels the work.
         int previousMonths = economy.ShipyardExpansionMonthsLeft;
-        int monthsLeft = Math.Max(0, economy.ShipyardExpansionMonthsLeft - 1);
+        bool blockadeStalled = false;
+        if (nation.IsBlockaded)
+        {
+            float stallChance = Math.Clamp(Params.GetFloat("blockade_shipyard_stall_chance", 0.25f), 0f, 1f);
+            if (stallChance > 0f)
+            {
+                var random = new BattleRandom(AiPersonality.Mix(
+                    $"blockade-ai-development/{nation.Id}/{CurrentTurn}", RandomSeed));
+                if (random.NextFloat() < stallChance) blockadeStalled = true;
+            }
+        }
+        int monthsLeft = blockadeStalled ? previousMonths : Math.Max(0, previousMonths - 1);
         int totalMonths = economy.ShipyardExpansionTotalMonths;
         float amount = economy.ShipyardExpansionAmount;
         if (monthsLeft == 0)
@@ -90,7 +102,7 @@ public sealed partial class CampaignSimulation
             totalMonths = 0;
             amount = 0f;
         }
-        else if (monthsLeft == 0)
+        else if (monthsLeft == 0 && !blockadeStalled)
         {
             float rate = 0.5f;
             float minTime = Params.GetFloat("shipyard_dev_min_time_months", 6f);
