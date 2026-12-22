@@ -246,6 +246,7 @@ public sealed partial class CampaignSimulation
         }
         var random = new BattleRandom(AiPersonality.Mix($"subbattle/{state.Id}/{state.Round}", RandomSeed));
         state.Round++;
+        state.LastAction = action.ToString();
         switch (action)
         {
             case SubmarineBattleAction.Withdraw:
@@ -296,6 +297,7 @@ public sealed partial class CampaignSimulation
             int kills = Math.Clamp(1 + (int)MathF.Floor(spec.Attack * 0.5f * multiplier), 1, state.Transports);
             state.Transports -= kills;
             state.TransportsSunk += kills;
+            state.TorpedoHits += kills;
             float capacity = kills * 1.5f * multiplier;
             state.TransportDamage += capacity;
             enemy.TransportCapacity = MathF.Max(0f, enemy.TransportCapacity - capacity);
@@ -315,6 +317,7 @@ public sealed partial class CampaignSimulation
             {
                 float damage = 10f + spec.Attack * 2f;
                 state.EscortHull -= damage;
+                state.EscortHits++;
                 string targetName = state.EscortNames[random.Index(state.EscortNames.Count)];
                 var escort = enemy.Fleet.FirstOrDefault(s => s.Name == targetName && !s.IsSunk);
                 if (escort is not null)
@@ -341,10 +344,12 @@ public sealed partial class CampaignSimulation
         float chance = Math.Clamp(0.12f + state.EscortNames.Count * 0.05f - spec.Stealth * 0.025f, 0.05f, 0.65f);
         if (random.NextFloat() >= chance)
         {
+            state.DepthChargesMissed++;
             state.Log.Add($"Round {state.Round}: depth charges miss {sub.Name}.");
             return;
         }
         float damage = 6f + state.EscortNames.Count * 3f;
+        state.DepthChargeHits++;
         state.SubmarineHull -= damage;
         state.Log.Add($"Round {state.Round}: depth charges hit {sub.Name} (-{damage:F0} hull).");
         if (state.SubmarineHull > 0f) return;

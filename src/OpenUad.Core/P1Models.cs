@@ -78,6 +78,16 @@ public sealed class SubmarineBattleState
     public string? BattleTypeId { get; set; }
     public string MissionTitle { get; set; } = "";
     public string MissionText { get; set; } = "";
+    /// <summary>Most recent action chosen by the boat (Attack/Evade/Withdraw).</summary>
+    public string LastAction { get; set; } = "";
+    /// <summary>Successful torpedo attack rounds against transports or escorts.</summary>
+    public int TorpedoHits { get; set; }
+    /// <summary>Successful torpedo hits on escorts.</summary>
+    public int EscortHits { get; set; }
+    /// <summary>Depth-charge attacks that damaged the boat.</summary>
+    public int DepthChargeHits { get; set; }
+    /// <summary>Depth-charge attacks that missed the boat.</summary>
+    public int DepthChargesMissed { get; set; }
 }
 
 public enum SubmarineBattleAction { Attack = 0, Evade = 1, Withdraw = 2 }

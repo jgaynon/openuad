@@ -220,21 +220,46 @@ public partial class MainShell
         if (activeBattle is not null)
         {
             var enemyNation = _sim.Nation(activeBattle.DefenderNationId);
+            string enemyName = enemyNation?.DisplayName ?? activeBattle.DefenderNationId;
             opsBox.AddChild(Ui.Label($"{(activeBattle.MissionTitle.Length > 0 ? activeBattle.MissionTitle : "Engagement")} off {activeBattle.LocationId}: " +
-                $"{activeBattle.SubmarineName} vs {enemyNation?.DisplayName ?? activeBattle.DefenderNationId} - round {activeBattle.Round}" +
+                $"{activeBattle.SubmarineName} vs {enemyName} - round {activeBattle.Round}" +
                 (activeBattle.BattleTypeId is { Length: > 0 } typeId ? $" [{typeId}]" : ""), 13, UiTheme.Accent));
             if (activeBattle.MissionText.Length > 0)
                 opsBox.AddChild(Ui.Label(activeBattle.MissionText, 11, UiTheme.TextSecondary));
+            opsBox.AddChild(new SubmarineActionPlot(activeBattle, _sim.SubmarineClass(activeBattle.SubmarineClassId),
+                human.DisplayName, enemyName) { SizeFlagsHorizontal = SizeFlags.ExpandFill });
             opsBox.AddChild(Ui.Label($"Boat hull {activeBattle.SubmarineHull:F0} - escort hull {activeBattle.EscortHull:F0} - " +
-                $"transports left {activeBattle.Transports} - sunk {activeBattle.TransportsSunk}", 12, UiTheme.TextPrimary));
+                $"transports left {activeBattle.Transports} (sunk {activeBattle.TransportsSunk}) - " +
+                $"torpedo hits {activeBattle.TorpedoHits} / escort hits {activeBattle.EscortHits} - " +
+                $"depth-charge hits {activeBattle.DepthChargeHits}, misses {activeBattle.DepthChargesMissed}", 12, UiTheme.TextPrimary));
             if (activeBattle.Log.Count > 0)
-                opsBox.AddChild(Ui.Label(string.Join("\n", activeBattle.Log.TakeLast(4)), 11, UiTheme.TextSecondary));
+            {
+                var (logScroll, logBox) = Ui.Scroll();
+                logScroll.CustomMinimumSize = new Vector2(0, 92);
+                logScroll.HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled;
+                foreach (string entry in activeBattle.Log.TakeLast(10))
+                {
+                    var line = Ui.Label(entry, 11, UiTheme.TextSecondary);
+                    line.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+                    logBox.AddChild(line);
+                }
+                opsBox.AddChild(logScroll);
+            }
             var actions = new HBoxContainer();
             actions.AddThemeConstantOverride("separation", 6);
             foreach (var action in new[] { SubmarineBattleAction.Attack, SubmarineBattleAction.Evade, SubmarineBattleAction.Withdraw })
             {
                 var act = action;
-                var button = new Button { Text = act.ToString(), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                var button = new Button
+                {
+                    Text = act.ToString(), SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                    TooltipText = act switch
+                    {
+                        SubmarineBattleAction.Attack => "Fire a torpedo spread at transports and escorts.",
+                        SubmarineBattleAction.Evade => "Go deep and try to slip away from the escorts.",
+                        _ => "Break off the attack and withdraw.",
+                    },
+                };
                 button.Pressed += () =>
                 {
                     _submarineBattleMessage = _sim.ResolveSubmarineBattleAction(activeBattle.Id, act);

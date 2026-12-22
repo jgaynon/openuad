@@ -655,6 +655,9 @@ internal static class P1Tests
         Assert(!battle!.Active && battle.Result != "Active" && battle.TransportsSunk > 0 && battle.VictoryPointsGained > 0f,
             "tactical submarine attack resolves with transports sunk and war score");
         Assert(battle.Log.Count >= 2, "tactical battle keeps a round log");
+        Assert(battle.LastAction == "Attack" && battle.TorpedoHits > 0 &&
+            battle.DepthChargeHits + battle.DepthChargesMissed > 0,
+            "tactical battle tracks last action, torpedo hits and depth-charge counters");
 
         // Submarines have a map layer: patrol orders move them to a sea area and area summaries list them.
         var mapSim = Sim();
