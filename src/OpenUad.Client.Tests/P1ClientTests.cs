@@ -212,6 +212,23 @@ public class P1ClientTests : TestClass
         }
     }
 
+    [Test]
+    public void MissionFlagsDefineDistinctDeterministic3DTokens()
+    {
+        var union = MissionFlags.StripesFor("union");
+        var confederacy = MissionFlags.StripesFor("confederacy");
+        Check.That(union.Count == 3 && confederacy.Count == 3 && !union.SequenceEqual(confederacy),
+            "union and confederacy get distinct three-stripe flag tokens");
+        Check.That(MissionFlags.DisplayName("confederacy") == "Confederacy" &&
+            MissionFlags.DisplayName("custom_flag") == "Custom Flag", "flag tokens get readable labels");
+        Check.That(MissionFlags.VerticalStripes("france") && !MissionFlags.VerticalStripes("germany"),
+            "known flags choose vertical or horizontal stripe orientation");
+        var first = MissionFlags.StripesFor("custom_flag");
+        var second = MissionFlags.StripesFor("custom_flag");
+        Check.That(first.Count == 3 && first.SequenceEqual(second) && !first.SequenceEqual(MissionFlags.StripesFor("other_flag")),
+            "unknown flag tokens get a stable deterministic palette distinct by token");
+    }
+
     private static IEnumerable<Button> Buttons(Node root) =>
         root.GetChildren().SelectMany(Descendants).OfType<Button>();
 

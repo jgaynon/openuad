@@ -62,6 +62,8 @@ public sealed partial class BattleView : Control
 
     private BattleSimulation? _sim;
     private FleetEngagement? _fleetBattle;
+    private string? _playerFlagToken;
+    private string? _enemyFlagToken;
     private bool _resolving;
     public event Action<FleetEngagement>? FleetBattleFinished;
     private readonly List<ShipVisual> _ships = new();
@@ -861,9 +863,12 @@ public sealed partial class BattleView : Control
         UpdateStatus();
     }
 
-    public void StartFleetBattle(FleetEngagement encounter, IReadOnlyDictionary<BattleShipSpec, OutfittedShip> outfits)
+    public void StartFleetBattle(FleetEngagement encounter, IReadOnlyDictionary<BattleShipSpec, OutfittedShip> outfits,
+        string? playerFlag = null, string? enemyFlag = null)
     {
         ResetBattle();
+        _playerFlagToken = string.IsNullOrWhiteSpace(playerFlag) ? null : playerFlag.Trim().ToLowerInvariant();
+        _enemyFlagToken = string.IsNullOrWhiteSpace(enemyFlag) ? null : enemyFlag.Trim().ToLowerInvariant();
         encounter.OfferFightOn = true;
         var sim = encounter.Simulation;
         try
@@ -978,6 +983,8 @@ public sealed partial class BattleView : Control
         _torpedoes.VisibleInstanceCount = 0;
         _saveBattle?.Hide();
         _log.Text = "";
+        _playerFlagToken = null;
+        _enemyFlagToken = null;
     }
 
     private void AddShip(BattleSimulation sim, PartSpec hull, int side, float x, float z)
@@ -1157,6 +1164,9 @@ public sealed partial class BattleView : Control
         };
         label.AddChild(status);
         // The tactical overview rings each ship with the reach of its guns and torpedoes.
+        var flagToken = ship.Spec.Side == 0 ? _playerFlagToken : _enemyFlagToken;
+        if (flagToken is { Length: > 0 }) AddMissionFlag(node, flagToken, ship, hullMinZ, deckY);
+        // The tactical overview rings each ship with the reach of its guns and torpedoes.
         var gunRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.7f, 0.9f, 1f, 0.7f) : new Color(1f, 0.55f, 0.45f, 0.7f));
         var torpedoRing = ShipEffects.RangeRing(ship.Spec.Side == 0 ? new Color(0.5f, 1f, 0.75f, 0.5f) : new Color(1f, 0.8f, 0.4f, 0.5f));
         _world.AddChild(gunRing);
@@ -1165,6 +1175,53 @@ public sealed partial class BattleView : Control
         visual.FromPosition = visual.ToPosition = Place(ship.X, 0f, ship.Z);
         visual.FromHeading = visual.ToHeading = ship.Heading;
         _ships.Add(visual);
+    }
+
+    /// <summary>Flies a small 3D flag token at the stern from the mission's flag_player/flag_enemy token.</summary>
+    private static void AddMissionFlag(Node3D shipNode, string token, BattleShip ship, float hullMinZ, float deckY)
+    {
+        var stripes = MissionFlags.StripesFor(token);
+        if (stripes.Count == 0) return;
+        bool vertical = MissionFlags.VerticalStripes(token);
+        float length = MathF.Max(20f, ship.Spec.Length);
+        float poleZ = hullMinZ + MathF.Max(4f, length * 0.18f);
+        const float poleHeight = 4.4f;
+        var pole = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.05f, BottomRadius = 0.07f, Height = poleHeight, RadialSegments = 6 },
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.24f, 0.20f, 0.16f), Roughness = 0.65f },
+            Position = new Vector3(0f, deckY + poleHeight * 0.5f, poleZ),
+        };
+        shipNode.AddChild(pole);
+        const float flagHeight = 1.65f, flagWidth = 2.5f;
+        float top = deckY + poleHeight - 0.25f;
+        for (int i = 0; i < stripes.Count; i++)
+        {
+            Vector3 size, position;
+            if (vertical)
+            {
+                float stripeWidth = flagWidth / stripes.Count;
+                size = new Vector3(0.045f, flagHeight, stripeWidth);
+                position = new Vector3(0.06f, top - flagHeight * 0.5f, poleZ - flagWidth + stripeWidth * (i + 0.5f));
+            }
+            else
+            {
+                float stripeHeight = flagHeight / stripes.Count;
+                size = new Vector3(0.045f, stripeHeight, flagWidth);
+                position = new Vector3(0.06f, top - stripeHeight * (i + 0.5f), poleZ - flagWidth * 0.5f);
+            }
+            shipNode.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = size },
+                MaterialOverride = new StandardMaterial3D
+                {
+                    AlbedoColor = stripes[i], Roughness = 0.8f,
+                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                },
+                Position = position,
+            });
+        }
     }
 
     /// <summary>Procedural stand-in hull for imported vanilla or headless AI-built ships that carry no prefab outfit.</summary>
@@ -2178,6 +2235,8 @@ public sealed partial class BattleView : Control
         bool decided = Outcome is not null;
         string tempo = decided ? "" : _pause.ButtonPressed ? " · paused" : $" · {Speeds[Math.Max(0, _speed.Selected)]:F0}× speed";
         var lines = new List<string> { $"Time {TimeSpan.FromSeconds(Time):h\\:mm\\:ss}, {range}{tempo}" };
+        if (_playerFlagToken is not null || _enemyFlagToken is not null)
+            lines.Add($"Mission flags: {MissionFlags.DisplayName(_playerFlagToken)} vs {MissionFlags.DisplayName(_enemyFlagToken)}");
         if (_fleetBattle?.BattleType is { } type)
             lines.Add($"{type.Kind}: {type.Id.Replace('_', ' ')}");
         if (_fleetBattle?.Weather is { } weather)

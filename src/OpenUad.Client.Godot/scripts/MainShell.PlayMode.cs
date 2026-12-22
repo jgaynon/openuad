@@ -98,7 +98,8 @@ public partial class MainShell
             _battle.StandaloneEngagement = false;
             _battle.CanSaveBattle = true;
             _battle.CampaignSaveCallback = null;
-            _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>());
+            _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>(),
+                setup.PlayerFlag, setup.EnemyFlag);
             EnterBattleTab();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or KeyNotFoundException or InvalidOperationException)
@@ -248,7 +249,9 @@ public partial class MainShell
             _battle.StandaloneEngagement = state.Kind == "skirmish";
             _battle.CanSaveBattle = true;
             _battle.CampaignSaveCallback = null;
-            _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>());
+            _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>(),
+                _activeMission is { } savedMission ? MissionBuilder.PlayerFlagFor(savedMission) : null,
+                _activeMission is { } savedEnemyMission ? MissionBuilder.EnemyFlagFor(savedEnemyMission) : null);
             EnterBattleTab();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or InvalidOperationException)
