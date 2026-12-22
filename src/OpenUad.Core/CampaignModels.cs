@@ -21,7 +21,9 @@ public sealed record OpenUadRuleset(
     // it, each takes a random one among those marked random.
     bool HistoricalAi = true,
     // Share saved designs through a local design pool and add the pool to new campaigns when enabled.
-    bool SharedDesigns = false);
+    bool SharedDesigns = false,
+    // Import persisted local saved designs into a new campaign when enabled.
+    bool SavedDesigns = false);
 
 public sealed class TechState
 {
@@ -194,6 +196,8 @@ public sealed class NationState
     public float ShipyardExpansionAmount { get; set; }
     /// <summary>Designs the player saved in this campaign.</summary>
     public List<OpenUad.Core.ShipDesign.ShipBlueprint> Designs { get; } = new();
+    /// <summary>Names of saved designs marked obsolete so shipyards and the AI avoid new orders for them.</summary>
+    public List<string> ObsoleteDesigns { get; } = new();
     /// <summary>The nation's submarines afloat.</summary>
     public List<SubmarineState> Submarines { get; } = new();
     /// <summary>Unfinished submarine orders, in construction order.</summary>

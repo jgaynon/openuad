@@ -357,7 +357,9 @@ public partial class MainShell : Control
         {
             var gameData = VanillaAssetsDataLoader.LoadFromInstall(installRoot);
             var start = NewCampaignFromCli(gameData);
-            _sim = CampaignFactory.CreateFromData(gameData, start.Year, start.Nation, start.Difficulty, NewCampaignRuleset(start.HistoricalAi, start.SharedDesigns));
+            _sim = CampaignFactory.CreateFromData(gameData, start.Year, start.Nation, start.Difficulty,
+                NewCampaignRuleset(start.HistoricalAi, start.SharedDesigns, start.SavedDesigns));
+            ImportStartupDesigns(_sim, start.SharedDesigns, start.SavedDesigns);
             _gameData = gameData;
             _shipStats = ShipStatTable.FromGameData(gameData);
             _shipCatalog = ShipCatalog.FromGameData(gameData);
@@ -699,7 +701,7 @@ public partial class MainShell : Control
         }
     }
 
-    private void PrepareFleets()
+    private void PrepareFleets(bool skipHumanFleet = false)
     {
         if (_demoCampaign)
         {
@@ -718,8 +720,8 @@ public partial class MainShell : Control
 
         var humanHulls = StartingSquadron(human.Id, offset: 0);
         var enemyHulls = StartingSquadron(_enemyNation.Id, offset: 1);
-        if (humanHulls.Count == 0 || enemyHulls.Count == 0) return;
-        AddFleetShips(human, humanHulls, 0, humanHulls.Count, side: 0);
+        if (enemyHulls.Count == 0) return;
+        if (!skipHumanFleet && humanHulls.Count > 0) AddFleetShips(human, humanHulls, 0, humanHulls.Count, side: 0);
         AddFleetShips(_enemyNation, enemyHulls, 0, enemyHulls.Count, side: 1);
         // Other major nations get pre-warmed fleets via §21; player and primary rival keep their 3D-outfitted squadrons
         // at turn 0 while live AI building is enabled for every AI major (including the primary rival).
@@ -934,6 +936,11 @@ public partial class MainShell : Control
             _sim.FleetTheatre?.StationFor(player.Id) is { Position: not FleetPosition.HomePort }) return;
 
         var design = ConstructorBlueprint(ship);
+        if (_sim.IsDesignObsolete(player, design.Name + " (Custom)"))
+        {
+            _fleetAdditionStatus.Text = "This design is marked obsolete; restore it before ordering new ships.";
+            return;
+        }
         var evaluation = ShipDesignEvaluator.Evaluate(design, _shipCatalog, _sim.Params);
         if (!evaluation.IsValid)
         {
@@ -2228,10 +2235,12 @@ public partial class MainShell : Control
             var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
             bool canAdd = _gameData is not null && player is not null;
             bool atSea = player is not null && _sim.FleetTheatre?.StationFor(player.Id) is { Position: not FleetPosition.HomePort };
-            _addToFleetButton.Disabled = !canAdd || !designValid || !_sim.CanPlaceShipOrder(player!, res.TotalCost);
+            bool obsolete = player is not null && _sim.IsDesignObsolete(player, bp.Name + " (Custom)");
+            _addToFleetButton.Disabled = !canAdd || !designValid || obsolete || !_sim.CanPlaceShipOrder(player!, res.TotalCost);
             _addToFleetButton.Text = designValid ? $"Order ship - ${res.TotalCost:N0}" : "Order ship";
             if (!canAdd) _fleetAdditionStatus.Text = "A player campaign is required.";
             else if (atSea) _fleetAdditionStatus.Text = "Return to port to order ships.";
+            else if (obsolete) _fleetAdditionStatus.Text = "This design is marked obsolete; restore it before ordering new ships.";
             else if (!designValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
             else if (res.TotalCost > player!.Cash) _fleetAdditionStatus.Text = "Insufficient cash for construction.";
             else _fleetAdditionStatus.Text = $"Construction takes {TravelTime(CampaignSimulation.ConstructionMonths(bp.TargetDisplacementTons))} once the yard is available.";

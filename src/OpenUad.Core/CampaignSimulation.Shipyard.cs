@@ -33,6 +33,7 @@ public sealed partial class CampaignSimulation
         int months = ConstructionMonths(ship.Spec.Tonnage);
         if (!CanPlaceShipOrder(nation, cost) || months <= 0 || string.IsNullOrWhiteSpace(ship.Name) ||
             ship.Spec.Name != ship.Name || ship.IsSunk || ship.Condition != 1f || ship.IsStartingShip ||
+            (ship.Blueprint is { Name: { Length: > 0 } designName } && IsDesignObsolete(nation, designName)) ||
             nation.Fleet.Any(existing => existing.Name == ship.Name) ||
             nation.Shipyard.Any(order => order.Ship.Name == ship.Name))
             return false;

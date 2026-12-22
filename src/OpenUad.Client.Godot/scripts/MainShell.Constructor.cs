@@ -423,14 +423,12 @@ public partial class MainShell
         foreach (var design in pool)
         {
             if (player is not null && _sim!.SavePlayerDesign(player, design)) added++;
-            else
-            {
-                _savedDesigns.RemoveAll(d => string.Equals(d.Name, design.Name, StringComparison.Ordinal));
-                _savedDesigns.Insert(0, design);
-                added++;
-            }
+            _savedDesigns.RemoveAll(d => string.Equals(d.Name, design.Name, StringComparison.Ordinal));
+            _savedDesigns.Insert(0, design);
+            added++;
         }
         if (_savedDesigns.Count > 12) _savedDesigns.RemoveRange(12, _savedDesigns.Count - 12);
+        if (pool.Count > 0) PersistSavedDesigns();
         RefreshDesignList();
         if (_poolStatus is not null) _poolStatus.Text = added == 0 ? "The shared design pool is empty." : $"Imported {added} shared design(s).";
     }
@@ -517,6 +515,7 @@ public partial class MainShell
         if (player is not null) _sim!.DeletePlayerDesign(player, name);
         int removed = _savedDesigns.RemoveAll(d => string.Equals(d.Name, name, StringComparison.Ordinal));
         _savedDesigns.RemoveAll(d => string.Equals(d.Name, name, StringComparison.Ordinal));
+        DesignPoolStore.Remove(SavedDesignsPath, name, out _);
         RefreshDesignList();
         _fleetAdditionStatus.Text = removed > 0 || player is not null ? $"Deleted design: {name}." : $"No saved design named {name}.";
     }

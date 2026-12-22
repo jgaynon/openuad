@@ -46,6 +46,21 @@ public class P1ClientTests : TestClass
         Check.That(back, "Back raises BackPressed");
     }
 
+    [Test]
+    public void FleetCreationScreenOffersDefaultAndEmptyBuildIsDisabled()
+    {
+        var screen = new FleetCreationScreen(null!, null!, Array.Empty<OpenUad.Core.ShipDesign.PartSpec>(), "britain", "Britain", 1900);
+        bool defaultChosen = false;
+        screen.DefaultChosen += () => defaultChosen = true;
+        var buttons = Buttons(screen).ToList();
+        var useDefault = buttons.FirstOrDefault(b => b.Text == "Use default fleet");
+        var build = buttons.FirstOrDefault(b => b.Text == "Build my fleet");
+        Check.That(useDefault is not null && build is not null, "fleet creation has default and build buttons");
+        Check.That(build!.Disabled, "build is disabled with no hulls selected");
+        useDefault!.EmitSignal(BaseButton.SignalName.Pressed);
+        Check.That(defaultChosen, "Use default fleet raises DefaultChosen");
+    }
+
     private static IEnumerable<Button> Buttons(Node root) =>
         root.GetChildren().SelectMany(Descendants).OfType<Button>();
 

@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using OpenUad.Core;
+using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
 
 namespace OpenUad.Client.Godot;
@@ -12,16 +14,22 @@ public partial class MainShell
     private ConfirmationDialog? _newCampaignDialog;
 
     // --new-campaign 1910:japan[:hard][:random-ai] starts a campaign other than the default 1900 Britain one.
-    private (int Year, string Nation, CampaignDifficulty Difficulty, bool HistoricalAi, bool SharedDesigns) NewCampaignFromCli(LoadedGameData data)
+    private (int Year, string Nation, CampaignDifficulty Difficulty, bool HistoricalAi, bool SharedDesigns, bool SavedDesigns, bool CreateOwnFleet) NewCampaignFromCli(LoadedGameData data)
     {
+        var args = OS.GetCmdlineUserArgs();
         var start = (Year: 1900, Nation: "britain", Difficulty: CampaignDifficulty.Normal,
-            HistoricalAi: !OS.GetCmdlineUserArgs().Contains("--random-ai"),
-            SharedDesigns: OS.GetCmdlineUserArgs().Contains("--shared-designs"));
+            HistoricalAi: !args.Contains("--random-ai"),
+            SharedDesigns: args.Contains("--shared-designs"),
+            SavedDesigns: args.Contains("--saved-designs"),
+            CreateOwnFleet: args.Contains("--create-own-fleet"));
         if (CliValue("--new-campaign") is not { } value) return start;
         foreach (string part in value.Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (int.TryParse(part, out int year)) start.Year = year;
             else if (part.Equals("random-ai", StringComparison.OrdinalIgnoreCase)) start.HistoricalAi = false;
+            else if (part.Equals("shared-designs", StringComparison.OrdinalIgnoreCase)) start.SharedDesigns = true;
+            else if (part.Equals("saved-designs", StringComparison.OrdinalIgnoreCase)) start.SavedDesigns = true;
+            else if (part.Equals("own-fleet", StringComparison.OrdinalIgnoreCase) || part.Equals("create-own-fleet", StringComparison.OrdinalIgnoreCase)) start.CreateOwnFleet = true;
             else if (Enum.TryParse<CampaignDifficulty>(part, ignoreCase: true, out var difficulty)) start.Difficulty = difficulty;
             else start.Nation = part.ToLowerInvariant();
         }
@@ -34,8 +42,21 @@ public partial class MainShell
         return start;
     }
 
-    private static OpenUadRuleset NewCampaignRuleset(bool historicalAi, bool sharedDesigns = false) =>
-        new(FleetPositionBlockades: true, HistoricalAi: historicalAi, SharedDesigns: sharedDesigns);
+    private static OpenUadRuleset NewCampaignRuleset(bool historicalAi, bool sharedDesigns = false, bool savedDesigns = false) =>
+        new(FleetPositionBlockades: true, HistoricalAi: historicalAi, SharedDesigns: sharedDesigns, SavedDesigns: savedDesigns);
+
+    /// <summary>Imports local shared or saved designs into a new campaign's human nation.</summary>
+    private void ImportStartupDesigns(CampaignSimulation campaign, bool sharedDesigns, bool savedDesigns)
+    {
+        var human = campaign.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is null) return;
+        if (sharedDesigns)
+            foreach (var design in DesignPoolStore.Load(SharedDesignPoolPath))
+                campaign.SavePlayerDesign(human, design);
+        if (savedDesigns)
+            foreach (var design in DesignPoolStore.Load(SavedDesignsPath))
+                campaign.SavePlayerDesign(human, design);
+    }
 
     /// <summary>A "New campaign" button that asks for the start year, nation, difficulty and AI, then starts it.</summary>
     private void BuildNewCampaignControls(HBoxContainer row)
@@ -77,10 +98,18 @@ public partial class MainShell
         var shared = new CheckBox { ButtonPressed = _sim.Ruleset.SharedDesigns,
             TooltipText = "Import designs from the local shared design pool into the new campaign's Designs list." };
         grid.AddChild(shared);
+        grid.AddChild(new Label { Text = "Saved designs" });
+        var saved = new CheckBox { ButtonPressed = _sim.Ruleset.SavedDesigns,
+            TooltipText = "Import designs from the local saved-design library (user://saved-designs.json) into this campaign." };
+        grid.AddChild(saved);
+        grid.AddChild(new Label { Text = "Create own fleet" });
+        var ownFleet = new CheckBox { ButtonPressed = false,
+            TooltipText = "Open a starting-fleet setup stage after creating the campaign to choose your own ships." };
+        grid.AddChild(ownFleet);
         AddChild(dialog);
         button.Pressed += OpenNewCampaignDialog;
         dialog.Confirmed += () => StartNewCampaign(years[year.Selected], nations[nation.Selected].Id,
-            difficulties[difficulty.Selected], historical.ButtonPressed, shared.ButtonPressed);
+            difficulties[difficulty.Selected], historical.ButtonPressed, shared.ButtonPressed, saved.ButtonPressed, ownFleet.ButtonPressed);
         if (OS.GetCmdlineUserArgs().Contains("--new-campaign-dialog")) dialog.CallDeferred(Window.MethodName.PopupCentered);
     }
 
@@ -108,7 +137,10 @@ public partial class MainShell
         _newCampaignDialog.PopupCentered();
     }
 
-    private void StartNewCampaign(int year, string nation, CampaignDifficulty difficulty, bool historicalAi, bool sharedDesigns = false)
+    private FleetCreationScreen? _fleetCreationScreen;
+
+    private void StartNewCampaign(int year, string nation, CampaignDifficulty difficulty, bool historicalAi,
+        bool sharedDesigns = false, bool savedDesigns = false, bool createOwnFleet = false)
     {
         if (_gameData is null || !_sim.IsAtTurnBoundary) return;
         if (CampaignFactory.NewCampaignProblem(_gameData, year, nation) is { } problem)
@@ -118,10 +150,9 @@ public partial class MainShell
         }
         try
         {
-            _sim = CampaignFactory.CreateFromData(_gameData, year, nation, difficulty, NewCampaignRuleset(historicalAi, sharedDesigns));
-            if (sharedDesigns && _sim.Nations.FirstOrDefault(n => n.IsHuman) is { } human)
-                foreach (var design in DesignPoolStore.Load(SharedDesignPoolPath))
-                    _sim.SavePlayerDesign(human, design);
+            _sim = CampaignFactory.CreateFromData(_gameData, year, nation, difficulty,
+                NewCampaignRuleset(historicalAi, sharedDesigns, savedDesigns));
+            ImportStartupDesigns(_sim, sharedDesigns, savedDesigns);
         }
         catch (Exception ex) when (IsCampaignFileError(ex) || ex is ArgumentException)
         {
@@ -134,9 +165,47 @@ public partial class MainShell
         _battleLog.Text = "";
         _fleetResultPanel?.Hide();
         _selectedProvince = null;
-        PrepareFleets();
+        PrepareFleets(skipHumanFleet: createOwnFleet);
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (createOwnFleet && human is not null && _gameData is not null && _shipCatalog is not null && _hulls.Count > 0)
+        {
+            _fleetCreationScreen = new FleetCreationScreen(_gameData, _shipCatalog, _hulls, human.Id, human.DisplayName, year);
+            AddChild(_fleetCreationScreen);
+            _fleetCreationScreen.FleetChosen += choices => { ApplyStartingFleet(human, choices); FinishNewCampaign(year, nation, difficulty); };
+            _fleetCreationScreen.DefaultChosen += () => { ApplyDefaultStartingFleet(human); FinishNewCampaign(year, nation, difficulty); };
+            return;
+        }
+        FinishNewCampaign(year, nation, difficulty);
+    }
+
+    private void ApplyStartingFleet(NationState human, IReadOnlyList<(string HullName, int Count)> choices)
+    {
+        var hulls = new List<PartSpec>();
+        foreach (var (hullName, count) in choices)
+        {
+            var hull = _hulls.FirstOrDefault(h => string.Equals(h.Name, hullName, StringComparison.Ordinal));
+            if (hull is null) continue;
+            for (int i = 0; i < Math.Clamp(count, 0, 12); i++) hulls.Add(hull);
+        }
+        if (hulls.Count == 0) hulls = StartingSquadron(human.Id, 0);
+        AddFleetShips(human, hulls, 0, hulls.Count, 0);
+    }
+
+    private void ApplyDefaultStartingFleet(NationState human)
+    {
+        var hulls = StartingSquadron(human.Id, 0);
+        AddFleetShips(human, hulls, 0, hulls.Count, 0);
+    }
+
+    private void FinishNewCampaign(int year, string nation, CampaignDifficulty difficulty)
+    {
+        if (_fleetCreationScreen is not null)
+        {
+            _fleetCreationScreen.QueueFree();
+            _fleetCreationScreen = null;
+        }
         RefreshAllViews();
-        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} — New campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation} ({difficulty}).");
+        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} - New campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation} ({difficulty}).");
         SetCampaignFileStatus($"New campaign: {year}, {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation}, {difficulty}");
         HideMainMenu();
         ShowCampaignMap();

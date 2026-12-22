@@ -35,6 +35,7 @@ internal static class P1Tests
         yield return ("Imported task forces split, merge, transfer ships, respect port tonnage, set roles/favourites and show region VP flags", ImportedFleetOps);
         yield return ("Convoy transport losses cut transport capacity and income, award war score, dissipate monthly and save", ConvoyTransportEconomics);
         yield return ("Medium/minor nations grow, research, build fleets, aid allies and dissolve when landless", MinorNationProgression);
+        yield return ("Local saved designs persist, obsolete designs block orders and save round-trips", DesignPersistenceAndObsolete);
     }
 
     private static void Assert(bool cond, string msg)
@@ -748,6 +749,43 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void DesignPersistenceAndObsolete()
+    {
+        var designA = Ship("Design A").Blueprint! with { Name = "Design A" };
+        var designB = Ship("Design B").Blueprint! with { Name = "Design B" };
+        string folder = Directory.CreateTempSubdirectory("openuad-designs-").FullName;
+        string library = Path.Combine(folder, "saved-designs.json");
+        Assert(DesignPoolStore.Save(library, new[] { designA, designB }, out string? saveError) &&
+            DesignPoolStore.Load(library).Count == 2, $"local design library saves: {saveError}");
+        Assert(DesignPoolStore.Remove(library, "Design A", out _) && DesignPoolStore.Load(library).Single().Name == "Design B",
+            "local design library removes a named design");
+        Assert(DesignPoolStore.Share(library, designA, out string? shareError) && DesignPoolStore.Load(library).Count == 2,
+            $"shared design adds to the library: {shareError}");
+
+        var sim = Sim();
+        var player = sim.Nations[0];
+        Assert(sim.SavePlayerDesign(player, designA) && sim.SavePlayerDesign(player, designB), "saved designs persist in campaign");
+        Assert(sim.SetDesignObsolete(player, "Design B", true) && sim.IsDesignObsolete(player, "Design B"),
+            "design can be marked obsolete");
+        var fleetShip = Ship("Fleet B") with { Blueprint = designB };
+        player.Fleet.Add(fleetShip);
+        Assert(DesignLibrary.Designs(player).Any(d => d.Design.Name == "Design B" && d.Obsolete),
+            "design library reports obsolete designs");
+        var order = Ship("Order A") with { Blueprint = designA, Condition = 1f };
+        Assert(sim.TryOrderShip(player, order, 1_000_000f), "active design can be ordered");
+        var orderB = Ship("Order B") with { Blueprint = designB, Condition = 1f };
+        Assert(!sim.TryOrderShip(player, orderB, 1_000_000f), "obsolete design cannot be ordered");
+        Assert(sim.SetDesignObsolete(player, "Design B", false) && sim.TryOrderShip(player, orderB, 1_000_000f),
+            "restored design can be ordered again");
+        Assert(sim.SetDesignObsolete(player, "Design B", true), "mark obsolete before save");
+        string path = Path.Combine(folder, "designs.openuad");
+        OpenUadCampaignSave.Write(path, sim);
+        var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+        var loadedPlayer = loaded.Nations[0];
+        Assert(loadedPlayer.ObsoleteDesigns.Contains("Design B") && loadedPlayer.Designs.Count == 2,
+            "obsolete designs and design list survive save/load");
     }
 
     private static void MinorNationProgression()

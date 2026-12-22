@@ -59,6 +59,44 @@ public static class DesignPoolStore
         }
     }
 
+    /// <summary>Persists a full list of local designs (used for the saved-design library as well as the shared pool).</summary>
+    public static bool Save(string path, IEnumerable<ShipBlueprint> designs, out string? error, int maximum = 60)
+    {
+        error = null;
+        try
+        {
+            string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            var list = designs.Where(d => d is { Name: { Length: > 0 }, HullPartName: { Length: > 0 } })
+                .GroupBy(d => d.Name, StringComparer.Ordinal).Select(g => g.First())
+                .Take(Math.Max(1, maximum)).ToArray();
+            File.WriteAllText(path, JsonSerializer.Serialize(list, Json));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>Removes a named design from a local design file.</summary>
+    public static bool Remove(string path, string name, out string? error)
+    {
+        error = null;
+        try
+        {
+            if (!File.Exists(path)) return false;
+            var designs = Load(path).Where(d => !string.Equals(d.Name, name, StringComparison.Ordinal)).ToArray();
+            return Save(path, designs, out error);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
     public static ShipBlueprint? Take(string path, string name) =>
         Load(path).FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.Ordinal));
 }

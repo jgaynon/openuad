@@ -6,7 +6,11 @@ using OpenUad.Core.Battle;
 namespace OpenUad.Core.ShipDesign;
 
 /// <summary>One design a nation has built or is building, and how many of its ships are afloat or on order.</summary>
-public sealed record NationDesign(ShipBlueprint Design, string ShipClass, int Ships);
+public sealed record NationDesign(ShipBlueprint Design, string ShipClass, int Ships)
+{
+    /// <summary>Marked obsolete by the nation: kept for existing ships, not used for new orders.</summary>
+    public bool Obsolete { get; init; }
+}
 
 /// <summary>
 /// A nation's designs, as the original's constructor lists them: every distinct design among its ships afloat and
@@ -23,12 +27,13 @@ public static class DesignLibrary
             if (ship.Blueprint is not { } design) continue;
             var key = (design.HullPartName, design.TargetDisplacementTons, design.DesignSpeedKnots, design.Armor,
                 design.OperatingRange, design.Survivability, design.Quarters);
+            bool obsolete = nation.ObsoleteDesigns.Contains(design.Name, StringComparer.Ordinal);
             if (index.TryGetValue(key, out int at))
-                result[at] = result[at] with { Ships = result[at].Ships + 1 };
+                result[at] = result[at] with { Ships = result[at].Ships + 1, Obsolete = result[at].Obsolete || obsolete };
             else
             {
                 index[key] = result.Count;
-                result.Add(new NationDesign(design, ship.ShipClass, 1));
+                result.Add(new NationDesign(design, ship.ShipClass, 1) { Obsolete = obsolete });
             }
         }
         return result;

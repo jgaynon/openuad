@@ -361,7 +361,8 @@ public static class OpenUadCampaignSave
         int ShipyardExpansionTotalMonths = 0, float ShipyardExpansionAmount = 0, ShipBlueprint[]? Designs = null,
         string[]? UsedEvents = null, int ShipsBuilt = 0, int ShipsLost = 0,
         SubmarineState[]? Submarines = null, SubmarineOrder[]? SubmarineOrders = null,
-        float TransportIncomeLoss = 0, float TransportGdpLoss = 0, int TransportsLost = 0)
+        float TransportIncomeLoss = 0, float TransportGdpLoss = 0, int TransportsLost = 0,
+        string[]? ObsoleteDesigns = null)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -382,7 +383,8 @@ public static class OpenUadCampaignSave
             nation.UsedEvents.Count > 0 ? nation.UsedEvents.ToArray() : null, nation.ShipsBuilt, nation.ShipsLost,
             nation.Submarines.Count > 0 ? nation.Submarines.ToArray() : null,
             nation.SubmarineQueue.Count > 0 ? nation.SubmarineQueue.ToArray() : null,
-            nation.TransportIncomeLoss, nation.TransportGdpLoss, nation.TransportsLost);
+            nation.TransportIncomeLoss, nation.TransportGdpLoss, nation.TransportsLost,
+            nation.ObsoleteDesigns.Count > 0 ? nation.ObsoleteDesigns.ToArray() : null);
 
         internal NationState Restore()
         {
@@ -420,6 +422,7 @@ public static class OpenUadCampaignSave
             nation.Fleet.AddRange(Fleet);
             if (Shipyard is not null) nation.ShipyardQueue.AddRange(Shipyard);
             if (Designs is not null) nation.Designs.AddRange(Designs);
+            if (ObsoleteDesigns is not null) nation.ObsoleteDesigns.AddRange(ObsoleteDesigns);
             if (UsedEvents is not null) nation.UsedEvents.AddRange(UsedEvents);
             if (Submarines is not null) nation.Submarines.AddRange(Submarines);
             if (SubmarineOrders is not null) nation.SubmarineQueue.AddRange(SubmarineOrders);

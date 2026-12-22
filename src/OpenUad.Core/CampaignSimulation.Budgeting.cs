@@ -250,6 +250,19 @@ public sealed partial class CampaignSimulation
     public bool DeletePlayerDesign(NationState nation, string name)
     {
         if (!IsAtTurnBoundary || !Nations.Contains(nation) || !nation.IsHuman) return false;
+        nation.ObsoleteDesigns.RemoveAll(n => string.Equals(n, name, StringComparison.Ordinal));
         return nation.Designs.RemoveAll(d => string.Equals(d.Name, name, StringComparison.Ordinal)) > 0;
     }
+
+    /// <summary>Marks or clears a saved design as obsolete; obsolete designs cannot be ordered anew.</summary>
+    public bool SetDesignObsolete(NationState nation, string name, bool obsolete)
+    {
+        if (!IsAtTurnBoundary || !Nations.Contains(nation) || string.IsNullOrWhiteSpace(name)) return false;
+        nation.ObsoleteDesigns.RemoveAll(n => string.Equals(n, name, StringComparison.Ordinal));
+        if (obsolete) nation.ObsoleteDesigns.Add(name);
+        return true;
+    }
+
+    public bool IsDesignObsolete(NationState nation, string name) =>
+        nation.ObsoleteDesigns.Contains(name, StringComparer.Ordinal);
 }
