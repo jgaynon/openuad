@@ -360,7 +360,8 @@ public static class OpenUadCampaignSave
         float TransportCapacityBudget = 0, float ShipyardTons = 0, int ShipyardExpansionMonthsLeft = 0,
         int ShipyardExpansionTotalMonths = 0, float ShipyardExpansionAmount = 0, ShipBlueprint[]? Designs = null,
         string[]? UsedEvents = null, int ShipsBuilt = 0, int ShipsLost = 0,
-        SubmarineState[]? Submarines = null, SubmarineOrder[]? SubmarineOrders = null)
+        SubmarineState[]? Submarines = null, SubmarineOrder[]? SubmarineOrders = null,
+        float TransportIncomeLoss = 0, float TransportGdpLoss = 0, int TransportsLost = 0)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -380,7 +381,8 @@ public static class OpenUadCampaignSave
             nation.Designs.Count > 0 ? nation.Designs.ToArray() : null,
             nation.UsedEvents.Count > 0 ? nation.UsedEvents.ToArray() : null, nation.ShipsBuilt, nation.ShipsLost,
             nation.Submarines.Count > 0 ? nation.Submarines.ToArray() : null,
-            nation.SubmarineQueue.Count > 0 ? nation.SubmarineQueue.ToArray() : null);
+            nation.SubmarineQueue.Count > 0 ? nation.SubmarineQueue.ToArray() : null,
+            nation.TransportIncomeLoss, nation.TransportGdpLoss, nation.TransportsLost);
 
         internal NationState Restore()
         {
@@ -398,6 +400,9 @@ public static class OpenUadCampaignSave
                 LikedNations = LikedNations ?? Array.Empty<string>(),
                 TrainingBudgetPercent = TrainingBudgetPercent, ShipyardBudgetPercent = ShipyardBudgetPercent,
                 TransportCapacity = TransportCapacity, Unrest = Unrest,
+                TransportIncomeLoss = TransportIncomeLoss != 0f ? TransportIncomeLoss : ImportedEconomy?.TransportIncomeLoss ?? 0f,
+                TransportGdpLoss = TransportGdpLoss != 0f ? TransportGdpLoss : ImportedEconomy?.TransportGdpLoss ?? 0f,
+                TransportsLost = TransportsLost,
                 ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,
                 ShipRepairExpense = ShipRepairExpense, ShipCommissioningExpense = ShipCommissioningExpense,
                 ShipRefitExpense = ShipRefitExpense, AmmunitionExpense = AmmunitionExpense, FuelExpense = FuelExpense,

@@ -472,6 +472,12 @@ public static class CampaignFactory
             if (!nations.TryGetValue(saved.Name, out var nation)) continue;
             nation.Cash = saved.Cash;
             nation.ImportedEconomy = saved.EconomyInputs;
+            if (saved.EconomyInputs is { } transportEconomy)
+            {
+                nation.TransportCapacity = Math.Clamp(transportEconomy.TransportCapacityRatio, 0f, 2f) * 100f;
+                nation.TransportIncomeLoss = transportEconomy.TransportIncomeLoss;
+                nation.TransportGdpLoss = transportEconomy.TransportGdpLoss;
+            }
             nation.Reputation = (float)saved.Reputation;
             nation.Respect = saved.Respect;
             nation.Government = saved.EconomyInputs?.Government ?? saved.Government;

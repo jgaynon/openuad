@@ -98,6 +98,8 @@ public static class EconomyEngine
                 ? Math.Clamp(1.0 - (1.0 - ratio) * 0.5, 0.5, 1.0)
                 : 1.0 + (ratio - 1.0) * parameters.GetFloat("tr_capacity_bonus", 0.1f);
             baseMonthly *= transportFactor;
+            if (ratio < 1.0 && nation.TransportIncomeLoss > 0f)
+                baseMonthly *= Math.Clamp(1.0 - nation.TransportIncomeLoss, 0.5, 1.0);
         }
         double effectiveBudget = nation.IsHuman ? baseMonthly : baseMonthly * Math.Max(0f, aiIncomeMultiplier);
         if (nation.IsBlockaded)
@@ -123,7 +125,12 @@ public static class EconomyEngine
         float trCost = parameters.GetFloat("tr_capacity_cost", 0.01f);
         double trExp = Math.Max(0f, nation.TransportCapacity) * trCost * (baseMonthly * 0.01);
         if (nation.ImportedEconomy is null)
+        {
             trExp *= Math.Clamp((nation.TransportCapacityBudget + 1f) * 0.5f, 0f, 1f);
+            double trRatio = Math.Clamp(nation.TransportCapacity / 100.0, 0.0, 2.0);
+            if (trRatio < 1.0 && nation.TransportIncomeLoss > 0f)
+                trExp += baseMonthly * nation.TransportIncomeLoss * 0.5;
+        }
         if (nation.ImportedEconomy is { } imported && nation.ImportedAnnualIncomeEstimate is double annualIncome)
         {
             trExp = trCost * annualIncome *
@@ -339,6 +346,11 @@ public static class EconomyEngine
         // Apply clamped GDP growth
         float maxGrowth = parameters.GetFloat("change_limit_wealth_growth", 0.02f);
         double monthlyGrowthRate = Math.Clamp(0.002, -maxGrowth, maxGrowth);
+        double trRatio = nation.ImportedEconomy is { } imported
+            ? Math.Clamp(imported.TransportCapacityRatio, 0.0, 2.0)
+            : Math.Clamp(nation.TransportCapacity / 100.0, 0.0, 2.0);
+        if (trRatio < 1.0 && nation.TransportGdpLoss > 0f)
+            monthlyGrowthRate *= Math.Max(0.0, 1.0 - nation.TransportGdpLoss * 0.1);
         nation.StateBudget = Math.Max(1.0, nation.StateBudget * (1.0 + monthlyGrowthRate));
         return breakdown;
     }

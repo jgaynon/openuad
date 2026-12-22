@@ -888,9 +888,17 @@ public partial class MainShell : Control
             _battleLog.Text = $"Battle after {result.Duration / 60f:F0} minutes: {winner}.";
             if (result.ConvoyCargoTotal > 0f)
                 _battleLog.Text += $"\nConvoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost).";
+            foreach (var loss in result.TransportLosses)
+            {
+                var affected = loss.NationId == human.Id ? human : _sim.Nations.FirstOrDefault(n => n.Id == loss.NationId);
+                _battleLog.Text += $"\n{loss.NationName} lost {loss.TransportsLost} transport(s): " +
+                    $"transport capacity now {affected?.TransportCapacity ?? 0f:F0}%, income penalty {((affected?.TransportIncomeLoss ?? 0f) * 100f):F1}%.";
+            }
             string battleLine = $"{_sim.CurrentDate:MMMM yyyy} — Battle vs {enemy.DisplayName}: {winner}.";
             if (result.ConvoyCargoTotal > 0f)
                 battleLine += $" Convoy cargo {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0}/{result.ConvoyCargoTotal:N0} t saved.";
+            foreach (var loss in result.TransportLosses)
+                battleLine += $" {loss.NationName} lost {loss.TransportsLost} transport(s), capacity {loss.CapacityLost:F1}%.";
             AppendMapLog(battleLine);
             if (_fleetResultPanel is not null)
             {
@@ -899,6 +907,13 @@ public partial class MainShell : Control
                 string? cargo = result.ConvoyCargoTotal > 0f
                     ? $"Convoy cargo: {result.ConvoyCargoTotal - result.ConvoyCargoLost:N0} of {result.ConvoyCargoTotal:N0} t saved ({result.ConvoyCargoLost:N0} t lost)."
                     : null;
+                if (result.TransportLosses.Count > 0)
+                {
+                    string transportLine = string.Join(" ", result.TransportLosses.Select(loss =>
+                        $"{loss.NationName} lost {loss.TransportsLost} transport(s): capacity -{loss.CapacityLost:F1}%, " +
+                        $"income penalty {(loss.IncomePenalty * 100f):F1}%."));
+                    cargo = cargo is null ? transportLine : cargo + " " + transportLine;
+                }
                 var ships = result.Ships
                     .Select(s => new BattleReportShip(s.Name, s.Side == 0, s.Sunk, s.SinkReason,
                         DamageDealt: s.DamageDealt, DamageShare: s.DamageShare))

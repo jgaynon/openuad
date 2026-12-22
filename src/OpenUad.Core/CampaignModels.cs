@@ -147,6 +147,12 @@ public sealed class NationState
     public float TrainingBudgetPercent { get; set; } = 5f;
     public float ShipyardBudgetPercent { get; set; } = 5f;
     public float TransportCapacity { get; set; } = 100f;
+    /// <summary>Accumulated convoy-loss income penalty; applied while transport capacity is below full.</summary>
+    public float TransportIncomeLoss { get; set; }
+    /// <summary>Accumulated convoy-loss GDP penalty; reduces wealth growth while transport capacity is below full.</summary>
+    public float TransportGdpLoss { get; set; }
+    /// <summary>Merchant transports sunk in convoy battles during this campaign.</summary>
+    public int TransportsLost { get; set; }
     /// <summary>The transport investment slider, -1 to 1; 0 is neutral.</summary>
     public float TransportCapacityBudget { get; set; }
     public float Unrest { get; set; }

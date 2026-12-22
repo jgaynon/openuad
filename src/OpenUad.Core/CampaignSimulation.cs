@@ -225,6 +225,7 @@ public sealed partial class CampaignSimulation
             // passes for the budget the next turn's save carries (and next month's expenses/research use).
             ApplyImportedAiBudgets(nation, econ);
             AdvanceTransportCapacity(nation);
+            DissipateTransportLosses(nation);
             nationSnapshots.Add(new NationTurnSnapshot(
                 nation.Id,
                 nation.Cash,
@@ -485,18 +486,28 @@ public sealed partial class CampaignSimulation
         if (_pendingBattle is not { } pending || !ReferenceEquals(pending.Engagement, engagement) ||
             engagement.Result is not { } result) return null;
 
+        var transportLosses = new List<TransportLossReport>();
         for (int i = 0; i < result.Ships.Count; i++)
         {
             var outcome = result.Ships[i];
-            var fleet = (outcome.Side == 0 ? pending.First : pending.Second).Fleet;
+            var ownerNation = outcome.Side == 0 ? pending.First : pending.Second;
+            var otherNation = outcome.Side == 0 ? pending.Second : pending.First;
             var original = engagement.Fleet[i];
+            // Battle-only transports never join a fleet, but their loss damages the nation's merchant capacity and income.
+            if (outcome.Sunk && original.IsBattleTransport)
+            {
+                float displacement = original.Spec.Tonnage > 0f ? original.Spec.Tonnage
+                    : original.CargoTons > 0f ? original.CargoTons : 15000f;
+                transportLosses.Add(ApplyTransportShipLoss(ownerNation, otherNation, displacement));
+                continue;
+            }
+            var fleet = ownerNation.Fleet;
             int index = fleet.FindIndex(ship => ReferenceEquals(ship, original));
             if (index < 0) continue;
             if (outcome.Sunk)
             {
                 fleet.RemoveAt(index);
-                var owner = outcome.Side == 0 ? pending.First : pending.Second;
-                owner.ShipsLost++;
+                ownerNation.ShipsLost++;
             }
             else
             {
@@ -527,13 +538,106 @@ public sealed partial class CampaignSimulation
             war.VictoryPointsA += winner == war.NationA ? 10f : -5f;
             war.VictoryPointsB += winner == war.NationB ? 10f : -5f;
         }
+        var applied = transportLosses.Count == 0 ? result : result with { TransportLosses = transportLosses.AsReadOnly() };
+        if (transportLosses.Count > 0)
+        {
+            var grouped = transportLosses.GroupBy(l => l.NationId)
+                .Select(g => $"{g.First().NationName}: {g.Sum(x => x.TransportsLost)} transport(s) sunk, -{g.Sum(x => x.CapacityLost):F1}% transport capacity");
+            Report("Battle", $"{pending.First.DisplayName} vs {pending.Second.DisplayName} convoy losses - {string.Join("; ", grouped)}.");
+        }
         _pendingBattle = null;
         if (_encounter is not null)
         {
-            _turn!.Battles.Add((pending.First.Id, pending.Second.Id, result));
+            _turn!.Battles.Add((pending.First.Id, pending.Second.Id, applied));
             _encounter = null;
         }
-        return result;
+        return applied;
+    }
+
+    /// <summary>
+    /// Applies one lost merchant transport to a nation, following the game's transport-loss model:
+    /// capacity falls by <c>tr_loss_factor</c> scaled by annual income, and while below full the loss adds
+    /// income and GDP penalties (<c>tr_loss_income_modifier</c>/<c>tr_loss_gdp_modifier</c>) and awards the enemy
+    /// <c>avoid_per_tr_vp</c> war score.
+    /// </summary>
+    public TransportLossReport ApplyTransportShipLoss(NationState owner, NationState? enemy, float displacement = -1f)
+    {
+        if (displacement <= 0f) displacement = 15000f;
+        float ratio = TransportRatio(owner);
+        float income = owner.ImportedAnnualIncomeEstimate is double importedIncome && importedIncome > 0
+            ? (float)importedIncome : (float)Math.Max(1d, owner.StateBudget);
+        float scale = 1f + 59f * Math.Clamp(income * 2e-12f, 0f, 1f);
+        float decrement = Params.GetFloat("tr_loss_factor", 1f) / MathF.Max(1e-9f, income * 1e-6f) * scale;
+        float before = ratio;
+        ratio = Math.Clamp(ratio - decrement, 0f, 2f);
+        owner.TransportCapacity = ratio * 100f;
+        owner.TransportsLost++;
+        float incomePenalty = 0f, gdpPenalty = 0f, vp = 0f;
+        if (ratio < 1f)
+        {
+            incomePenalty = Params.GetFloat("tr_loss_income_modifier", 1e-7f) * displacement;
+            gdpPenalty = Params.GetFloat("tr_loss_gdp_modifier", 2e-7f) * displacement;
+            owner.TransportIncomeLoss += incomePenalty;
+            owner.TransportGdpLoss += gdpPenalty;
+            if (enemy is not null)
+            {
+                var relation = Relations.FirstOrDefault(r =>
+                    (r.NationA == owner.Id && r.NationB == enemy.Id) || (r.NationA == enemy.Id && r.NationB == owner.Id));
+                if (relation is not null)
+                {
+                    vp = Params.GetFloat("avoid_per_tr_vp", 25f);
+                    if (relation.NationA == enemy.Id) relation.VictoryPointsA += vp; else relation.VictoryPointsB += vp;
+                }
+            }
+        }
+        SyncImportedTransportState(owner, ratio);
+        return new TransportLossReport(owner.Id, owner.DisplayName, 1, displacement, (before - ratio) * 100f,
+            incomePenalty, gdpPenalty, vp);
+    }
+
+    /// <summary>Transport capacity as a 0-2 ratio (1 is full), using an imported campaign's saved economy when present.</summary>
+    public float TransportRatio(NationState nation) =>
+        nation.ImportedEconomy is { } economy ? Math.Clamp(economy.TransportCapacityRatio, 0f, 2f)
+            : Math.Clamp(nation.TransportCapacity / 100f, 0f, 2f);
+
+    private void SyncImportedTransportState(NationState nation, float ratio)
+    {
+        if (nation.ImportedEconomy is not { } economy) return;
+        nation.ImportedEconomy = economy with
+        {
+            TransportCapacityRatio = ratio,
+            TransportIncomeLoss = nation.TransportIncomeLoss,
+            TransportGdpLoss = nation.TransportGdpLoss,
+        };
+    }
+
+    /// <summary>Convoy-loss penalties dissipate monthly and damaged capacity recovers toward full.</summary>
+    private void DissipateTransportLosses(NationState nation)
+    {
+        float step = Params.GetFloat("trLossesDissipateStep", 0.05f);
+        if (step <= 0f) return;
+        // Only recover capacity that convoy losses (or imported saved transport loss) damaged; a campaign's
+        // manually set transport capacity is left alone.
+        bool hadConvoyLoss = nation.TransportsLost > 0 || nation.TransportIncomeLoss > 0f || nation.TransportGdpLoss > 0f;
+        bool changed = false;
+        if (nation.TransportIncomeLoss > 0f)
+        {
+            nation.TransportIncomeLoss = MathF.Max(0f, nation.TransportIncomeLoss - step);
+            changed = true;
+        }
+        if (nation.TransportGdpLoss > 0f)
+        {
+            nation.TransportGdpLoss = MathF.Max(0f, nation.TransportGdpLoss - step);
+            changed = true;
+        }
+        float ratio = TransportRatio(nation);
+        if (hadConvoyLoss && ratio < 1f)
+        {
+            ratio = MathF.Min(1f, ratio + step);
+            nation.TransportCapacity = ratio * 100f;
+            changed = true;
+        }
+        if (changed) SyncImportedTransportState(nation, ratio);
     }
 
     private const float RepairPerTurn = 0.05f;

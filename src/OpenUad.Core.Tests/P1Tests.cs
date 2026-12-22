@@ -33,6 +33,7 @@ internal static class P1Tests
         yield return ("Detached task forces meet enemies at sea and can blockade on their own", DetachedTaskForces);
         yield return ("Minefields checked along route legs and within radius sweep and hit task forces", MinefieldRouteAndRadius);
         yield return ("Imported task forces split, merge, transfer ships, respect port tonnage, set roles/favourites and show region VP flags", ImportedFleetOps);
+        yield return ("Convoy transport losses cut transport capacity and income, award war score, dissipate monthly and save", ConvoyTransportEconomics);
     }
 
     private static void Assert(bool cond, string msg)
@@ -746,6 +747,54 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void ConvoyTransportEconomics()
+    {
+        var p = Params(("tr_loss_factor", "1"), ("tr_loss_income_modifier", "1e-7"), ("tr_loss_gdp_modifier", "2e-7"),
+            ("avoid_per_tr_vp", "25"), ("trLossesDissipateStep", "0.05"));
+        var sim = Sim(p);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        player.StateBudget = 100_000_000;
+        rival.StateBudget = 100_000_000;
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        sim.ConfigureFleetTheatre("Test sea", new[] { new FleetStation(player.Id, "A port"), new FleetStation(rival.Id, "B port") });
+        var before = EconomyEngine.ComputeMonthlyBreakdown(player, sim.Params);
+        var report = sim.ApplyTransportShipLoss(player, rival, 15_000f);
+        Assert(player.TransportsLost == 1 && player.TransportCapacity < 100f && player.TransportCapacity > 0f &&
+            Math.Abs(report.CapacityLost - (100f - player.TransportCapacity)) < 0.01f, "convoy loss lowers transport capacity");
+        Assert(player.TransportIncomeLoss > 0f && player.TransportGdpLoss > player.TransportIncomeLoss &&
+            Math.Abs(report.IncomePenalty - player.TransportIncomeLoss) < 1e-9f, "convoy loss accumulates income and GDP penalties");
+        Assert(sim.Relations[0].VictoryPointsB >= 25f && report.EnemyWarScore >= 25f, "convoy loss awards the enemy war score");
+        var after = EconomyEngine.ComputeMonthlyBreakdown(player, sim.Params);
+        Assert(after.MonthlyBudget < before.MonthlyBudget && after.NetMonthlyIncome < before.NetMonthlyIncome,
+            "convoy loss reduces income and monthly balance");
+        Assert(after.TransportExpense > before.TransportExpense, "convoy loss adds transport-loss expense");
+        // Save round-trips the new transport-loss state in version 11.
+        string folder = Directory.CreateTempSubdirectory("openuad-convoy-").FullName;
+        string path = Path.Combine(folder, "convoy.openuad");
+        OpenUadCampaignSave.Write(path, sim);
+        var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+        var loadedPlayer = loaded.Nations[0];
+        Assert(loadedPlayer.TransportCapacity < 100f && loadedPlayer.TransportIncomeLoss > 0f &&
+            loadedPlayer.TransportsLost == 1, "transport losses persist through save/load");
+        // Losses dissipate each month and damaged capacity recovers toward full.
+        float capacityBefore = loadedPlayer.TransportCapacity;
+        loaded.NextTurn();
+        Assert(loadedPlayer.TransportIncomeLoss == 0f && loadedPlayer.TransportGdpLoss == 0f &&
+            loadedPlayer.TransportCapacity > capacityBefore, "convoy penalties dissipate and capacity recovers monthly");
+
+        // Imported campaigns synchronise the saved economy fields with the loss.
+        var imported = new NationState("imp", "Imported", false, 1000, 100_000_000) { IsMajorPower = false };
+        imported.ImportedEconomy = new SavedEconomyInputs(0, 0, 0f, 0f, 0f, 1f, 0f, 0f, false);
+        imported.TransportCapacity = 100f;
+        var sim2 = Sim(p);
+        sim2.Nations.Add(imported);
+        var impReport = sim2.ApplyTransportShipLoss(imported, null, 15_000f);
+        Assert(impReport.CapacityLost > 0f && imported.ImportedEconomy is { TransportCapacityRatio: < 1f } &&
+            imported.ImportedEconomy.TransportIncomeLoss > 0f, "imported economy carries convoy losses");
     }
 
     private static void ImportedFleetOps()

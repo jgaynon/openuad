@@ -86,7 +86,13 @@ public sealed record FleetBattleResult(int Winner, float Duration, IReadOnlyList
     public float ConvoyCargoTotal { get; init; }
     /// <summary>Cargo tonnage lost with sunk convoy transports in this battle.</summary>
     public float ConvoyCargoLost { get; init; }
+    /// <summary>Convoy losses written back to each nation's transport economy by a campaign battle.</summary>
+    public IReadOnlyList<TransportLossReport> TransportLosses { get; init; } = Array.Empty<TransportLossReport>();
 }
+
+/// <summary>One nation's convoy losses from a campaign battle.</summary>
+public sealed record TransportLossReport(string NationId, string NationName, int TransportsLost, float Displacement,
+    float CapacityLost, float IncomePenalty, float GdpPenalty, float EnemyWarScore);
 
 /// <summary>A fleet encounter that can be stepped by a tactical view or driven to completion headlessly.</summary>
 public sealed partial class FleetEngagement
