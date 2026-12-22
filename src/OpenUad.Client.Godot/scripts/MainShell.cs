@@ -26,6 +26,7 @@ public partial class MainShell : Control
     private ShipStatTable? _shipStats;
     private BattleView? _battle;
     private UnityAssetsReader? _assetsReader;
+    private string? _installRoot;
     private ShipModelBuilder? _modelBuilder;
     private ShipOutfitter? _outfitter;
     private ShipRenderer? _shipRenderer;
@@ -377,6 +378,7 @@ public partial class MainShell : Control
     private void BootstrapSimulation()
     {
         string installRoot = UadInstallLocator.DefaultSteamPath;
+        _installRoot = installRoot;
         string resPath = Path.Combine(installRoot, "Ultimate Admiral Dreadnoughts_Data", "resources.assets");
 
         if (!_demoCampaign && File.Exists(resPath))
@@ -508,7 +510,8 @@ public partial class MainShell : Control
 
         if (_gameData is not null && _outfitter is not null && _shipRenderer is not null && _hulls.Count > 0)
         {
-            _battle = new BattleView(_gameData, _shipCatalog, _outfitter, _shipRenderer, _hulls) { Name = "Battle" };
+            _battle = new BattleView(_gameData, _shipCatalog, _outfitter, _shipRenderer, _hulls,
+            MissionFlags.DefaultDirectories(_installRoot)) { Name = "Battle" };
             _battle.FleetBattleFinished += OnTacticalBattleFinished;
             _tabs.AddChild(_battle);
         }

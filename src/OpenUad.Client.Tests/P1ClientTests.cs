@@ -523,6 +523,36 @@ public class P1ClientTests : TestClass
         var second = MissionFlags.StripesFor("custom_flag");
         Check.That(first.Count == 3 && first.SequenceEqual(second) && !first.SequenceEqual(MissionFlags.StripesFor("other_flag")),
             "unknown flag tokens get a stable deterministic palette distinct by token");
+        string folder = Directory.CreateTempSubdirectory("openuad-flag-textures-").FullName;
+        try
+        {
+            var image = Image.CreateEmpty(2, 1, false, Image.Format.Rgba8);
+            image.Fill(Colors.Red);
+            image.SavePng(Path.Combine(folder, "BritainJack.png"));
+            var exact = Image.CreateEmpty(3, 1, false, Image.Format.Rgba8);
+            exact.Fill(Colors.Blue);
+            exact.SavePng(Path.Combine(folder, "spain.png"));
+            var directories = new[] { folder };
+            string? jackPath = MissionFlags.ResolveTexturePath("britain", directories);
+            string? exactPath = MissionFlags.ResolveTexturePath("spain", directories);
+            Check.That(jackPath is not null && jackPath.EndsWith("BritainJack.png", StringComparison.OrdinalIgnoreCase) &&
+                exactPath is not null && exactPath.EndsWith("spain.png", StringComparison.OrdinalIgnoreCase) &&
+                MissionFlags.ResolveTexturePath("unknown", directories) is null,
+                "flag texture lookup resolves naval jack/exact vanilla files case-insensitively and leaves unknown tokens for fallback");
+            var texture = MissionFlags.TryLoadTexture("britain", directories);
+            Check.That(texture is not null && texture.GetWidth() == 2 && texture.GetHeight() == 1,
+                "vanilla flag texture loads through Godot image decoding");
+            string emptyDir = Path.Combine(folder, "empty");
+            Directory.CreateDirectory(emptyDir);
+            Check.That(MissionFlags.ResolveTexturePath("britain", new[] { emptyDir }) is null &&
+                MissionFlags.TryLoadTexture("britain", new[] { emptyDir }) is null &&
+                MissionFlags.DefaultDirectories(folder).Contains(Path.Combine(folder, "Flags")),
+                "missing vanilla flag folders safely fall back to codrawn tokens and expose install flag paths");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     private static IEnumerable<Button> Buttons(Node root) =>

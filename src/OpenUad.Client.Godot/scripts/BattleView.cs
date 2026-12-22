@@ -64,6 +64,7 @@ public sealed partial class BattleView : Control
     private FleetEngagement? _fleetBattle;
     private string? _playerFlagToken;
     private string? _enemyFlagToken;
+    private readonly IReadOnlyList<string> _flagDirectories;
     private bool _resolving;
     public event Action<FleetEngagement>? FleetBattleFinished;
     private readonly List<ShipVisual> _ships = new();
@@ -125,9 +126,11 @@ public sealed partial class BattleView : Control
         public required float Height { get; init; }
     }
 
-    public BattleView(LoadedGameData data, ShipCatalog catalog, ShipOutfitter outfitter, ShipRenderer renderer, IReadOnlyList<PartSpec> hulls)
+    public BattleView(LoadedGameData data, ShipCatalog catalog, ShipOutfitter outfitter, ShipRenderer renderer,
+        IReadOnlyList<PartSpec> hulls, IReadOnlyList<string>? flagDirectories = null)
     {
         (_data, _catalog, _outfitter, _renderer) = (data, catalog, outfitter, renderer);
+        _flagDirectories = flagDirectories ?? Array.Empty<string>();
         _hulls = hulls.Where(h => h.Params.ShipType != "tr").ToList();
         _params = data.Params;
         _rules = new BattleRules(_params, PenetrationTable.FromGameData(data)) { CrewLevels = CrewTrainingLevel.FromGameData(data) };
@@ -1178,7 +1181,7 @@ public sealed partial class BattleView : Control
     }
 
     /// <summary>Flies a small 3D flag token at the stern from the mission's flag_player/flag_enemy token.</summary>
-    private static void AddMissionFlag(Node3D shipNode, string token, BattleShip ship, float hullMinZ, float deckY)
+    private void AddMissionFlag(Node3D shipNode, string token, BattleShip ship, float hullMinZ, float deckY)
     {
         var stripes = MissionFlags.StripesFor(token);
         if (stripes.Count == 0) return;
@@ -1195,6 +1198,23 @@ public sealed partial class BattleView : Control
         shipNode.AddChild(pole);
         const float flagHeight = 1.65f, flagWidth = 2.5f;
         float top = deckY + poleHeight - 0.25f;
+        if (MissionFlags.TryLoadTexture(token, _flagDirectories) is { } texture)
+        {
+            shipNode.AddChild(new MeshInstance3D
+            {
+                Mesh = new QuadMesh { Size = new Vector2(flagWidth, flagHeight) },
+                MaterialOverride = new StandardMaterial3D
+                {
+                    AlbedoTexture = texture, Roughness = 0.8f,
+                    CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                    TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmaps,
+                },
+                RotationDegrees = new Vector3(0f, 90f, 0f),
+                Position = new Vector3(0.06f, top - flagHeight * 0.5f, poleZ - flagWidth * 0.5f),
+            });
+            return;
+        }
         for (int i = 0; i < stripes.Count; i++)
         {
             Vector3 size, position;

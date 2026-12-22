@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using Godot;
 
 namespace OpenUad.Client.Godot;
@@ -27,6 +29,77 @@ public static class MissionFlags
         ["austria"] = new(new[] { new Color(0.10f, 0.10f, 0.10f), new Color(0.93f, 0.76f, 0.16f), new Color(0.60f, 0.10f, 0.10f) }, false),
         ["china"] = new(new[] { new Color(0.75f, 0.12f, 0.14f), new Color(0.93f, 0.78f, 0.16f), new Color(0.75f, 0.12f, 0.14f) }, false),
     };
+
+    /// <summary>Candidate game flag directories under an installation root, if present.</summary>
+    public static IReadOnlyList<string> DefaultDirectories(string? installRoot)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrWhiteSpace(installRoot)) return list;
+        list.Add(Path.Combine(installRoot, "Flags"));
+        list.Add(Path.Combine(installRoot, "Ultimate Admiral Dreadnoughts_Data", "StreamingAssets", "Flags"));
+        return list;
+    }
+
+    /// <summary>
+    /// Finds a vanilla flag image for a token (jack variants preferred, then exact token, then civil),
+    /// returning null when no matching file exists so callers keep the code-drawn fallback.
+    /// </summary>
+    public static string? ResolveTexturePath(string? token, IReadOnlyList<string>? directories)
+    {
+        if (string.IsNullOrWhiteSpace(token) || directories is null) return null;
+        string key = NormalizeFlagKey(token);
+        if (key.Length == 0) return null;
+        string? best = null;
+        int bestRank = int.MaxValue;
+        foreach (string directory in directories.Where(d => !string.IsNullOrWhiteSpace(d)))
+        {
+            if (!Directory.Exists(directory)) continue;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(directory))
+                {
+                    string extension = Path.GetExtension(file).ToLowerInvariant();
+                    if (extension is not (".png" or ".jpg" or ".jpeg")) continue;
+                    string stem = NormalizeFlagKey(Path.GetFileNameWithoutExtension(file));
+                    int rank = stem == key ? 0
+                        : stem == key + "jack" || stem == key + "naval" || stem == key + "navaljack" ? 1
+                        : stem == key + "civil" ? 2 : int.MaxValue;
+                    if (rank == int.MaxValue) continue;
+                    if (rank < bestRank || (rank == bestRank &&
+                        string.CompareOrdinal(file.ToLowerInvariant(), best?.ToLowerInvariant()) < 0))
+                    {
+                        bestRank = rank;
+                        best = file;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // Ignore unreadable flag folders and keep the fallback token.
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Loads a vanilla flag texture when available; null means use the code-drawn stripe token.</summary>
+    public static Texture2D? TryLoadTexture(string? token, IReadOnlyList<string>? directories)
+    {
+        string? path = ResolveTexturePath(token, directories);
+        if (path is null) return null;
+        try
+        {
+            var image = new Image();
+            if (image.Load(path) != Error.Ok || image.IsEmpty()) return null;
+            return ImageTexture.CreateFromImage(image);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string NormalizeFlagKey(string value) =>
+        new(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
     /// <summary>Display label for a mission flag token ("custom_flag" becomes "Custom Flag").</summary>
     public static string DisplayName(string? token)
