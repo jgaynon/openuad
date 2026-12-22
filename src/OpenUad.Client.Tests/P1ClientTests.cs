@@ -65,8 +65,19 @@ public class P1ClientTests : TestClass
         Check.That(loaded.KeyFor("Pause") == Key.P && loaded.ActionFor(Key.P) == "Pause" &&
             loaded.KeyFor("Fire") == Key.F && loaded.KeyFor("ConstructorUndo") == Key.U,
             "key bindings round-trip and keep defaults");
+        Check.That(loaded.KeyFor("TabNext") == Key.E && loaded.KeyFor("TabPrevious") == Key.Q &&
+            loaded.KeyFor("WorldMap") == Key.M && loaded.KeyFor("NextTurn") == Key.N &&
+            loaded.ActionFor(Key.E) == "TabNext" && loaded.ActionFor(Key.Q) == "TabPrevious",
+            "UI and navigation bindings have defaults and reverse lookup");
+        loaded.SetKey("TabNext", Key.K);
+        Check.That(loaded.Save(path, out _), "navigation rebinding saves");
+        var rebound = GameSettings.Load(path);
+        Check.That(rebound.KeyFor("TabNext") == Key.K && rebound.ActionFor(Key.K) == "TabNext" &&
+            rebound.ActionFor(Key.E) == "", "UI navigation rebinding round-trips");
         loaded.ResetDefaults();
         Check.That(loaded.KeyFor("Pause") == Key.Space && loaded.KeyFor("ConstructorUndo") == Key.Z &&
+            loaded.KeyFor("TabNext") == Key.E && loaded.KeyFor("TabPrevious") == Key.Q &&
+            loaded.KeyFor("WorldMap") == Key.M && loaded.KeyFor("NextTurn") == Key.N &&
             loaded.MasterVolume == 100 && loaded.FpsLimit == 60 && loaded.Language == "en" &&
             loaded.ResolutionWidth == 1920 && loaded.RenderScale == 100,
             "reset restores default options and bindings");
@@ -83,6 +94,9 @@ public class P1ClientTests : TestClass
         Check.That(Descendants(screen).OfType<CheckBox>().Count() >= 2, "settings screen has graphics checkboxes");
         Check.That(Descendants(screen).OfType<OptionButton>().Count() >= 4,
             "settings screen has language, frame-limit, resolution and render-scale pickers");
+        Check.That(buttons.Any(b => b.Text == "Q") && buttons.Any(b => b.Text == "E") &&
+            buttons.Any(b => b.Text == "M") && buttons.Any(b => b.Text == "N"),
+            "settings screen lists the UI and navigation key bindings");
         buttons.First(b => b.Text == "Reset defaults").EmitSignal(BaseButton.SignalName.Pressed);
     }
 
@@ -91,8 +105,18 @@ public class P1ClientTests : TestClass
     {
         Loc.Language = "en";
         Check.That(Loc.T("menu.options", "Options") == "Options", "English uses the fallback label");
+        Loc.Language = "de";
+        Check.That(Loc.T("tab.world", "WORLD") == "WELT" && Loc.T("shell.nextTurn", "Next Turn") == "Nächste Runde" &&
+            Loc.T("constructor.orderShip", "Order ship") == "Schiff bestellen",
+            "German translates primary gameplay UI strings");
+        Loc.Language = "fr";
+        Check.That(Loc.T("tab.research", "RESEARCH") == "RECHERCHE" &&
+            Loc.T("missions.start", "Start mission") == "Démarrer la mission" &&
+            Loc.Format("missions.difficulty", "Difficulty: {0}", "Normal") == "Difficulté : Normal",
+            "French translates primary UI strings and formats placeholders");
         Loc.Language = "es";
-        Check.That(Loc.T("menu.options", "Options") == "Opciones" && Loc.T("missing.key", "Fallback") == "Fallback",
+        Check.That(Loc.T("menu.options", "Options") == "Opciones" && Loc.T("missing.key", "Fallback") == "Fallback" &&
+            Loc.T("battle.leave", "Leave battle") == "Salir de la batalla",
             "Spanish translates known keys and falls back for unknown ones");
         Loc.Language = "en";
     }

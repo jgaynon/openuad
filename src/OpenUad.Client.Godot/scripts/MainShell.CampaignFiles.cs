@@ -23,8 +23,8 @@ public partial class MainShell
 
     private void BuildCampaignFileControls(HBoxContainer bar)
     {
-        _saveCampaignButton = new Button { Text = "Save", TooltipText = "Save the campaign as an .openuad file." };
-        _loadCampaignButton = new Button { Text = "Load", TooltipText = "Open a saved campaign or a vanilla save." };
+        _saveCampaignButton = new Button { Text = Loc.T("top.save", "Save"), TooltipText = Loc.T("top.saveTip", "Save the campaign as an .openuad file.") };
+        _loadCampaignButton = new Button { Text = Loc.T("top.load", "Load"), TooltipText = Loc.T("top.loadTip", "Open a saved campaign or a vanilla save.") };
         bar.AddChild(_saveCampaignButton);
         bar.AddChild(_loadCampaignButton);
         if (_demoCampaign) BuildDemoScenarioMenu(bar);
@@ -40,22 +40,22 @@ public partial class MainShell
             else LoadCampaign(path);
         };
 
-        var inspect = new Button { Text = "Inspect", TooltipText = "Inspect a vanilla campaign save (.bin) read-only." };
+        var inspect = new Button { Text = Loc.T("top.inspect", "Inspect"), TooltipText = Loc.T("top.inspectTip", "Inspect a vanilla campaign save (.bin) read-only.") };
         bar.AddChild(inspect);
-        var convert = new Button { Text = "Convert", TooltipText = "Convert a legacy .openuad JSON save to the current version without changing the source." };
+        var convert = new Button { Text = Loc.T("top.convert", "Convert"), TooltipText = Loc.T("top.convertTip", "Convert a legacy .openuad JSON save to the current version without changing the source.") };
         bar.AddChild(convert);
         convert.Pressed += OpenConvertSaveDialog;
         var feedback = new Button
         {
-            Text = "Feedback",
-            TooltipText = "Report a problem or idea. Saved locally under user://feedback/.",
+            Text = Loc.T("top.feedback", "Feedback"),
+            TooltipText = Loc.T("top.feedbackTip", "Report a problem or idea. Saved locally under user://feedback/."),
         };
         bar.AddChild(feedback);
         feedback.Pressed += OpenFeedbackDialog;
         var mainMenu = new Button
         {
-            Text = "Menu",
-            TooltipText = "Autosave the campaign and return to the main menu.",
+            Text = Loc.T("top.menu", "Menu"),
+            TooltipText = Loc.T("top.menuTip", "Autosave the campaign and return to the main menu."),
         };
         bar.AddChild(mainMenu);
         mainMenu.Pressed += ReturnToMainMenu;

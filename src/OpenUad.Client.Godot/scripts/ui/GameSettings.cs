@@ -22,6 +22,8 @@ public sealed class GameSettings
         ("SpeedUp", "Increase speed"), ("SpeedDown", "Decrease speed"), ("ManualHelm", "Manual helm"),
         ("ConstructorUndo", "Constructor undo (Ctrl)"), ("ConstructorRedo", "Constructor redo (Ctrl)"),
         ("ConstructorSave", "Save design (Ctrl)"),
+        ("TabPrevious", "Previous tab"), ("TabNext", "Next tab"),
+        ("WorldMap", "Campaign map"), ("NextTurn", "Next turn"),
     };
 
     public static readonly IReadOnlyDictionary<string, Key> DefaultKeys = new Dictionary<string, Key>(StringComparer.Ordinal)
@@ -31,6 +33,7 @@ public sealed class GameSettings
         ["Retreat"] = Key.R, ["TurnLeft"] = Key.A, ["TurnRight"] = Key.D,
         ["SpeedUp"] = Key.W, ["SpeedDown"] = Key.S, ["ManualHelm"] = Key.Key1,
         ["ConstructorUndo"] = Key.Z, ["ConstructorRedo"] = Key.Y, ["ConstructorSave"] = Key.S,
+        ["TabPrevious"] = Key.Q, ["TabNext"] = Key.E, ["WorldMap"] = Key.M, ["NextTurn"] = Key.N,
     };
 
     /// <summary>The active options used by the running client.</summary>

@@ -193,14 +193,14 @@ public sealed partial class BattleView : Control
         _timeLabel = Ui.Label("0:00:00", 20, UiTheme.TextPrimary);
         _timeLabel.CustomMinimumSize = new Vector2(94, 0);
         clockRow.AddChild(_timeLabel);
-        _pause = new Button { Text = "Pause", ToggleMode = true, TooltipText = "Pause or resume the battle (Space)." };
+        _pause = new Button { Text = Loc.T("battle.pause", "Pause"), ToggleMode = true, TooltipText = "Pause or resume the battle (Space)." };
         _pause.Toggled += _ => UpdateStatus();
         clockRow.AddChild(_pause);
         _speed = new OptionButton { TooltipText = "Simulation speed." };
         foreach (float s in Speeds) _speed.AddItem($"{s:F0}x");
         _speed.ItemSelected += _ => UpdateStatus();
         clockRow.AddChild(_speed);
-        _setupToggle = new Button { Text = "Setup", ToggleMode = true, ButtonPressed = true, TooltipText = "Show or hide the skirmish setup." };
+        _setupToggle = new Button { Text = Loc.T("battle.setup", "Setup"), ToggleMode = true, ButtonPressed = true, TooltipText = "Show or hide the skirmish setup." };
         _setupToggle.Toggled += _ => ApplySetupVisibility();
         clockRow.AddChild(_setupToggle);
         _follow = new OptionButton
@@ -217,7 +217,7 @@ public sealed partial class BattleView : Control
         };
         clockBox.AddChild(_follow);
 
-        _resolve = new Button { Text = "Resolve remaining", Visible = false,
+        _resolve = new Button { Text = Loc.T("battle.resolve", "Resolve remaining"), Visible = false,
             TooltipText = "Hand the rest of the battle to your captains and jump to its end." };
         _resolve.Pressed += () =>
         {
@@ -228,7 +228,7 @@ public sealed partial class BattleView : Control
                     (ship.ManualHelm, ship.HoldFire, ship.HoldTorpedoes, ship.OrderedTarget) = (false, false, false, null);
         };
         // As in the original, the player may leave once no enemy in sight is within reach of their guns, after half an hour.
-        _leave = new Button { Text = "Leave battle", Visible = false, Disabled = true,
+        _leave = new Button { Text = Loc.T("battle.leave", "Leave battle"), Visible = false, Disabled = true,
             TooltipText = "Available after 30 minutes when no enemy in sight is within gun range" };
         _leave.Pressed += () =>
         {
@@ -243,7 +243,7 @@ public sealed partial class BattleView : Control
             _returnToFleet.Disabled = false;
             UpdateStatus();
         };
-        _returnToFleet = new Button { Text = "Return to fleet", Visible = false, Disabled = true,
+        _returnToFleet = new Button { Text = Loc.T("battle.return", "Return to fleet"), Visible = false, Disabled = true,
             TooltipText = "Apply the battle result to your campaign fleet." };
         _returnToFleet.Pressed += () =>
         {
@@ -251,7 +251,7 @@ public sealed partial class BattleView : Control
         };
         var fleetRow = new HBoxContainer();
         fleetRow.AddThemeConstantOverride("separation", 6);
-        _saveBattle = new Button { Text = "Save battle", Visible = false,
+        _saveBattle = new Button { Text = Loc.T("battle.save", "Save battle"), Visible = false,
             TooltipText = "Save this battle's ships, divisions, orders, timer, weather, shells and torpedoes to resume later." };
         _saveBattle.Pressed += SaveCurrentBattle;
         fleetRow.AddChild(_resolve);
@@ -260,23 +260,23 @@ public sealed partial class BattleView : Control
         fleetRow.AddChild(_saveBattle);
         clockBox.AddChild(fleetRow);
 
-        var (skirmishPanel, skirmish) = Ui.Panel("Skirmish setup");
+        var (skirmishPanel, skirmish) = Ui.Panel(Loc.T("battle.skirmishSetup", "Skirmish setup"));
         _skirmishSetup = skirmishPanel;
         skirmishPanel.MouseFilter = MouseFilterEnum.Stop;
         left.AddChild(skirmishPanel);
         _first = HullPicker(skirmish, "Your ship", "bc_5_britain");
         _second = HullPicker(skirmish, "Opponent", "bb_7_bismarck");
         // Full skirmish setup: nations, years and ship counts per class (checked to use instead of the single-ship duel).
-        _fleetSkirmishToggle = new CheckBox { Text = "Nation fleets (multi-ship skirmish)",
+        _fleetSkirmishToggle = new CheckBox { Text = Loc.T("battle.nationFleets", "Nation fleets (multi-ship skirmish)"),
             TooltipText = "When checked, Start battle builds the chosen nations, years and class counts instead of the two single hulls." };
         skirmish.AddChild(_fleetSkirmishToggle);
         var nationRow = new HBoxContainer();
         skirmish.AddChild(nationRow);
-        nationRow.AddChild(new Label { Text = "You" });
+        nationRow.AddChild(new Label { Text = Loc.T("battle.you", "You") });
         _playerNationPicker = NationPicker(nationRow, "britain");
         _playerYearBox = new SpinBox { MinValue = 1890, MaxValue = 1945, Step = 1, Value = 1900, TooltipText = "Your fleet's build year." };
         nationRow.AddChild(_playerYearBox);
-        nationRow.AddChild(new Label { Text = "Enemy" });
+        nationRow.AddChild(new Label { Text = Loc.T("battle.enemy", "Enemy") });
         _enemyNationPicker = NationPicker(nationRow, "germany");
         _enemyYearBox = new SpinBox { MinValue = 1890, MaxValue = 1945, Step = 1, Value = 1900, TooltipText = "Enemy fleet's build year." };
         nationRow.AddChild(_enemyYearBox);
@@ -284,14 +284,14 @@ public sealed partial class BattleView : Control
         skirmish.AddChild(counts);
         counts.AddChild(new Label { Text = "" });
         foreach (string cls in new[] { "bb", "bc", "ca", "cl", "dd", "tb" }) counts.AddChild(new Label { Text = cls.ToUpperInvariant() });
-        counts.AddChild(new Label { Text = "You" });
+        counts.AddChild(new Label { Text = Loc.T("battle.you", "You") });
         foreach (string cls in new[] { "bb", "bc", "ca", "cl", "dd", "tb" })
         {
             var spin = new SpinBox { MinValue = 0, MaxValue = 12, Step = 1, Value = cls == "bb" ? 1 : 0 };
             _playerClassBoxes[cls] = spin;
             counts.AddChild(spin);
         }
-        counts.AddChild(new Label { Text = "Enemy" });
+        counts.AddChild(new Label { Text = Loc.T("battle.enemy", "Enemy") });
         foreach (string cls in new[] { "bb", "bc", "ca", "cl", "dd", "tb" })
         {
             var spin = new SpinBox { MinValue = 0, MaxValue = 12, Step = 1, Value = cls == "bb" ? 1 : 0 };
@@ -310,10 +310,10 @@ public sealed partial class BattleView : Control
 
         var setup = new HBoxContainer();
         skirmish.AddChild(setup);
-        setup.AddChild(new Label { Text = "Range (m)" });
+        setup.AddChild(new Label { Text = Loc.T("battle.range", "Range (m)") });
         _range = new SpinBox { MinValue = 1000, MaxValue = 30000, Step = 500, Value = 12000, TooltipText = "Starting distance between the two ships." };
         setup.AddChild(_range);
-        setup.AddChild(new Label { Text = "Seed" });
+        setup.AddChild(new Label { Text = Loc.T("battle.seed", "Seed") });
         _seed = new SpinBox { MinValue = 1, MaxValue = 999999, Value = 1, TooltipText = "Seed for the battle's random draws." };
         setup.AddChild(_seed);
 
@@ -328,13 +328,13 @@ public sealed partial class BattleView : Control
         skirmish.AddChild(seaRow);
         _wind = ConditionPicker(seaRow, "Wind", BattleConditionOptions.Wind, null);
         _waves = ConditionPicker(seaRow, "Sea", BattleConditionOptions.Waves, null);
-        _start = new Button { Text = "Start battle", TooltipText = "Start a new skirmish with the chosen ships and conditions." };
+        _start = new Button { Text = Loc.T("battle.start", "Start battle"), TooltipText = "Start a new skirmish with the chosen ships and conditions." };
         _start.Pressed += () => { UiSfx.Click(this); Restart(); };
-        _sharedDesignsToggle = new CheckBox { Text = "Use shared designs", TooltipText = "Build matching classes from the shared design pool (user://shared-designs.json) before generating ships." };
+        _sharedDesignsToggle = new CheckBox { Text = Loc.T("battle.sharedDesigns", "Use shared designs"), TooltipText = "Build matching classes from the shared design pool (user://shared-designs.json) before generating ships." };
         skirmish.AddChild(_sharedDesignsToggle);
         skirmish.AddChild(_start);
 
-        var (infoCard, infoBox) = Ui.Panel("Shoot Info");
+        var (infoCard, infoBox) = Ui.Panel(Loc.T("battle.shootInfo", "Shoot Info"));
         infoCard.MouseFilter = MouseFilterEnum.Stop;
         infoCard.SizeFlagsVertical = SizeFlags.ExpandFill;
         left.AddChild(infoCard);
@@ -342,7 +342,7 @@ public sealed partial class BattleView : Control
         _status.AddThemeFontSizeOverride("normal_font_size", 13);
         infoBox.AddChild(_status);
 
-        var (reportCard, reportBox) = Ui.Panel("Report");
+        var (reportCard, reportBox) = Ui.Panel(Loc.T("battle.report", "Report"));
         reportCard.MouseFilter = MouseFilterEnum.Stop;
         reportCard.CustomMinimumSize = new Vector2(0, 138);
         left.AddChild(reportCard);
@@ -380,7 +380,7 @@ public sealed partial class BattleView : Control
         _gunCards = new GunCards();
         shipBox.AddChild(_gunCards);
         // Crew card: complement, training level, skills and station readiness, as in the original.
-        var (crewCard, crewBox) = Ui.Panel("Crew");
+        var (crewCard, crewBox) = Ui.Panel(Loc.T("battle.crew", "Crew"));
         crewCard.MouseFilter = MouseFilterEnum.Stop;
         right.AddChild(crewCard);
         _crewComplement = Ui.Label("Complement --", 14, UiTheme.TextPrimary);
@@ -1715,7 +1715,7 @@ public sealed partial class BattleView : Control
     /// <summary>Course, speed and target orders for the player's ship, as in the game's battle controls.</summary>
     private void BuildOrders(Control parent)
     {
-        var (panel, body) = Ui.Panel("Orders");
+        var (panel, body) = Ui.Panel(Loc.T("battle.orders", "Orders"));
         _ordersPanel = panel;
         panel.AnchorLeft = 0.5f;
         panel.AnchorRight = 0.5f;
@@ -1731,7 +1731,7 @@ public sealed partial class BattleView : Control
         parent.AddChild(panel);
         var orders = new HBoxContainer();
         body.AddChild(orders);
-        _helm = new CheckButton { Text = "Manual helm", TooltipText = "Steer this ship yourself (A/D to turn, W/S for speed)." };
+        _helm = new CheckButton { Text = Loc.T("battle.manualHelm", "Manual helm"), TooltipText = "Steer this ship yourself (A/D to turn, W/S for speed)." };
         _helm.Toggled += on => Order(ship =>
         {
             if (on) TakeHelm(ship);
@@ -1755,51 +1755,51 @@ public sealed partial class BattleView : Control
         // The target gets its own row so ship names fit.
         var targeting = new HBoxContainer();
         body.AddChild(targeting);
-        targeting.AddChild(new Label { Text = "Target" });
+        targeting.AddChild(new Label { Text = Loc.T("battle.target", "Target") });
         _targetOrder = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _targetOrder.ItemSelected += index => Order(ship => ship.OrderedTarget = index <= 0 || index > _targetChoices.Count ? null : _targetChoices[(int)index - 1]);
         targeting.AddChild(_targetOrder);
         var shellRow = new HBoxContainer();
         body.AddChild(shellRow);
-        shellRow.AddChild(new Label { Text = "Shells" });
+        shellRow.AddChild(new Label { Text = Loc.T("battle.shells", "Shells") });
         _shellOrder = new OptionButton { TooltipText = "Shell type for this ship: automatic chooses AP or HE; AP and HE force one type." };
         _shellOrder.AddItem("Auto"); _shellOrder.AddItem("AP"); _shellOrder.AddItem("HE");
         _shellOrder.ItemSelected += index => Order(ship => _sim?.SetShellOrder(ship, (BattleShellOrder)Math.Clamp((int)index, 0, 2)));
         shellRow.AddChild(_shellOrder);
-        shellRow.AddChild(new Label { Text = "Fire" });
+        shellRow.AddChild(new Label { Text = Loc.T("battle.fire", "Fire") });
         _shootMode = new OptionButton { TooltipText = "Fire discipline: Off holds fire, Save fires inside three quarters range, Normal fires normally, Aggressive fires with a wider bearing tolerance." };
         foreach (string mode in new[] { "Off", "Save", "Normal", "Aggressive" }) _shootMode.AddItem(mode);
         _shootMode.ItemSelected += index => Order(ship => _sim?.SetShootMode(ship, (BattleShootMode)Math.Clamp((int)index, 0, 3)));
         shellRow.AddChild(_shootMode);
         var fire = new HBoxContainer();
         body.AddChild(fire);
-        _holdFire = new CheckBox { Text = "Hold fire (F)", TooltipText = "Stop the guns firing (F or 4). They keep tracking the target." };
+        _holdFire = new CheckBox { Text = Loc.T("battle.holdFire", "Hold fire (F)"), TooltipText = "Stop the guns firing (F or 4). They keep tracking the target." };
         _holdFire.Toggled += on => Order(ship => ship.HoldFire = on);
         fire.AddChild(_holdFire);
         AddHotkeyBadge(_holdFire, "4");
-        _holdTorpedoes = new CheckBox { Text = "Hold torps (T)", TooltipText = "Keep the torpedo tubes from launching (T or 5)." };
+        _holdTorpedoes = new CheckBox { Text = Loc.T("battle.holdTorpedoes", "Hold torps (T)"), TooltipText = "Keep the torpedo tubes from launching (T or 5)." };
         _holdTorpedoes.Toggled += on => Order(ship => ship.HoldTorpedoes = on);
         fire.AddChild(_holdTorpedoes);
         AddHotkeyBadge(_holdTorpedoes, "5");
-        _laySmoke = new Button { Text = "Lay smoke (G)", TooltipText = "Every ship of yours that can make smoke lays a screen (G or 6). It lasts a while, then must recover." };
+        _laySmoke = new Button { Text = Loc.T("battle.laySmoke", "Lay smoke (G)"), TooltipText = "Every ship of yours that can make smoke lays a screen (G or 6). It lasts a while, then must recover." };
         _laySmoke.Pressed += LaySmoke;
         fire.AddChild(_laySmoke);
         AddHotkeyBadge(_laySmoke, "6");
-        _lineFormation = new Button { Text = "Line abreast (L)", ToggleMode = true, TooltipText = "Your divisions sail in line abreast instead of in column (L or 7)." };
+        _lineFormation = new Button { Text = Loc.T("battle.lineAbreast", "Line abreast (L)"), ToggleMode = true, TooltipText = "Your divisions sail in line abreast instead of in column (L or 7)." };
         _lineFormation.Toggled += pressed => _sim?.SetFormation(0, pressed ? DivisionFormation.Line : DivisionFormation.Column);
         fire.AddChild(_lineFormation);
         AddHotkeyBadge(_lineFormation, "7");
         var divisionRow = new HBoxContainer();
         body.AddChild(divisionRow);
-        _splitOff = new Button { Text = "Split off (X)", TooltipText = "The selected ship leaves its division and sails as one of its own (X or 8)." };
+        _splitOff = new Button { Text = Loc.T("battle.splitOff", "Split off (X)"), TooltipText = "The selected ship leaves its division and sails as one of its own (X or 8)." };
         _splitOff.Pressed += SplitOff;
         divisionRow.AddChild(_splitOff);
         AddHotkeyBadge(_splitOff, "8");
-        _joinNearest = new Button { Text = "Join division (J)", TooltipText = "The selected ship joins the end of your nearest other division (J or 9)." };
+        _joinNearest = new Button { Text = Loc.T("battle.joinDivision", "Join division (J)"), TooltipText = "The selected ship joins the end of your nearest other division (J or 9)." };
         _joinNearest.Pressed += JoinNearest;
         divisionRow.AddChild(_joinNearest);
         AddHotkeyBadge(_joinNearest, "9");
-        _avoidTorpedoes = new Button { Text = "Avoid torps (V)", ToggleMode = true,
+        _avoidTorpedoes = new Button { Text = Loc.T("battle.avoidTorpedoes", "Avoid torps (V)"), ToggleMode = true,
             TooltipText = "The ships following in the selected ship's division turn away from torpedoes heading their way (V)." };
         _avoidTorpedoes.Toggled += on =>
         {
@@ -1808,7 +1808,7 @@ public sealed partial class BattleView : Control
             SyncOrders();
         };
         divisionRow.AddChild(_avoidTorpedoes);
-        _retreat = new Button { Text = "Retreat (R)", ToggleMode = true,
+        _retreat = new Button { Text = Loc.T("battle.retreat", "Retreat (R)"), ToggleMode = true,
             TooltipText = "The selected ship's division sails directly away from the enemy (R or 0)." };
         _retreat.Toggled += on =>
         {
@@ -1821,7 +1821,7 @@ public sealed partial class BattleView : Control
         AddHotkeyBadge(_avoidTorpedoes, "V");
         var guardRow = new HBoxContainer();
         body.AddChild(guardRow);
-        guardRow.AddChild(new Label { Text = "Division" });
+        guardRow.AddChild(new Label { Text = Loc.T("battle.division", "Division") });
         _divisionOrder = new OptionButton { TooltipText = "Division guard order: Screen or Scout the flagship, Follow astern of it, or None." };
         foreach (string order in new[] { "None", "Screen", "Follow", "Scout" }) _divisionOrder.AddItem(order);
         _divisionOrder.ItemSelected += index =>
@@ -1831,12 +1831,12 @@ public sealed partial class BattleView : Control
             SyncOrders();
         };
         guardRow.AddChild(_divisionOrder);
-        guardRow.AddChild(new Label { Text = "Spread" });
+        guardRow.AddChild(new Label { Text = Loc.T("battle.spread", "Spread") });
         _spreadOrder = new OptionButton { TooltipText = "Division spacing: Close, Normal or Far." };
         foreach (string spread in new[] { "Normal", "Close", "Far" }) _spreadOrder.AddItem(spread);
         _spreadOrder.ItemSelected += index => Order(ship => _sim?.SetDivisionSpread(ship.Division, (DivisionSpread)Math.Clamp((int)index, 0, 2)));
         guardRow.AddChild(_spreadOrder);
-        _meetObjectives = new Button { Text = "Meet objectives now", Visible = false,
+        _meetObjectives = new Button { Text = Loc.T("battle.meetObjectives", "Meet objectives now"), Visible = false,
             TooltipText = "Claim the mission objectives as met and end the battle in your favour, rather than fighting on." };
         _meetObjectives.Pressed += () =>
         {

@@ -142,15 +142,15 @@ public partial class MainShell : Control
         var title = Ui.Label("OpenUAD", 46, UiTheme.Accent);
         title.HorizontalAlignment = HorizontalAlignment.Center;
         box.AddChild(title);
-        var subtitle = Ui.Label("Ultimate Admiral: Dreadnoughts, reimplemented", 16, UiTheme.TextSecondary);
+        var subtitle = Ui.Label(Loc.T("shell.subtitle", "Ultimate Admiral: Dreadnoughts, reimplemented"), 16, UiTheme.TextSecondary);
         subtitle.HorizontalAlignment = HorizontalAlignment.Center;
         box.AddChild(subtitle);
         var rule = new ColorRect { Color = UiTheme.Border, CustomMinimumSize = new Vector2(0, 1) };
         box.AddChild(rule);
-        _loadingStatus = Ui.Label("Loading game data and vanilla map…", 15, UiTheme.TextPrimary);
+        _loadingStatus = Ui.Label(Loc.T("shell.loadingIntro", "Loading game data and vanilla map."), 15, UiTheme.TextPrimary);
         _loadingStatus.HorizontalAlignment = HorizontalAlignment.Center;
         box.AddChild(_loadingStatus);
-        var hint = Ui.Label("Reading your local install read-only. No game assets are copied.", 12, UiTheme.TextSecondary);
+        var hint = Ui.Label(Loc.T("shell.loadingHint", "Reading your local install read-only. No game assets are copied."), 12, UiTheme.TextSecondary);
         hint.HorizontalAlignment = HorizontalAlignment.Center;
         box.AddChild(hint);
         _loadingOverlay = overlay;
@@ -161,18 +161,18 @@ public partial class MainShell : Control
         // Let the loading screen paint before the heavy table/asset/map work starts.
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-        if (_loadingStatus is not null) _loadingStatus.Text = "Loading game data…";
+        if (_loadingStatus is not null) _loadingStatus.Text = Loc.T("shell.loadingData", "Loading game data.");
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         GameSettings.Current = GameSettings.Load(GameSettings.DefaultPath);
         GameSettings.Current.Apply(this);
         BootstrapSimulation();
-        if (_loadingStatus is not null) _loadingStatus.Text = "Building interface…";
+        if (_loadingStatus is not null) _loadingStatus.Text = Loc.T("shell.buildingInterface", "Building interface.");
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         BuildUi();
-        if (_loadingStatus is not null) _loadingStatus.Text = "Loading vanilla map…";
+        if (_loadingStatus is not null) _loadingStatus.Text = Loc.T("shell.loadingMap", "Loading vanilla map.");
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         LoadVanillaWorldMap();
-        if (_loadingStatus is not null) _loadingStatus.Text = "Preparing shipyard…";
+        if (_loadingStatus is not null) _loadingStatus.Text = Loc.T("shell.preparingShipyard", "Preparing shipyard.");
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         Rebuild3DShipPreview();
         SuggestDesign();
@@ -298,7 +298,7 @@ public partial class MainShell : Control
         string? path = MostRecentSavePath(CampaignDirectory);
         if (path is null)
         {
-            var dialog = new AcceptDialog { Title = "Continue", DialogText = "No saved campaigns yet. Start a new campaign and save it." };
+            var dialog = new AcceptDialog { Title = Loc.T("shell.continue", "Continue"), DialogText = Loc.T("shell.noSaved", "No saved campaigns yet. Start a new campaign and save it.") };
             AddChild(dialog);
             dialog.Confirmed += dialog.QueueFree;
             dialog.PopupCentered();
@@ -444,15 +444,15 @@ public partial class MainShell : Control
     }
 
     /// <summary>Vanilla-like category bar entries: label shown on the button and the tab it selects.</summary>
-    private static readonly (string Label, string Tab)[] CategoryOrder =
+    private static readonly (string Key, string Label, string Tab)[] CategoryOrder =
     {
-        ("WORLD", "Campaign Map"),
-        ("POLITICS", "Campaign Overview"),
-        ("FINANCES", "Finances"),
-        ("RESEARCH", "Research"),
-        ("SHIP DESIGN", "3D Ship Constructor"),
-        ("FLEET", "Fleet & Battles"),
-        ("SUBMARINES", "Submarines"),
+        ("tab.world", "WORLD", "Campaign Map"),
+        ("tab.politics", "POLITICS", "Campaign Overview"),
+        ("tab.finances", "FINANCES", "Finances"),
+        ("tab.research", "RESEARCH", "Research"),
+        ("tab.shipDesign", "SHIP DESIGN", "3D Ship Constructor"),
+        ("tab.fleet", "FLEET", "Fleet & Battles"),
+        ("tab.submarines", "SUBMARINES", "Submarines"),
     };
 
     private void BuildUi()
@@ -516,13 +516,13 @@ public partial class MainShell : Control
         _tabs.AddChild(fleetTab);
         _tabs.AddChild(BuildCampaignMap());
 
-        foreach (var (label, tab) in CategoryOrder)
+        foreach (var (key, label, tab) in CategoryOrder)
         {
             if (FindTab(tab) < 0) continue;
             var button = new Button
             {
-                Text = label,
-                TooltipText = $"Open {tab}",
+                Text = Loc.T(key, label),
+                TooltipText = Loc.Format("tab.open", $"Open {tab}", Loc.T(key, label)),
                 FocusMode = FocusModeEnum.None,
                 CustomMinimumSize = new Vector2(0, 34),
             };
@@ -544,14 +544,14 @@ public partial class MainShell : Control
         var turnBox = new VBoxContainer();
         turnBox.AddThemeConstantOverride("separation", 6);
         _turnPanel.AddChild(turnBox);
-        _cashLabel = Ui.Label("Cash: --", UiTheme.FontSizeSmall, UiTheme.TextSecondary);
+        _cashLabel = Ui.Label(Loc.T("shell.cashUnknown", "Cash: --"), UiTheme.FontSizeSmall, UiTheme.TextSecondary);
         _cashLabel.HorizontalAlignment = HorizontalAlignment.Center;
         _cashLabel.ClipText = true;
         turnBox.AddChild(_cashLabel);
         _dateLabel = Ui.Label("--", 22, UiTheme.TextPrimary);
         _dateLabel.HorizontalAlignment = HorizontalAlignment.Center;
         turnBox.AddChild(_dateLabel);
-        _nextTurnButton = new Button { Text = "Next Turn", TooltipText = "Advance one month." };
+        _nextTurnButton = new Button { Text = Loc.T("shell.nextTurn", "Next Turn"), TooltipText = Loc.T("shell.advanceMonth", "Advance one month.") };
         UiTheme.MakePrimary(_nextTurnButton);
         _nextTurnButton.Pressed += OnNextTurnPressed;
         turnBox.AddChild(_nextTurnButton);
@@ -594,6 +594,61 @@ public partial class MainShell : Control
         return current >= 0 && current < _tabs.GetTabCount() ? _tabs.GetChild(current).Name : "";
     }
 
+    /// <summary>Handles the rebindable UI/navigation keys (tabs, campaign map and next turn).</summary>
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key) return;
+        if (key.CtrlPressed || key.AltPressed || key.MetaPressed) return;
+        if (_menu is not null || _loadScreen is not null || _settingsScreen is not null ||
+            _missionsScreen is not null || _fleetCreationScreen is not null) return;
+        var focus = GetViewport()?.GuiGetFocusOwner();
+        if (focus is LineEdit or TextEdit) return;
+        string action = GameSettings.Current.ActionFor(key.Keycode);
+        bool handled = action switch
+        {
+            "TabNext" => TryCycleTab(1),
+            "TabPrevious" => TryCycleTab(-1),
+            "WorldMap" => TrySelectTab("Campaign Map"),
+            "NextTurn" => TryNextTurnHotkey(),
+            _ => false,
+        };
+        if (handled) GetViewport()?.SetInputAsHandled();
+    }
+
+    private bool TryCycleTab(int delta)
+    {
+        if (_tabs is null) return false;
+        int count = _tabs.GetTabCount();
+        if (count <= 1) return false;
+        int current = _tabs.CurrentTab;
+        for (int step = 1; step <= count; step++)
+        {
+            int candidate = ((current + delta * step) % count + count) % count;
+            if (_tabs.IsTabDisabled(candidate)) continue;
+            if (candidate == current) return false;
+            _tabs.CurrentTab = candidate;
+            return true;
+        }
+        return false;
+    }
+
+    private bool TrySelectTab(string name)
+    {
+        if (_tabs is null) return false;
+        int index = FindTab(name);
+        if (index < 0 || _tabs.IsTabDisabled(index)) return false;
+        SelectTab(name);
+        return true;
+    }
+
+    private bool TryNextTurnHotkey()
+    {
+        if (_sim is null || _sim.Outcome is not null || !_sim.IsAtTurnBoundary || _nextTurnButton is null ||
+            _nextTurnButton.Disabled) return false;
+        OnNextTurnPressed();
+        return true;
+    }
+
     /// <summary>Updates the category bar (active/disabled gold states) and hides the date card on the battle view.</summary>
     private void RefreshChrome()
     {
@@ -628,11 +683,11 @@ public partial class MainShell : Control
         BuildFleetManagement(left);
         if (_demoCampaign) BuildDemoShipOrder(left);
 
-        _tacticalButton = new Button { Text = "Fight tactical battle", Disabled = true };
+        _tacticalButton = new Button { Text = Loc.T("shell.tacticalBattle", "Fight tactical battle"), Disabled = true };
         _tacticalButton.Pressed += OnTacticalBattlePressed;
         left.AddChild(_tacticalButton);
 
-        _fightButton = new Button { Text = "Auto-resolve battle", Disabled = true };
+        _fightButton = new Button { Text = Loc.T("shell.autoResolve", "Auto-resolve battle"), Disabled = true };
         _fightButton.Pressed += OnFightPressed;
         left.AddChild(_fightButton);
 
@@ -906,7 +961,7 @@ public partial class MainShell : Control
     {
         if (result is null)
         {
-            _battleLog.Text = "No ships left on both sides.";
+            _battleLog.Text = Loc.T("shell.noShipsLeft", "No ships left on both sides.");
             _fleetResultPanel?.Hide();
         }
         else
@@ -1008,7 +1063,7 @@ public partial class MainShell : Control
         RefreshCampaignMap();
         RefreshDemoShipOrder();
         _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary || _sim.Outcome is not null;
-        _nextTurnButton.TooltipText = _sim.Outcome is not null ? "The campaign has ended." : "Advance one month.";
+        _nextTurnButton.TooltipText = _sim.Outcome is not null ? Loc.T("shell.campaignEnded", "The campaign has ended.") : Loc.T("shell.advanceMonth", "Advance one month.");
         _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         if (_newDemoButton is not null) _newDemoButton.Disabled = !_sim.IsAtTurnBoundary;
         if (_newCampaignButton is not null) _newCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
@@ -1074,25 +1129,25 @@ public partial class MainShell : Control
         leftScroll.AddChild(left);
         left.AddChild(BuildDesignsPanel());
 
-        var (characteristics, controls) = Ui.Panel("Characteristics");
+        var (characteristics, controls) = Ui.Panel(Loc.T("constructor.characteristics", "Characteristics"));
         characteristics.MouseFilter = MouseFilterEnum.Stop;
         left.AddChild(characteristics);
         controls.AddThemeConstantOverride("separation", 3);
 
-        controls.AddChild(new Label { Text = "Hull" });
-        _hullMeshSelector = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Choose the hull to build from." };
+        controls.AddChild(new Label { Text = Loc.T("constructor.hull", "Hull") });
+        _hullMeshSelector = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("constructor.hullTip", "Choose the hull to build from.") };
         controls.AddChild(_hullMeshSelector);
         _hullMeshSelector.ItemSelected += _ => OnHullSelected();
         RebuildHullSelector(CliValue("--hull") ?? "bc_5_britain", OS.GetCmdlineUserArgs().Contains("--demo-hull"));
 
         _hullInfoLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.WordSmart };
         controls.AddChild(_hullInfoLabel);
-        _fittingsToggle = new CheckButton { Text = "Superstructure and guns", ButtonPressed = !OS.GetCmdlineUserArgs().Contains("--bare-hull"), TooltipText = "Show or hide superstructure and gun preview." };
+        _fittingsToggle = new CheckButton { Text = Loc.T("constructor.superstructure", "Superstructure and guns"), ButtonPressed = !OS.GetCmdlineUserArgs().Contains("--bare-hull"), TooltipText = Loc.T("constructor.superstructureTip", "Show or hide superstructure and gun preview.") };
         _fittingsToggle.Toggled += _ => { Rebuild3DShipPreview(); CommitDesignerState(); };
         controls.AddChild(_fittingsToggle);
 
-        controls.AddChild(new Label { Text = "Target Displacement (tons)" });
-        _displacementSlider = new HSlider { MinValue = 10000, MaxValue = 28000, Step = 250, Value = 18000, TooltipText = "Target displacement in tons; midsections are added or removed to fit." };
+        controls.AddChild(new Label { Text = Loc.T("constructor.displacement", "Target Displacement (tons)") });
+        _displacementSlider = new HSlider { MinValue = 10000, MaxValue = 28000, Step = 250, Value = 18000, TooltipText = Loc.T("constructor.displacementTip", "Target displacement in tons; midsections are added or removed to fit.") };
         _displacementSlider.ValueChanged += _ =>
         {
             // The game adds or removes midsections as tonnage changes, so only rebuild when that count changes.
@@ -1104,13 +1159,13 @@ public partial class MainShell : Control
         };
         controls.AddChild(_displacementSlider);
 
-        controls.AddChild(new Label { Text = "Design Speed (knots)" });
-        _speedSlider = new HSlider { MinValue = 10, MaxValue = 45, Step = 0.5, Value = 21, TooltipText = "Design speed in knots; sets required engine power and weight." };
+        controls.AddChild(new Label { Text = Loc.T("constructor.speed", "Design Speed (knots)") });
+        _speedSlider = new HSlider { MinValue = 10, MaxValue = 45, Step = 0.5, Value = 21, TooltipText = Loc.T("constructor.speedTip", "Design speed in knots; sets required engine power and weight.") };
         _speedSlider.ValueChanged += _ => { RefreshDesignerStats(); CommitDesignerState(); };
         controls.AddChild(_speedSlider);
 
-        controls.AddChild(new Label { Text = "Main Belt Armor (inches)" });
-        _beltSlider = new HSlider { MinValue = 0, MaxValue = 18, Step = 0.25, Value = 11, TooltipText = "Main belt thickness in inches; drives armour weight and cost." };
+        controls.AddChild(new Label { Text = Loc.T("constructor.belt", "Main Belt Armor (inches)") });
+        _beltSlider = new HSlider { MinValue = 0, MaxValue = 18, Step = 0.25, Value = 11, TooltipText = Loc.T("constructor.beltTip", "Main belt thickness in inches; drives armour weight and cost.") };
         _beltSlider.ValueChanged += v =>
         {
             _armorScheme = _armorScheme with { BeltInches = (float)v };
@@ -1136,13 +1191,13 @@ public partial class MainShell : Control
         _rangeSlider = Step(controls, "Range", LevelNames, 2);
         _bulkheadsSlider = Step(controls, "Bulkheads", LevelNames, 2);
 
-        var (crewCard, crewBox) = Ui.Panel("Crew");
+        var (crewCard, crewBox) = Ui.Panel(Loc.T("constructor.crew", "Crew"));
         crewCard.MouseFilter = MouseFilterEnum.Stop;
         left.AddChild(crewCard);
         _quartersSlider = Step(crewBox, "Quarters", QuarterNames, 1);
 
         // Components tile panel: game component types grouped as tiles; equipment types toggle into the design.
-        var (componentsCard, componentsBox) = Ui.Panel("Components");
+        var (componentsCard, componentsBox) = Ui.Panel(Loc.T("constructor.components", "Components"));
         componentsCard.MouseFilter = MouseFilterEnum.Stop;
         left.AddChild(componentsCard);
         var componentScroll = new ScrollContainer
@@ -1178,7 +1233,7 @@ public partial class MainShell : Control
         right.AddThemeConstantOverride("separation", 6);
         overlay.AddChild(right);
 
-        var (overview, overviewBox) = Ui.Panel("Overview");
+        var (overview, overviewBox) = Ui.Panel(Loc.T("constructor.overview", "Overview"));
         overview.MouseFilter = MouseFilterEnum.Stop;
         overview.SizeFlagsVertical = SizeFlags.ExpandFill;
         right.AddChild(overview);
@@ -1187,14 +1242,14 @@ public partial class MainShell : Control
         _designerStats.AddThemeFontSizeOverride("bold_font_size", 13);
         overviewBox.AddChild(_designerStats);
 
-        var (sectionsCard, sectionsBox) = Ui.Panel("Sections");
+        var (sectionsCard, sectionsBox) = Ui.Panel(Loc.T("constructor.sections", "Sections"));
         sectionsCard.MouseFilter = MouseFilterEnum.Stop;
         right.AddChild(sectionsCard);
         _designSections = new SectionMap { CustomMinimumSize = new Vector2(0, 118), MouseFilter = Control.MouseFilterEnum.Ignore };
         sectionsBox.AddChild(_designSections);
 
         // Crew Info as its own card, as in the original's lower-right panel.
-        var (designCrewCard, designCrewBox) = Ui.Panel("Crew Info");
+        var (designCrewCard, designCrewBox) = Ui.Panel(Loc.T("constructor.crewInfo", "Crew Info"));
         designCrewCard.MouseFilter = MouseFilterEnum.Stop;
         right.AddChild(designCrewCard);
         _designCrewText = new RichTextLabel { BbcodeEnabled = true, FitContent = true, ScrollActive = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -1202,10 +1257,10 @@ public partial class MainShell : Control
         _designCrewText.AddThemeFontSizeOverride("bold_font_size", 13);
         designCrewBox.AddChild(_designCrewText);
 
-        var (orderCard, orderBox) = Ui.Panel("Order");
+        var (orderCard, orderBox) = Ui.Panel(Loc.T("constructor.order", "Order"));
         orderCard.MouseFilter = MouseFilterEnum.Stop;
         right.AddChild(orderCard);
-        _addToFleetButton = new Button { Text = "Order ship", Disabled = true, TooltipText = "Order the current design from a shipyard." };
+        _addToFleetButton = new Button { Text = Loc.T("constructor.orderShip", "Order ship"), Disabled = true, TooltipText = Loc.T("constructor.orderShipTip", "Order the current design from a shipyard.") };
         _addToFleetButton.Pressed += OrderConstructorDesign;
         orderBox.AddChild(_addToFleetButton);
         _fleetAdditionStatus = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -1224,22 +1279,22 @@ public partial class MainShell : Control
         var toolbarRow = new HBoxContainer();
         toolbarRow.AddThemeConstantOverride("separation", 8);
         toolbarBox.AddChild(toolbarRow);
-        var exitButton = new Button { Text = "◀ Exit", TooltipText = "Return to the campaign map." };
+        var exitButton = new Button { Text = Loc.T("constructor.exit", "Exit"), TooltipText = Loc.T("constructor.exitTip", "Return to the campaign map.") };
         exitButton.Pressed += () => SelectTab("Campaign Map");
         toolbarRow.AddChild(exitButton);
-        _undoButton = new Button { Text = "Undo", TooltipText = "Undo the last constructor change (Ctrl+Z)." };
+        _undoButton = new Button { Text = Loc.T("constructor.undo", "Undo"), TooltipText = Loc.T("constructor.undoTip", "Undo the last constructor change (Ctrl+Z).") };
         _undoButton.Pressed += UndoDesignerChange;
         toolbarRow.AddChild(_undoButton);
-        _redoButton = new Button { Text = "Redo", TooltipText = "Redo the last undone change (Ctrl+Y or Ctrl+Shift+Z)." };
+        _redoButton = new Button { Text = Loc.T("constructor.redo", "Redo"), TooltipText = Loc.T("constructor.redoTip", "Redo the last undone change (Ctrl+Y or Ctrl+Shift+Z).") };
         _redoButton.Pressed += RedoDesignerChange;
         toolbarRow.AddChild(_redoButton);
-        var saveButton = new Button { Text = "Save Design", TooltipText = "Save the current design to the Designs list (Ctrl+S)." };
+        var saveButton = new Button { Text = Loc.T("constructor.saveDesign", "Save Design"), TooltipText = Loc.T("constructor.saveDesignTip", "Save the current design to the Designs list (Ctrl+S).") };
         saveButton.Pressed += SaveCurrentDesign;
         toolbarRow.AddChild(saveButton);
-        var deleteButton = new Button { Text = "Delete Design", TooltipText = "Delete the saved design with this name." };
+        var deleteButton = new Button { Text = Loc.T("constructor.deleteDesign", "Delete Design"), TooltipText = Loc.T("constructor.deleteDesignTip", "Delete the saved design with this name.") };
         deleteButton.Pressed += DeleteCurrentDesign;
         toolbarRow.AddChild(deleteButton);
-        var toolbarTitle = Ui.Label("Ship Constructor", 15, UiTheme.Accent);
+        var toolbarTitle = Ui.Label(Loc.T("constructor.title", "Ship Constructor"), 15, UiTheme.Accent);
         toolbarTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         toolbarTitle.HorizontalAlignment = HorizontalAlignment.Center;
         toolbarRow.AddChild(toolbarTitle);
@@ -1569,7 +1624,7 @@ public partial class MainShell : Control
         _dateLabel.TooltipText = $"Turn {_sim.CurrentTurn} · {_sim.FormatDuration()}";
 
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
-        _cashLabel.Text = "Cash: --";
+        _cashLabel.Text = Loc.T("shell.cashUnknown", "Cash: --");
         _cashLabel.TooltipText = "";
         if (human is not null)
         {
@@ -1633,7 +1688,7 @@ public partial class MainShell : Control
             if (human is not null)
             {
                 var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
-                var (panel, content) = Ui.Panel("Your Nation");
+                var (panel, content) = Ui.Panel(Loc.T("overview.yourNation", "Your Nation"));
                 content.AddChild(Ui.KeyValueRow("Cash", $"${Ui.Money(human.Cash)}"));
                 content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
                 content.AddChild(Ui.KeyValueRow("Reputation", $"{human.Reputation:F1}"));
@@ -1657,7 +1712,7 @@ public partial class MainShell : Control
             if (lastSnap is not null && lastSnap.PeaceTriggers.Count > 0)
                 list.AddChild(Ui.Label($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}", 0, UiTheme.Danger));
 
-            list.AddChild(Ui.SectionHeader("Nations"));
+            list.AddChild(Ui.SectionHeader(Loc.T("overview.nations", "Nations")));
             var nations = new SimpleTable("Nation", "Admiral", "Cash", "Budget/mo", "Expenses/mo", "Unrest", "Reputation");
             foreach (var n in _sim.Nations.OrderBy(n => n.IsHuman ? 0 : 1).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
             {
@@ -1672,7 +1727,7 @@ public partial class MainShell : Control
                 .ThenBy(m => m.DisplayName, StringComparer.Ordinal).Take(18).ToList();
             if (minorPowers.Count > 0)
             {
-                list.AddChild(Ui.SectionHeader("Minor powers"));
+                list.AddChild(Ui.SectionHeader(Loc.T("overview.minorPowers", "Minor powers")));
                 var minors = new SimpleTable("Nation", "Income/yr", "Provinces", "Research", "Ships", "Fleet", "Ally", "Diplomacy");
                 foreach (var minor in minorPowers)
                 {
@@ -1695,7 +1750,7 @@ public partial class MainShell : Control
                     list.AddChild(Ui.Label($"{dissolved} medium/minor nation(s) dissolved.", 12, UiTheme.TextSecondary));
             }
 
-            list.AddChild(Ui.SectionHeader("Diplomacy"));
+            list.AddChild(Ui.SectionHeader(Loc.T("overview.diplomacy", "Diplomacy")));
             var relations = new SimpleTable("Nation A", "Nation B", "Tension", "Status");
             foreach (var r in _sim.Relations.Where(r => r.AtWar)
                 .OrderBy(r => r.NationA, StringComparer.Ordinal).ThenBy(r => r.NationB, StringComparer.Ordinal))
@@ -1713,7 +1768,7 @@ public partial class MainShell : Control
             // Active invasions, revolts and land battles.
             if (_sim.ConquestEvents.Any(c => c.Active) || _sim.ProvinceBattles.Any(b => b.Active))
             {
-                list.AddChild(Ui.SectionHeader("Active operations"));
+                list.AddChild(Ui.SectionHeader(Loc.T("overview.activeOperations", "Active operations")));
                 foreach (var c in _sim.ConquestEvents.Where(c => c.Active))
                     list.AddChild(Ui.Label(
                         $"{(c.IsRebellion ? "Rebellion" : "Naval invasion")}: {NationName(c.AttackerId)} vs {NationName(c.DefenderId)} over {c.ProvinceId} — " +
@@ -1742,24 +1797,24 @@ public partial class MainShell : Control
         }
         bool canChange = _sim.IsAtTurnBoundary;
 
-        list.AddChild(Ui.SectionHeader("Finances"));
-        var (controls, controlBox) = Ui.Panel("Budgets and shipyard");
+        list.AddChild(Ui.SectionHeader(Loc.T("overview.finances", "Finances")));
+        var (controls, controlBox) = Ui.Panel(Loc.T("overview.budgetsShipyard", "Budgets and shipyard"));
         _financeControls = controlBox;
 
         float techMax = Math.Max(1f, _sim.Params.GetFloat("tech_budget_max", 100f));
-        controlBox.AddChild(Ui.Label("Technology budget", 13, UiTheme.TextSecondary));
+        controlBox.AddChild(Ui.Label(Loc.T("overview.techBudget", "Technology budget"), 13, UiTheme.TextSecondary));
         controlBox.AddChild(MakeBudgetSlider(0f, techMax, 1f, human.TechBudgetPercent, v =>
         {
             _sim.SetTechBudget(human, v);
         }, () => $"{human.TechBudgetPercent:F0}% of the monthly budget to research"));
 
-        controlBox.AddChild(Ui.Label("Crew training budget", 13, UiTheme.TextSecondary));
+        controlBox.AddChild(Ui.Label(Loc.T("overview.crewBudget", "Crew training budget"), 13, UiTheme.TextSecondary));
         controlBox.AddChild(MakeBudgetSlider(0f, 100f, 5f, human.TrainingBudgetPercent, v =>
         {
             _sim.SetTrainingBudget(human, v / 100f);
         }, () => $"{human.TrainingBudgetPercent:F0}% - trains crews in service faster"));
 
-        controlBox.AddChild(Ui.Label("Transport capacity investment", 13, UiTheme.TextSecondary));
+        controlBox.AddChild(Ui.Label(Loc.T("overview.transportInvestment", "Transport capacity investment"), 13, UiTheme.TextSecondary));
         controlBox.AddChild(MakeBudgetSlider(-100f, 100f, 10f, human.TransportCapacityBudget * 100f, v =>
         {
             _sim.SetTransportBudget(human, v / 100f);
@@ -1771,7 +1826,7 @@ public partial class MainShell : Control
 
         // Shipyard development, as in the original's finances window.
         controlBox.AddChild(new HSeparator());
-        controlBox.AddChild(Ui.Label("Shipyard", 14, UiTheme.TextPrimary));
+        controlBox.AddChild(Ui.Label(Loc.T("overview.shipyard", "Shipyard"), 14, UiTheme.TextPrimary));
         float yearFraction = Math.Clamp((_sim.StartYear + _sim.CurrentTurn / 12f - 1890f) / 50f, 0f, 1f);
         float yearMultiplier = 1f + (_sim.Params.GetFloat("shipyard_build_amount_max_modifier", 8f) - 1f) * yearFraction;
         var (minAmount, maxAmount, minMonths, maxMonths) = _sim.ShipyardDevelopmentLimits(yearMultiplier);
@@ -1788,7 +1843,7 @@ public partial class MainShell : Control
         {
             controlBox.AddChild(Ui.Label($"Developing +{expansionAmount:N0} t - {monthsLeft} of {totalMonths} months left " +
                 $"(${Ui.Money(_sim.ShipyardDevelopmentCostPerMonth(human, expansionAmount, totalMonths))}/mo)", 13, UiTheme.TextPrimary));
-            _shipyardCancelButton = new Button { Text = "Cancel development", Disabled = !canChange };
+            _shipyardCancelButton = new Button { Text = Loc.T("overview.cancelDevelopment", "Cancel development"), Disabled = !canChange };
             _shipyardCancelButton.Pressed += () =>
             {
                 if (_sim.CancelShipyardDevelopment(human, out float retained))
@@ -1812,7 +1867,7 @@ public partial class MainShell : Control
                 _shipyardAmountPicker.AddItem($"{amount:N0} t");
                 _shipyardAmountPicker.SetItemMetadata(i, amount);
             }
-            grid.AddChild(new Label { Text = "Amount" });
+            grid.AddChild(new Label { Text = Loc.T("overview.amount", "Amount") });
             grid.AddChild(_shipyardAmountPicker);
             _shipyardMonthsPicker = new OptionButton { FitToLongestItem = false, ClipText = true, Disabled = !canChange };
             int lo = (int)MathF.Ceiling(minMonths), hi = (int)MathF.Floor(maxMonths);
@@ -1826,7 +1881,7 @@ public partial class MainShell : Control
                 _shipyardMonthsPicker.AddItem($"{lo} months");
                 _shipyardMonthsPicker.SetItemMetadata(0, lo);
             }
-            grid.AddChild(new Label { Text = "Time" });
+            grid.AddChild(new Label { Text = Loc.T("overview.time", "Time") });
             grid.AddChild(_shipyardMonthsPicker);
             controlBox.AddChild(grid);
             _shipyardPreview = Ui.Label("", 12, UiTheme.TextSecondary);
@@ -1842,7 +1897,7 @@ public partial class MainShell : Control
             _shipyardAmountPicker.ItemSelected += _ => UpdateShipyardPreview();
             _shipyardMonthsPicker.ItemSelected += _ => UpdateShipyardPreview();
             UpdateShipyardPreview();
-            _shipyardStartButton = new Button { Text = "Build shipyard", Disabled = !canChange };
+            _shipyardStartButton = new Button { Text = Loc.T("overview.buildShipyard", "Build shipyard"), Disabled = !canChange };
             _shipyardStartButton.Pressed += () =>
             {
                 if (_shipyardAmountPicker is null || _shipyardMonthsPicker is null) return;
@@ -1861,7 +1916,7 @@ public partial class MainShell : Control
         controlBox.AddChild(_financeStatus);
         list.AddChild(controls);
 
-        var (panel, content) = Ui.Panel("Monthly breakdown");
+        var (panel, content) = Ui.Panel(Loc.T("overview.monthlyBreakdown", "Monthly breakdown"));
         _financeBreakdown = content;
         list.AddChild(panel);
         FillFinanceBreakdown(human);
@@ -1950,7 +2005,7 @@ public partial class MainShell : Control
             return;
         }
 
-        list.AddChild(Ui.SectionHeader("Research"));
+        list.AddChild(Ui.SectionHeader(Loc.T("overview.research", "Research")));
         var inProgress = human.Technologies.Where(t => !t.IsResearched && t.Progress > 0f)
             .OrderByDescending(t => t.Progress).ToList();
         int complete = human.Technologies.Count(t => t.IsResearched);
@@ -1960,9 +2015,9 @@ public partial class MainShell : Control
         var priorities = _sim.ResearchPriorities(human);
         var slots = Enumerable.Range(0, 3).Select(i => i < priorities.Count ? TechTypeDisplayName(priorities[i]) : "(empty)");
         list.AddChild(Ui.Label($"Research priorities: {string.Join(" | ", slots)}", 13, UiTheme.Accent));
-        list.AddChild(Ui.Label("Assign up to three priorities: the chosen types advance faster, the others slower.",
+        list.AddChild(Ui.Label(Loc.T("overview.priorityHint", "Assign up to three priorities: the chosen types advance faster, the others slower."),
             12, UiTheme.TextSecondary));
-        var showAll = new CheckBox { Text = "Show all technologies", ButtonPressed = _showAllTechs };
+        var showAll = new CheckBox { Text = Loc.T("overview.showAllTechs", "Show all technologies"), ButtonPressed = _showAllTechs };
         showAll.Toggled += pressed => { _showAllTechs = pressed; RebuildResearch(); };
         list.AddChild(showAll);
 
@@ -2001,7 +2056,7 @@ public partial class MainShell : Control
                 row.AddChild(name);
                 if (t.IsResearched)
                 {
-                    row.AddChild(Ui.Label("researched", 12, UiTheme.TextSecondary));
+                    row.AddChild(Ui.Label(Loc.T("overview.researched", "researched"), 12, UiTheme.TextSecondary));
                 }
                 else
                 {
@@ -2032,7 +2087,7 @@ public partial class MainShell : Control
         Ui.ClearChildren(_fleetList);
         var list = _fleetList;
 
-        list.AddChild(Ui.SectionHeader("Fleets"));
+        list.AddChild(Ui.SectionHeader(Loc.T("overview.fleets", "Fleets")));
         var fleets = new SimpleTable("Nation", "Ship", "Class", "Status");
         foreach (var nation in _sim.Nations.Where(n => n.Fleet.Count > 0 || n.IsHuman)
             .OrderByDescending(n => _vanillaTrial && n.IsHuman))
@@ -2052,7 +2107,7 @@ public partial class MainShell : Control
         }
         list.AddChild(fleets);
 
-        list.AddChild(Ui.SectionHeader("Shipyards"));
+        list.AddChild(Ui.SectionHeader(Loc.T("overview.shipyards", "Shipyards")));
         var yards = new SimpleTable("Nation", "Ship", "State");
         bool anyOrder = false;
         foreach (var nation in _sim.Nations.Where(n => n.IsHuman && n.Shipyard.Count > 0))
@@ -2148,7 +2203,7 @@ public partial class MainShell : Control
             .ToList();
         if (types.Count == 0)
         {
-            _componentsGrid.AddChild(new Label { Text = "No components loaded" });
+            _componentsGrid.AddChild(new Label { Text = Loc.T("constructor.noComponents", "No components loaded") });
             _componentStatus.Text = "";
             return;
         }
@@ -2253,7 +2308,7 @@ public partial class MainShell : Control
         }
         else
         {
-            _designerStats.Text = "Select a hull to see its weights and cost.";
+            _designerStats.Text = Loc.T("constructor.selectHull", "Select a hull to see its weights and cost.");
             _designHeader.Text = "";
             return;
         }

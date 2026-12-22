@@ -79,7 +79,7 @@ public partial class SettingsScreen : Control
             _settings.Language = _languagePicker.GetItemMetadata((int)i).AsString();
             Loc.Language = _settings.Language;
             _settings.Apply(this);
-            if (_status is not null) _status.Text = "Language changes apply to rebuilt screens.";
+            if (_status is not null) _status.Text = Loc.T("options.languageNote", "Language changes apply to rebuilt screens.");
         };
         general.AddChild(_languagePicker);
 
@@ -169,15 +169,15 @@ public partial class SettingsScreen : Control
         graphics.AddChild(_renderPicker);
 
         // Key bindings.
-        body.AddChild(Ui.SectionHeader(Loc.T("options.bindings", "Battle key bindings")));
-        body.AddChild(Ui.Label("Choose a binding, then press the new key. Escape cancels capture.", 12, UiTheme.TextSecondary));
+        body.AddChild(Ui.SectionHeader(Loc.T("options.bindings", "Key bindings")));
+        body.AddChild(Ui.Label(Loc.T("options.bindHint", "Choose a binding, then press the new key. Escape cancels capture."), 12, UiTheme.TextSecondary));
         var bindings = new GridContainer { Columns = 2 };
         bindings.AddThemeConstantOverride("h_separation", 12);
         bindings.AddThemeConstantOverride("v_separation", 4);
         body.AddChild(bindings);
         foreach (var (id, label) in GameSettings.Actions)
         {
-            bindings.AddChild(Ui.Label(label, 13, UiTheme.TextPrimary));
+            bindings.AddChild(Ui.Label(Loc.T($"action.{id}", label), 13, UiTheme.TextPrimary));
             var button = new Button { Text = _settings.KeyFor(id).ToString(), SizeFlagsHorizontal = SizeFlags.ExpandFill };
             button.Pressed += () => BeginCapture(id);
             _keyButtons[id] = button;
@@ -193,7 +193,7 @@ public partial class SettingsScreen : Control
         {
             _settings.ResetDefaults();
             RefreshControls();
-            _status!.Text = "Defaults restored (not saved until Save or Back).";
+            _status!.Text = Loc.T("options.defaultsRestored", "Defaults restored (not saved until Save or Back).");
         };
         actions.AddChild(reset);
         var save = new Button { Text = Loc.T("options.save", "Save & Close"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -201,7 +201,7 @@ public partial class SettingsScreen : Control
         {
             bool ok = _settings.Save(GameSettings.DefaultPath, out string? error);
             _settings.Apply(this);
-            _status!.Text = ok ? "Options saved." : $"Cannot save options: {error}";
+            _status!.Text = ok ? Loc.T("options.saved", "Options saved.") : Loc.Format("options.saveFailed", "Cannot save options: {0}", error ?? "?");
             if (ok) Closed?.Invoke();
         };
         actions.AddChild(save);
@@ -231,7 +231,11 @@ public partial class SettingsScreen : Control
     {
         _capturingAction = action;
         if (_keyButtons.TryGetValue(action, out var button)) button.Text = "Press a key...";
-        if (_status is not null) _status.Text = $"Capturing {GameSettings.Actions.First(a => a.Id == action).Label}...";
+        if (_status is not null)
+        {
+            var label = GameSettings.Actions.First(a => a.Id == action).Label;
+            _status.Text = Loc.Format("options.capturing", $"Capturing {label}...", Loc.T($"action.{action}", label));
+        }
     }
 
     public override void _Input(InputEvent @event)
@@ -242,9 +246,14 @@ public partial class SettingsScreen : Control
         if (key.Keycode != Key.Escape)
         {
             _settings.SetKey(action, key.Keycode);
-            if (_status is not null) _status.Text = $"Bound {GameSettings.Actions.First(a => a.Id == action).Label} to {key.Keycode}.";
+            if (_status is not null)
+            {
+                var label = GameSettings.Actions.First(a => a.Id == action).Label;
+                _status.Text = Loc.Format("options.bound", $"Bound {label} to {key.Keycode}.",
+                    Loc.T($"action.{action}", label), key.Keycode);
+            }
         }
-        else if (_status is not null) _status.Text = "Key capture cancelled.";
+        else if (_status is not null) _status.Text = Loc.T("options.cancelled", "Key capture cancelled.");
         if (_keyButtons.TryGetValue(action, out var button)) button.Text = _settings.KeyFor(action).ToString();
         GetViewport()?.SetInputAsHandled();
     }

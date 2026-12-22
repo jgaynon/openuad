@@ -60,11 +60,11 @@ public partial class MissionsScreen : Control
         var header = new HBoxContainer();
         header.AddThemeConstantOverride("separation", 12);
         root.AddChild(header);
-        var title = Ui.Label("Missions & saved battles", UiTheme.FontSizeTitle);
+        var title = Ui.Label(Loc.T("missions.title", "Missions & saved battles"), UiTheme.FontSizeTitle);
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         header.AddChild(title);
         header.AddChild(Ui.Label($"{_wins.Count} won / {_missions.Count} missions", 13, UiTheme.TextSecondary));
-        var back = new Button { Text = "Back" };
+        var back = new Button { Text = Loc.T("options.back", "Back") };
         back.Pressed += () => BackPressed?.Invoke();
         header.AddChild(back);
 
@@ -76,13 +76,13 @@ public partial class MissionsScreen : Control
         var left = new VBoxContainer { CustomMinimumSize = new Vector2(460, 0), SizeFlagsVertical = SizeFlags.ExpandFill };
         left.AddThemeConstantOverride("separation", 6);
         split.AddChild(left);
-        left.AddChild(Ui.Label("Scripted missions", 17, UiTheme.Accent));
+        left.AddChild(Ui.Label(Loc.T("missions.scripted", "Scripted missions"), 17, UiTheme.Accent));
         var (listScroll, list) = Ui.Scroll();
         listScroll.SizeFlagsVertical = SizeFlags.ExpandFill;
         left.AddChild(listScroll);
         var playable = _missions.Where(m => m.Playable).OrderBy(m => m.PlayerYear).ThenBy(m => m.Id, StringComparer.Ordinal).ToList();
         if (playable.Count == 0)
-            list.AddChild(Ui.Label("No playable mission rows were found in the game data.", 13, UiTheme.TextSecondary));
+            list.AddChild(Ui.Label(Loc.T("missions.noMissions", "No playable mission rows were found in the game data."), 13, UiTheme.TextSecondary));
         foreach (var mission in playable)
         {
             var item = mission;
@@ -107,7 +107,7 @@ public partial class MissionsScreen : Control
         var right = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
         right.AddThemeConstantOverride("separation", 8);
         split.AddChild(right);
-        var (detailCard, detailBox) = Ui.Panel("Mission detail");
+        var (detailCard, detailBox) = Ui.Panel(Loc.T("missions.detail", "Mission detail"));
         detailCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         right.AddChild(detailCard);
         _detailTitle = Ui.Label("Select a mission", 18, UiTheme.Accent);
@@ -123,29 +123,29 @@ public partial class MissionsScreen : Control
         choiceRow.AddThemeConstantOverride("separation", 6);
         detailBox.AddChild(choiceRow);
         _choiceRow = choiceRow;
-        _startButton = new Button { Text = "Start mission", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _startButton = new Button { Text = Loc.T("missions.start", "Start mission"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _startButton.Pressed += RaiseMissionChosen;
         choiceRow.AddChild(_startButton);
         detailBox.AddChild(Ui.Label($"Winning {_winsRequired} missions unlocks New Game in the original. " +
             "Mission choices pick a branch from the table; money branches add to the mission reward.", 11, UiTheme.TextSecondary));
 
         // Pre-battle shipbuilding panel: allowed hulls with availability, cost/money and ship-count limits.
-        var (loadoutCard, loadoutPanel) = Ui.Panel("Pre-battle shipbuilding");
+        var (loadoutCard, loadoutPanel) = Ui.Panel(Loc.T("missions.prebattle", "Pre-battle shipbuilding"));
         loadoutCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         right.AddChild(loadoutCard);
-        _loadoutStatus = Ui.Label("Select a mission to build its fleet.", 12, UiTheme.TextSecondary);
+        _loadoutStatus = Ui.Label(Loc.T("missions.selectMission", "Select a mission to build its fleet."), 12, UiTheme.TextSecondary);
         _loadoutStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         loadoutPanel.AddChild(_loadoutStatus);
         var loadoutButtons = new HBoxContainer();
         loadoutButtons.AddThemeConstantOverride("separation", 6);
-        var rebuild = new Button { Text = "Rebuild default fleet", TooltipText = "Reset the force to the mission's own default ships within the money limit." };
+        var rebuild = new Button { Text = Loc.T("missions.rebuildDefault", "Rebuild default fleet"), TooltipText = "Reset the force to the mission's own default ships within the money limit." };
         rebuild.Pressed += () =>
         {
             _choices = null;
             RefreshLoadout();
         };
         loadoutButtons.AddChild(rebuild);
-        var clear = new Button { Text = "Clear fleet" };
+        var clear = new Button { Text = Loc.T("missions.clearFleet", "Clear fleet") };
         clear.Pressed += () =>
         {
             _choices = new List<MissionShipChoice>();
@@ -159,7 +159,7 @@ public partial class MissionsScreen : Control
         loadoutPanel.AddChild(loadoutScroll);
 
         // Saved battles.
-        var (battlesCard, battlesBox) = Ui.Panel("Saved battles");
+        var (battlesCard, battlesBox) = Ui.Panel(Loc.T("missions.savedBattles", "Saved battles"));
         battlesCard.SizeFlagsVertical = SizeFlags.ExpandFill;
         right.AddChild(battlesCard);
         var saved = BattleSaveStore.List();
@@ -230,7 +230,7 @@ public partial class MissionsScreen : Control
             };
             _choiceRow.AddChild(cycle);
         }
-        var difficulty = new Button { Text = $"Difficulty: {SelectedDifficulty}" };
+        var difficulty = new Button { Text = Loc.Format("missions.difficulty", $"Difficulty: {SelectedDifficulty}", SelectedDifficulty) };
         difficulty.Pressed += () =>
         {
             SelectedDifficulty = SelectedDifficulty switch
@@ -244,7 +244,7 @@ public partial class MissionsScreen : Control
             RefreshDetail();
         };
         _choiceRow.AddChild(difficulty);
-        var start = new Button { Text = "Start mission", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var start = new Button { Text = Loc.T("missions.start", "Start mission"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         start.Pressed += RaiseMissionChosen;
         _choiceRow.AddChild(start);
         RefreshLoadout();
@@ -256,12 +256,12 @@ public partial class MissionsScreen : Control
         foreach (Node child in _loadoutBox.GetChildren()) child.QueueFree();
         if (_selected is not { } mission)
         {
-            _loadoutStatus.Text = "Select a mission to build its fleet.";
+            _loadoutStatus.Text = Loc.T("missions.selectMission", "Select a mission to build its fleet.");
             return;
         }
         if (_data is null || _catalog is null)
         {
-            _loadoutStatus.Text = "Game data is not loaded; the mission uses its default fleet.";
+            _loadoutStatus.Text = Loc.T("missions.noData", "Game data is not loaded; the mission uses its default fleet.");
             return;
         }
         string nation = MissionBuilder.PlayerNationFor(mission);
@@ -270,7 +270,7 @@ public partial class MissionsScreen : Control
         var options = MissionBuilder.PlayerShipOptions(_data, _catalog, mission, nation, year, _choice, seed);
         if (options.Count == 0)
         {
-            _loadoutStatus.Text = "This mission allows no player shipbuilding; its default fleet is used.";
+            _loadoutStatus.Text = Loc.T("missions.noShipbuilding", "This mission allows no player shipbuilding; its default fleet is used.");
             return;
         }
         var difficulty = SelectedDifficulty;
@@ -297,7 +297,7 @@ public partial class MissionsScreen : Control
             var name = Ui.Label(label, 12, UiTheme.TextPrimary);
             name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             row.AddChild(name);
-            var remove = new Button { Text = "Remove" };
+            var remove = new Button { Text = Loc.T("missions.remove", "Remove") };
             remove.Pressed += () =>
             {
                 _choices = chosen.ToList();
@@ -323,7 +323,7 @@ public partial class MissionsScreen : Control
             row.AddChild(label);
             bool overLimit = mission.ShipLimit > 0 && chosen.Count >= mission.ShipLimit;
             bool overMoney = moneyLimit > 0 && valid && cost + option.Cost > moneyLimit + 0.01;
-            var add = new Button { Text = "Add", Disabled = !option.Available || overLimit || overMoney };
+            var add = new Button { Text = Loc.T("missions.add", "Add"), Disabled = !option.Available || overLimit || overMoney };
             if (overLimit) add.TooltipText = "Ship limit reached.";
             else if (overMoney) add.TooltipText = "Money limit would be exceeded.";
             else if (!option.Available) add.TooltipText = option.Reason;

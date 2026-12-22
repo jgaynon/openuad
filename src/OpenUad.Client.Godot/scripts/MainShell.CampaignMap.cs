@@ -74,10 +74,10 @@ public partial class MainShell
         var key = new HBoxContainer();
         key.AddThemeConstantOverride("separation", 14);
         topLeft.AddChild(key);
-        AddLegend(key, "Your fleet", "#d9b877");
-        AddLegend(key, "Other fleets", "#d0624f");
-        AddLegend(key, "Ports", "#c99a45");
-        key.AddChild(Ui.Label("Drag to pan · Wheel to zoom", 13, UiTheme.TextSecondary));
+        AddLegend(key, Loc.T("map.legendYourFleet", "Your fleet"), "#d9b877");
+        AddLegend(key, Loc.T("map.legendOtherFleets", "Other fleets"), "#d0624f");
+        AddLegend(key, Loc.T("map.legendPorts", "Ports"), "#c99a45");
+        key.AddChild(Ui.Label(Loc.T("map.panZoom", "Drag to pan - wheel to zoom"), 13, UiTheme.TextSecondary));
 
         // Top-left overview map, below the toggle and legend, with the current region framed.
         var minimapCard = new PanelContainer();
@@ -128,13 +128,13 @@ public partial class MainShell
         _mapPlaces = new OptionButton { FitToLongestItem = false, ClipText = true };
         _mapPlaces.ItemSelected += index => SelectMapPlace(_mapPlaces.GetItemMetadata((int)index).AsString());
         controls.AddChild(_mapPlaces);
-        _mapWaypoints = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Optional sea waypoint" };
+        _mapWaypoints = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.waypointTip", "Optional sea waypoint") };
         _mapWaypoints.ItemSelected += _ => RefreshCampaignMap();
         controls.AddChild(_mapWaypoints);
         _mapDestination = ChartLabel(controls);
-        _mapPatrol = new Button { Text = "Patrol selected area" };
-        _mapReturn = new Button { Text = "Return to port" };
-        _mapCancel = new Button { Text = "Cancel order" };
+        _mapPatrol = new Button { Text = Loc.T("map.patrol", "Patrol selected area") };
+        _mapReturn = new Button { Text = Loc.T("map.returnPort", "Return to port") };
+        _mapCancel = new Button { Text = Loc.T("map.cancelOrder", "Cancel order") };
         _mapPatrol.Pressed += () =>
         {
             if (_selectedPlace is not { } id || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player)
@@ -242,7 +242,7 @@ public partial class MainShell
         var logBox = new VBoxContainer();
         logBox.AddThemeConstantOverride("separation", 4);
         logCard.AddChild(logBox);
-        logBox.AddChild(Ui.Label("Log", 17, UiTheme.TextPrimary));
+        logBox.AddChild(Ui.Label(Loc.T("map.log", "Log"), 17, UiTheme.TextPrimary));
         logBox.AddChild(new HSeparator());
         _mapLogText = new RichTextLabel
         {
@@ -380,7 +380,7 @@ public partial class MainShell
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null)
         {
-            _mapInfoBox.AddChild(Ui.Label("No player nation."));
+            _mapInfoBox.AddChild(Ui.Label(Loc.T("overview.noPlayer", "No player nation.")));
             return;
         }
         var dt = _sim.CurrentDate;
@@ -388,10 +388,10 @@ public partial class MainShell
         _mapInfoBox.AddChild(Ui.Label($"{dt:MMMM yyyy}", 0, UiTheme.TextSecondary));
         _mapInfoBox.AddChild(new HSeparator());
         int provinces = _sim.Provinces.Count(p => p.ControllerId == human.Id);
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Provinces controlled", provinces.ToString()));
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Unrest", $"{human.Unrest:F1}"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.provinces", "Provinces controlled"), provinces.ToString()));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.unrest", "Unrest"), $"{human.Unrest:F1}"));
         var afloat = human.Fleet.Where(s => !s.IsSunk).ToList();
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Active fleet", $"{afloat.Count} ships"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.activeFleet", "Active fleet"), $"{afloat.Count} ships"));
         if (afloat.Count > 0)
         {
             string classes = string.Join(", ", afloat.GroupBy(s => s.ShipClass.ToUpperInvariant())
@@ -400,18 +400,18 @@ public partial class MainShell
             breakdown.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             _mapInfoBox.AddChild(breakdown);
         }
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Building", human.Shipyard.Count(o => o.MonthsRemaining > 0).ToString()));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.building", "Building"), human.Shipyard.Count(o => o.MonthsRemaining > 0).ToString()));
         var fleetSummary = _sim.FleetSummary(human);
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Task forces", $"{fleetSummary.TaskForces} ({fleetSummary.NavyPower:N0} power)"));
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Submarines", $"{fleetSummary.Submarines} ({fleetSummary.SubmarinesBuilding} building)"));
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Blockade", human.IsBlockaded ? "Trade blockaded" : fleetSummary.Blockades > 0 ? "Waging blockade" : "None"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.taskForces", "Task forces"), $"{fleetSummary.TaskForces} ({fleetSummary.NavyPower:N0} power)"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.submarines", "Submarines"), $"{fleetSummary.Submarines} ({fleetSummary.SubmarinesBuilding} building)"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.blockade", "Blockade"), human.IsBlockaded ? Loc.T("map.tradeBlockaded", "Trade blockaded") : fleetSummary.Blockades > 0 ? Loc.T("map.wagingBlockade", "Waging blockade") : Loc.T("map.none", "None")));
         int researched = human.Technologies.Count(t => t.IsResearched);
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Technology", human.Technologies.Count > 0
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.technology", "Technology"), human.Technologies.Count > 0
             ? $"{100f * researched / human.Technologies.Count:F0}% researched" : "—"));
         var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
         _mapInfoBox.AddChild(new HSeparator());
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Monthly balance", Ui.Signed(bd.NetMonthlyIncome)));
-        _mapInfoBox.AddChild(Ui.KeyValueRow("Naval funds", $"${Ui.Money(human.Cash)}"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.monthlyBalance", "Monthly balance"), Ui.Signed(bd.NetMonthlyIncome)));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.navalFunds", "Naval funds"), $"${Ui.Money(human.Cash)}"));
     }
 
     private void RefreshMapProvince()
@@ -484,7 +484,7 @@ public partial class MainShell
         if (_sim.FleetTheatre is not { } theatre || _sim.Nations.FirstOrDefault(n => n.IsHuman) is not { } player ||
             theatre.StationFor(player.Id) is not { } station)
         {
-            _mapFleet.Text = "No campaign fleets on this map";
+            _mapFleet.Text = Loc.T("map.noFleets", "No campaign fleets on this map");
             _mapRoute.Text = "";
             _mapDestination.Text = "";
             _mapPlaces.Hide();
