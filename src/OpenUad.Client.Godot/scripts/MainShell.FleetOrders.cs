@@ -74,7 +74,8 @@ public partial class MainShell
         _fleetPosition.Text = FleetLocationText(theatre, station);
         _queuedFleetOrder.Text = FleetRouteText(theatre, station);
         _queuedFleetOrder.Visible = station.PendingOrder is not null;
-        _patrolFleet.Text = $"Patrol {theatre.Map.FindPlace(station.PatrolAreaId!)!.Name}";
+        _patrolFleet.Text = Loc.Format("fleetOrders.patrolArea", "Patrol {0}",
+            theatre.Map.FindPlace(station.PatrolAreaId!)!.Name);
         _patrolFleet.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.Patrol);
         _returnFleet.Disabled = !_sim.CanSetFleetOrder(player.Id, FleetOrder.ReturnToPort);
         _cancelFleetOrder.Visible = station.PendingOrder is not null;
@@ -83,17 +84,22 @@ public partial class MainShell
 
     private static string FleetLocationText(FleetTheatre theatre, FleetStation station) => station.Position switch
     {
-        FleetPosition.HomePort => $"At {theatre.Map.FindPlace(station.LocationId!)!.Name}",
-        FleetPosition.PatrolArea => $"Patrolling {theatre.Map.FindPlace(station.LocationId!)!.Name}",
-        _ => $"Underway from {theatre.Map.FindPlace(station.LocationId!)!.Name}",
+        FleetPosition.HomePort => Loc.Format("fleetOrders.atPort", "At {0}", theatre.Map.FindPlace(station.LocationId!)!.Name),
+        FleetPosition.PatrolArea => Loc.Format("fleetOrders.patrolling", "Patrolling {0}",
+            theatre.Map.FindPlace(station.LocationId!)!.Name),
+        _ => Loc.Format("fleetOrders.underway", "Underway from {0}", theatre.Map.FindPlace(station.LocationId!)!.Name),
     };
 
     private static string FleetRouteText(FleetTheatre theatre, FleetStation station)
     {
         if (station.Route is not { } order || theatre.RemainingRoute(station) is not { } route) return "";
-        string via = order.WaypointId is { } waypoint ? $" via {theatre.Map.FindPlace(waypoint)!.Name}" : "";
-        return $"{theatre.Map.FindPlace(order.DestinationId)!.Name}{via} · {TravelTime(route.Months)} remaining";
+        string via = order.WaypointId is { } waypoint
+            ? Loc.Format("fleetOrders.via", " via {0}", theatre.Map.FindPlace(waypoint)!.Name) : "";
+        return Loc.Format("fleetOrders.route", "{0}{1} - {2} remaining",
+            theatre.Map.FindPlace(order.DestinationId)!.Name, via, TravelTime(route.Months));
     }
 
-    private static string TravelTime(long months) => months == 1 ? "1 month" : $"{months} months";
+    private static string TravelTime(long months) => months == 1
+        ? Loc.T("fleetOrders.oneMonth", "1 month")
+        : Loc.Format("fleetOrders.months", "{0} months", months);
 }

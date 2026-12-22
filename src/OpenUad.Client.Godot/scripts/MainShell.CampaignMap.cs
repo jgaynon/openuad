@@ -391,7 +391,8 @@ public partial class MainShell
         _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.provinces", "Provinces controlled"), provinces.ToString()));
         _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.unrest", "Unrest"), $"{human.Unrest:F1}"));
         var afloat = human.Fleet.Where(s => !s.IsSunk).ToList();
-        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.activeFleet", "Active fleet"), $"{afloat.Count} ships"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.activeFleet", "Active fleet"),
+            Loc.Format("map.activeFleetValue", "{0} ships", afloat.Count)));
         if (afloat.Count > 0)
         {
             string classes = string.Join(", ", afloat.GroupBy(s => s.ShipClass.ToUpperInvariant())
@@ -402,12 +403,15 @@ public partial class MainShell
         }
         _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.building", "Building"), human.Shipyard.Count(o => o.MonthsRemaining > 0).ToString()));
         var fleetSummary = _sim.FleetSummary(human);
-        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.taskForces", "Task forces"), $"{fleetSummary.TaskForces} ({fleetSummary.NavyPower:N0} power)"));
-        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.submarines", "Submarines"), $"{fleetSummary.Submarines} ({fleetSummary.SubmarinesBuilding} building)"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.taskForces", "Task forces"),
+            Loc.Format("map.taskForcesValue", "{0} ({1} power)", fleetSummary.TaskForces, $"{fleetSummary.NavyPower:N0}")));
+        _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.submarines", "Submarines"),
+            Loc.Format("map.submarinesValue", "{0} ({1} building)", fleetSummary.Submarines, fleetSummary.SubmarinesBuilding)));
         _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.blockade", "Blockade"), human.IsBlockaded ? Loc.T("map.tradeBlockaded", "Trade blockaded") : fleetSummary.Blockades > 0 ? Loc.T("map.wagingBlockade", "Waging blockade") : Loc.T("map.none", "None")));
         int researched = human.Technologies.Count(t => t.IsResearched);
         _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.technology", "Technology"), human.Technologies.Count > 0
-            ? $"{100f * researched / human.Technologies.Count:F0}% researched" : "—"));
+            ? Loc.Format("map.researched", "{0}% researched",
+                $"{100f * researched / human.Technologies.Count:F0}") : "—"));
         var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
         _mapInfoBox.AddChild(new HSeparator());
         _mapInfoBox.AddChild(Ui.KeyValueRow(Loc.T("map.monthlyBalance", "Monthly balance"), Ui.Signed(bd.NetMonthlyIncome)));
@@ -427,23 +431,33 @@ public partial class MainShell
         string name = ProvinceName(_selectedProvince);
         if (prov is null)
         {
-            _mapProvince.Text = $"Province · {name}";
+            _mapProvince.Text = Loc.Format("map.provinceTitle", "Province - {0}", name);
             _mapProvince.Show();
             return;
         }
         string controller = NationName(prov.ControllerId);
         string ops = "";
         var conquest = _sim.ConquestEvents.FirstOrDefault(c => c.Active && c.ProvinceId == prov.Id);
-        if (conquest is not null) ops += $"\nOperation: {(conquest.IsRebellion ? "rebellion" : "naval invasion")} {conquest.DurationCurrent}/{conquest.DurationTotal} months";
+        if (conquest is not null) ops += "\n" + Loc.Format("map.operationShort",
+            "Operation: {0} {1}/{2} months",
+            conquest.IsRebellion ? Loc.T("map.rebellionLower", "rebellion")
+                : Loc.T("map.navalInvasionLower", "naval invasion"),
+            conquest.DurationCurrent, conquest.DurationTotal);
         var landBattle = _sim.ProvinceBattles.FirstOrDefault(b => b.Active && b.ProvinceId == prov.Id);
         if (landBattle is not null)
-            ops += $"\n{(landBattle.IsRebellion ? "Rebellion" : "Land battle")}: advance {landBattle.AttackerAdvance:F0}%, " +
-                $"supply {landBattle.AttackerSupply:P0}, entrenchment {landBattle.DefenderEntrenchment:P0}, " +
-                $"losses {landBattle.AttackerLosses}/{landBattle.DefenderLosses}";
-        string revolt = prov.RevoltChance > 0f ? $"{prov.RevoltChance:P0} (cooldown {prov.RevoltCooldown} mo)" : "-";
+            ops += "\n" + Loc.Format("map.landBattleShort",
+                "{0}: advance {1}%, supply {2}, entrenchment {3}, losses {4}/{5}",
+                landBattle.IsRebellion ? Loc.T("overview.rebellion", "Rebellion")
+                    : Loc.T("overview.landBattle", "Land battle"),
+                $"{landBattle.AttackerAdvance:F0}", $"{landBattle.AttackerSupply:P0}",
+                $"{landBattle.DefenderEntrenchment:P0}", landBattle.AttackerLosses, landBattle.DefenderLosses);
+        string revolt = prov.RevoltChance > 0f
+            ? Loc.Format("map.cooldown", "{0} (cooldown {1} mo)", $"{prov.RevoltChance:P0}", prov.RevoltCooldown) : "-";
         string ownerOf = NationName(prov.ControllerId);
-        string tag = prov.HasPort ? "coastal port" : "inland";
-        _mapProvince.Text = $"Province - {name} ({tag})\nController - {ownerOf}\nPopulation - {prov.Population:N0}\nDevelopment - {prov.Development:F2}\nRevolt risk - {revolt}" + ops;
+        string tag = prov.HasPort ? Loc.T("map.coastalPort", "coastal port") : Loc.T("map.inland", "inland");
+        _mapProvince.Text = Loc.Format("map.provinceCard",
+            "Province - {0} ({1})\nController - {2}\nPopulation - {3}\nDevelopment - {4}\nRevolt risk - {5}",
+            name, tag, ownerOf, $"{prov.Population:N0}", $"{prov.Development:F2}", revolt) + ops;
         _mapProvince.Show();
     }
 
@@ -508,14 +522,14 @@ public partial class MainShell
             _selectedPlace = station.Route?.DestinationId ?? station.PatrolAreaId;
             _mapPlaces.Clear();
             _mapWaypoints.Clear();
-            _mapWaypoints.AddItem("Fastest route");
+            _mapWaypoints.AddItem(Loc.T("map.fastestRoute", "Fastest route"));
             foreach (var place in theatre.Map.Places)
             {
                 _mapPlaces.AddItem(place.Name);
                 _mapPlaces.SetItemMetadata(_mapPlaces.ItemCount - 1, place.Id);
                 if (place.Kind == CampaignPlaceKind.SeaArea)
                 {
-                    _mapWaypoints.AddItem($"Via {place.Name}");
+                    _mapWaypoints.AddItem(Loc.Format("map.via", "Via {0}", place.Name));
                     _mapWaypoints.SetItemMetadata(_mapWaypoints.ItemCount - 1, place.Id);
                 }
             }
@@ -524,7 +538,8 @@ public partial class MainShell
         for (int i = 0; i < _mapPlaces.ItemCount; ++i)
             if (_mapPlaces.GetItemMetadata(i).AsString() == _selectedPlace) _mapPlaces.Select(i);
         _mapFleet.Text = FleetLocationText(theatre, station);
-        _mapRoute.Text = station.Route is not null ? FleetRouteText(theatre, station) : "Fleet holding position";
+        _mapRoute.Text = station.Route is not null ? FleetRouteText(theatre, station)
+            : Loc.T("map.holdingPosition", "Fleet holding position");
         var placeSelected = _selectedPlace is { } selected ? theatre.Map.FindPlace(selected) : null;
         bool isPatrolArea = placeSelected?.Kind == CampaignPlaceKind.SeaArea;
         bool isPort = placeSelected?.Kind == CampaignPlaceKind.Port;
@@ -541,22 +556,29 @@ public partial class MainShell
             _mapWaypoints.SetItemDisabled(i, waypoint == station.LocationId || waypoint == placeSelected!.Id);
         }
         var preview = mayPlan ? theatre.Map.FindRoute(station.LocationId!, placeSelected!.Id, SelectedWaypoint) : null;
-        string travel = preview is not null ? $"Travel time · {TravelTime(preview.Months)}" :
-            placeSelected?.Id != station.LocationId ? "" :
-            station.Route?.NextLocationId is null ? "Current position" : "Departure point for current passage";
-        if (mayPlan && preview is null) travel = "No route to this destination";
+        string travel = preview is not null
+            ? Loc.Format("map.travelTime", "Travel time - {0}", TravelTime(preview.Months))
+            : placeSelected?.Id != station.LocationId ? ""
+            : station.Route?.NextLocationId is null
+                ? Loc.T("map.currentPosition", "Current position")
+                : Loc.T("map.departurePoint", "Departure point for current passage");
+        if (mayPlan && preview is null) travel = Loc.T("map.noRoute", "No route to this destination");
         if (placeSelected?.Id == station.Route?.DestinationId && station.Route?.WaypointId == SelectedWaypoint) travel = "";
         if (isPort)
         {
             string? ownerId = theatre.PortOwner(placeSelected!);
-            string owner = _sim.Nations.Find(n => n.Id == ownerId)?.DisplayName ?? ownerId ?? "Unassigned";
-            _mapDestination.Text = $"Owner · {owner}" + (!dockAllowed ? "\nDocking unavailable" : travel.Length > 0 ? $"\n{travel}" : "");
+            string owner = _sim.Nations.Find(n => n.Id == ownerId)?.DisplayName ?? ownerId ??
+                Loc.T("map.unassigned", "Unassigned");
+            _mapDestination.Text = Loc.Format("map.owner", "Owner - {0}", owner) +
+                (!dockAllowed ? "\n" + Loc.T("map.dockingUnavailable", "Docking unavailable")
+                    : travel.Length > 0 ? $"\n{travel}" : "");
         }
         else _mapDestination.Text = travel;
         _mapDestination.Visible = _mapDestination.Text.Length > 0;
         _mapPlaces.Show();
         _mapPatrol.Show();
-        _mapPatrol.Text = isPort ? "Dock at selected port" : "Patrol selected area";
+        _mapPatrol.Text = isPort ? Loc.T("map.dockAtPort", "Dock at selected port")
+            : Loc.T("map.patrolArea", "Patrol selected area");
         _mapReturn.Show();
         _mapCancel.Visible = station.Route is not null && station.Position != FleetPosition.InTransit;
         _mapPatrol.Disabled = isPort ? !_sim.CanSetDockOrder(player.Id, placeSelected!.Id, SelectedWaypoint) :
@@ -569,8 +591,8 @@ public partial class MainShell
         {
             string route = FleetRouteText(theatre, contact);
             _mapRival.Text = nationsWithShips.Contains(opponent.Id)
-                ? $"{opponent.DisplayName} · {FleetLocationText(theatre, contact)}" + (route.Length > 0 ? $"\n{route}" : "")
-                : $"{opponent.DisplayName} · No surviving ships";
+                ? $"{opponent.DisplayName} - {FleetLocationText(theatre, contact)}" + (route.Length > 0 ? $"\n{route}" : "")
+                : Loc.Format("map.noSurvivingShips", "{0} - No surviving ships", opponent.DisplayName);
             _mapRival.Show();
         }
         else _mapRival.Hide();
@@ -676,7 +698,7 @@ public partial class MainShell
         string attacker = _sim.Nations.Find(nation => nation.Id == attackerId)?.DisplayName ?? attackerId;
         string defender = _sim.FleetTheatre?.StationFor(defenderId)?.HomePort ??
             _sim.Nations.Find(nation => nation.Id == defenderId)?.DisplayName ?? defenderId;
-        return $"{attacker} blockades {defender}";
+        return Loc.Format("map.blockadeLine", "{0} blockades {1}", attacker, defender);
     }
 
     private static Label ChartLabel(Control parent, int size = 15)

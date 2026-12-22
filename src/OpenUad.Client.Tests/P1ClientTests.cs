@@ -347,6 +347,40 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void CampaignMapAndFleetOrderStringsLocalize()
+    {
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "en";
+            Check.That(Loc.T("map.holdingPosition", "Fleet holding position") == "Fleet holding position" &&
+                Loc.Format("fleetOrders.months", "{0} months", 3) == "3 months",
+                "English map and fleet-order strings use canonical fallback text");
+            foreach (string lang in new[] { "de", "fr", "es" })
+            {
+                Loc.Language = lang;
+                Check.That(Loc.T("map.holdingPosition", "Fleet holding position") != "Fleet holding position" &&
+                    Loc.T("map.fastestRoute", "Fastest route") != "Fastest route" &&
+                    Loc.Format("map.travelTime", "Travel time - {0}", "3 months").Contains("3") &&
+                    Loc.Format("map.taskForcesValue", "{0} ({1} power)", 2, "500").Contains("500") &&
+                    Loc.Format("map.landBattleShort",
+                        "{0}: advance {1}%, supply {2}, entrenchment {3}, losses {4}/{5}",
+                        "Land battle", "50", "80%", "20%", 1, 2).Contains("50") &&
+                    Loc.Format("map.provinceCard",
+                        "Province - {0} ({1})\nController - {2}\nPopulation - {3}\nDevelopment - {4}\nRevolt risk - {5}",
+                        "X", "coastal port", "A", "1", "2", "3").Contains("A") &&
+                    Loc.Format("fleetOrders.route", "{0}{1} - {2} remaining", "Sea", " via Port", "3 months").Contains("Sea") &&
+                    Loc.Format("fleetOrders.patrolArea", "Patrol {0}", "Sea") != "Patrol Sea",
+                    $"{lang} campaign map and fleet-order dynamic strings are translated");
+            }
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");
