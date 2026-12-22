@@ -314,6 +314,39 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void OverviewDynamicLabelsAndTablesLocalize()
+    {
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "en";
+            Check.That(MainShell.GovernmentName(0) == "Absolute Monarchy" && MainShell.PartyName(2) == "Centre" &&
+                Loc.T("overview.col.deployment", "Deployment") == "Deployment",
+                "English overview labels use canonical fallback text");
+            foreach (string lang in new[] { "de", "fr", "es" })
+            {
+                Loc.Language = lang;
+                Check.That(MainShell.GovernmentName(0) != "Absolute Monarchy" &&
+                    MainShell.PartyName(0) != "Nationalists" &&
+                    Loc.T("overview.governingParty", "Governing party") != "Governing party" &&
+                    Loc.T("overview.col.deployment", "Deployment") != "Deployment" &&
+                    Loc.T("overview.role.seaControl", "Sea Control") != "Sea Control" &&
+                    Loc.Format("overview.minorWar", "War vs {0} ({1} mo)", "X", 3).Contains("X") &&
+                    Loc.Format("overview.landBattleLine",
+                        "{0}: {1} vs {2} over {3} - advance {4}%, supply {5}, entrenchment {6}, losses {7}/{8}",
+                        "Land battle", "A", "B", "p", "50", "80%", "20%", 1, 2).Contains("A") &&
+                    Loc.Format("overview.operationLine", "{0}: {1} vs {2} over {3} - {4}/{5} months",
+                        "Naval invasion", "A", "B", "p", 1, 6).Contains("B"),
+                    $"{lang} overview dynamic status and table labels are translated");
+            }
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");

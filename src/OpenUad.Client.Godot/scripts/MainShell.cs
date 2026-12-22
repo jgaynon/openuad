@@ -1679,6 +1679,16 @@ public partial class MainShell : Control
 
     private string NationName(string id) => _sim.Nation(id)?.DisplayName ?? _sim.MinorNationById(id)?.DisplayName ?? id;
 
+    private static string OverviewRoleName(int role) => role switch
+    {
+        1 => Loc.T("overview.role.seaControl", "Sea Control"),
+        2 => Loc.T("overview.role.limited", "Limited"),
+        3 => Loc.T("overview.role.invade", "Invade"),
+        4 => Loc.T("overview.role.protect", "Protect"),
+        5 => Loc.T("overview.role.defend", "Defend"),
+        _ => Loc.T("overview.role.inBeing", "In Being"),
+    };
+
     private void RebuildOverview(TurnSummary? lastSnap)
     {
         if (_rebuildingOverview) return;
@@ -1693,20 +1703,23 @@ public partial class MainShell : Control
             {
                 var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
                 var (panel, content) = Ui.Panel(Loc.T("overview.yourNation", "Your Nation"));
-                content.AddChild(Ui.KeyValueRow("Cash", $"${Ui.Money(human.Cash)}"));
-                content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
-                content.AddChild(Ui.KeyValueRow("Reputation", $"{human.Reputation:F1}"));
-                content.AddChild(Ui.KeyValueRow("Government", GovernmentName(human.Government)));
-                content.AddChild(Ui.KeyValueRow("Governing party", PartyName(human.MainParty)));
-                content.AddChild(Ui.KeyValueRow("Unrest", $"{human.Unrest:F1}"));
-                content.AddChild(Ui.KeyValueRow("Tech budget", $"{human.TechBudgetPercent:F0}%"));
-                content.AddChild(Ui.KeyValueRow("Intel budget", $"{human.IntelBudgetPercent:F0}%"));
-                content.AddChild(Ui.KeyValueRow("Training budget", $"{human.TrainingBudgetPercent:F0}%"));
-                content.AddChild(Ui.KeyValueRow("Transport capacity", $"{human.TransportCapacity:F0}%"));
-                content.AddChild(Ui.KeyValueRow("Transports lost", $"{human.TransportsLost} ({human.ConvoyLossEvents} convoy loss event{(human.ConvoyLossEvents == 1 ? "" : "s")})"));
-                content.AddChild(Ui.KeyValueRow("Shipyard", $"{_sim.ShipyardSize(human):N0} t"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.cash", "Cash"), $"${Ui.Money(human.Cash)}"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.netIncome", "Net income"), $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.reputation", "Reputation"), $"{human.Reputation:F1}"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.government", "Government"), GovernmentName(human.Government)));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.governingParty", "Governing party"), PartyName(human.MainParty)));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.unrest", "Unrest"), $"{human.Unrest:F1}"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.techBudget", "Tech budget"), $"{human.TechBudgetPercent:F0}%"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.intelBudget", "Intel budget"), $"{human.IntelBudgetPercent:F0}%"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.trainingBudget", "Training budget"), $"{human.TrainingBudgetPercent:F0}%"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.transportCapacity", "Transport capacity"), $"{human.TransportCapacity:F0}%"));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.transportsLost", "Transports lost"),
+                    Loc.Format("overview.transportsLostValue", "{0} ({1} convoy loss event{2})",
+                        human.TransportsLost, human.ConvoyLossEvents, human.ConvoyLossEvents == 1 ? "" : "s")));
+                content.AddChild(Ui.KeyValueRow(Loc.T("overview.shipyard", "Shipyard"), $"{_sim.ShipyardSize(human):N0} t"));
                 if (human.PartyShares.Length == PartyNames.Length)
-                    content.AddChild(Ui.Label("Parties: " + string.Join(", ", PartyNames.Select((name, i) => $"{name} {human.PartyShares[i]:P0}")),
+                    content.AddChild(Ui.Label(Loc.Format("overview.parties", "Parties: {0}",
+                        string.Join(", ", PartyNames.Select((name, i) => $"{name} {human.PartyShares[i]:P0}"))),
                         12, UiTheme.TextSecondary));
                 list.AddChild(panel);
             }
@@ -1714,14 +1727,19 @@ public partial class MainShell : Control
             BuildPoliticsSection(list);
 
             if (lastSnap is not null && lastSnap.PeaceTriggers.Count > 0)
-                list.AddChild(Ui.Label($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}", 0, UiTheme.Danger));
+                list.AddChild(Ui.Label(Loc.Format("overview.peaceEligible", "Peace eligibility triggered: {0}",
+                    string.Join(", ", lastSnap.PeaceTriggers)), 0, UiTheme.Danger));
 
             list.AddChild(Ui.SectionHeader(Loc.T("overview.nations", "Nations")));
-            var nations = new SimpleTable("Nation", "Admiral", "Cash", "Budget/mo", "Expenses/mo", "Unrest", "Reputation");
+            var nations = new SimpleTable(Loc.T("overview.col.nation", "Nation"),
+                Loc.T("overview.col.admiral", "Admiral"), Loc.T("overview.col.cash", "Cash"),
+                Loc.T("overview.col.budgetMo", "Budget/mo"), Loc.T("overview.col.expensesMo", "Expenses/mo"),
+                Loc.T("overview.col.unrest", "Unrest"), Loc.T("overview.col.reputation", "Reputation"));
             foreach (var n in _sim.Nations.OrderBy(n => n.IsHuman ? 0 : 1).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
             {
                 var bd = EconomyEngine.ComputeMonthlyBreakdown(n, _sim.Params);
-                nations.AddRow(n.DisplayName + (n.IsDisabled ? " (dissolved)" : ""), n.IsHuman ? "-" : n.AdmiralName,
+                nations.AddRow(n.DisplayName + (n.IsDisabled ? Loc.T("overview.dissolvedSuffix", " (dissolved)") : ""),
+                    n.IsHuman ? "-" : n.AdmiralName,
                     $"${Ui.Money(n.Cash)}", $"${Ui.Money(bd.MonthlyBudget)}",
                     $"${Ui.Money(bd.TotalExpenses)}", $"{n.Unrest:F1}", $"{n.Reputation:F1}");
             }
@@ -1732,49 +1750,64 @@ public partial class MainShell : Control
             if (minorPowers.Count > 0)
             {
                 list.AddChild(Ui.SectionHeader(Loc.T("overview.minorPowers", "Minor powers")));
-                var minors = new SimpleTable("Nation", "Income/yr", "Provinces", "Research", "Ships", "Fleet", "Ally", "Diplomacy");
+                var minors = new SimpleTable(Loc.T("overview.col.nation", "Nation"),
+                    Loc.T("overview.col.incomeYr", "Income/yr"), Loc.T("overview.col.provinces", "Provinces"),
+                    Loc.T("overview.col.research", "Research"), Loc.T("overview.col.ships", "Ships"),
+                    Loc.T("overview.col.fleet", "Fleet"), Loc.T("overview.col.ally", "Ally"),
+                    Loc.T("overview.col.diplomacy", "Diplomacy"));
                 foreach (var minor in minorPowers)
                 {
                     var alliance = _sim.MinorAlliances.FirstOrDefault(a => a.Minor == minor.Id);
-                    string ally = alliance is null ? "-" : NationName(alliance.Major) + (alliance.Major == human?.Id ? " (you)" : "");
+                    string ally = alliance is null ? "-" : NationName(alliance.Major) +
+                        (alliance.Major == human?.Id ? Loc.T("overview.you", " (you)") : "");
                     string diplomacy = minor.WarTargetId is { Length: > 0 } war
-                        ? $"War vs {NationName(war)} ({Math.Max(0, _sim.CurrentTurn - minor.WarStartTurn)} mo)"
+                        ? Loc.Format("overview.minorWar", "War vs {0} ({1} mo)", NationName(war),
+                            Math.Max(0, _sim.CurrentTurn - minor.WarStartTurn))
                         : minor.RivalId is { Length: > 0 } rival
-                            ? $"Rival {NationName(rival)} ({minor.Tension:F0})"
+                            ? Loc.Format("overview.minorRival", "Rival {0} ({1})", NationName(rival), $"{minor.Tension:F0}")
                             : "-";
                     var pactPartners = _sim.MinorPactPartners(minor.Id);
                     if (pactPartners.Count > 0)
-                        diplomacy += $"; Pacts: {string.Join(", ", pactPartners.Select(NationName))}";
+                        diplomacy += "; " + Loc.Format("overview.minorPacts", "Pacts: {0}",
+                            string.Join(", ", pactPartners.Select(NationName)));
                     var napPartners = _sim.MinorNonAggressionPartners(minor.Id);
                     if (napPartners.Count > 0)
-                        diplomacy += $"; NAP: {string.Join(", ", napPartners.Select(NationName))}";
+                        diplomacy += "; " + Loc.Format("overview.minorNap", "NAP: {0}",
+                            string.Join(", ", napPartners.Select(NationName)));
                     var tradePartners = _sim.MinorTradePartners(minor.Id);
                     if (tradePartners.Count > 0)
-                        diplomacy += $"; Trade: {string.Join(", ", tradePartners.Select(NationName))}";
+                        diplomacy += "; " + Loc.Format("overview.minorTrade", "Trade: {0}",
+                            string.Join(", ", tradePartners.Select(NationName)));
                     if (minor.BattlesFought > 0)
-                        diplomacy += $"; {minor.BattlesFought} battle(s), {minor.ShipsLost} ship(s) lost";
+                        diplomacy += "; " + Loc.Format("overview.minorBattles", "{0} battle(s), {1} ship(s) lost",
+                            minor.BattlesFought, minor.ShipsLost);
                     minors.AddRow(minor.DisplayName, $"${Ui.Money(minor.ProvinceIncome)}", minor.ProvinceCount.ToString(),
-                        $"Lv {minor.ResearchLevel} ({minor.ResearchProgress:P0})", minor.Ships.ToString(),
+                        Loc.Format("overview.researchLevel", "Lv {0} ({1})", minor.ResearchLevel,
+                            $"{minor.ResearchProgress:P0}"), minor.Ships.ToString(),
                         $"{minor.FleetPower:N0}", ally, diplomacy);
                 }
                 list.AddChild(minors);
                 int dissolved = _sim.MinorNations.Count(m => m.IsDissolved);
                 if (dissolved > 0)
-                    list.AddChild(Ui.Label($"{dissolved} medium/minor nation(s) dissolved.", 12, UiTheme.TextSecondary));
+                    list.AddChild(Ui.Label(Loc.Format("overview.dissolved", "{0} medium/minor nation(s) dissolved.",
+                        dissolved), 12, UiTheme.TextSecondary));
             }
 
             list.AddChild(Ui.SectionHeader(Loc.T("overview.diplomacy", "Diplomacy")));
-            var relations = new SimpleTable("Nation A", "Nation B", "Tension", "Status");
+            var relations = new SimpleTable(Loc.T("overview.col.nationA", "Nation A"),
+                Loc.T("overview.col.nationB", "Nation B"), Loc.T("overview.col.tension", "Tension"),
+                Loc.T("overview.col.status", "Status"));
             foreach (var r in _sim.Relations.Where(r => r.AtWar)
                 .OrderBy(r => r.NationA, StringComparer.Ordinal).ThenBy(r => r.NationB, StringComparer.Ordinal))
-                relations.AddRow(UiTheme.Danger, NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}", $"War - {r.WarMonths} mo");
+                relations.AddRow(UiTheme.Danger, NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}",
+                    Loc.Format("overview.warStatus", "War - {0} mo", r.WarMonths));
             if (human is not null)
             {
                 foreach (var r in _sim.Relations
                     .Where(r => !r.AtWar && (r.NationA == human.Id || r.NationB == human.Id))
                     .OrderByDescending(r => r.IsAlliance).ThenByDescending(r => r.Tension))
                     relations.AddRow(NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}",
-                        r.IsAlliance ? "Alliance" : "Peace");
+                        r.IsAlliance ? Loc.T("overview.alliance", "Alliance") : Loc.T("overview.peace", "Peace"));
             }
             list.AddChild(relations);
 
@@ -1783,15 +1816,20 @@ public partial class MainShell : Control
             {
                 list.AddChild(Ui.SectionHeader(Loc.T("overview.activeOperations", "Active operations")));
                 foreach (var c in _sim.ConquestEvents.Where(c => c.Active))
-                    list.AddChild(Ui.Label(
-                        $"{(c.IsRebellion ? "Rebellion" : "Naval invasion")}: {NationName(c.AttackerId)} vs {NationName(c.DefenderId)} over {c.ProvinceId} — " +
-                        $"{c.DurationCurrent}/{c.DurationTotal} months", 13, UiTheme.TextPrimary));
+                    list.AddChild(Ui.Label(Loc.Format("overview.operationLine",
+                        "{0}: {1} vs {2} over {3} - {4}/{5} months",
+                        c.IsRebellion ? Loc.T("overview.rebellion", "Rebellion")
+                            : Loc.T("overview.navalInvasion", "Naval invasion"),
+                        NationName(c.AttackerId), NationName(c.DefenderId), c.ProvinceId,
+                        c.DurationCurrent, c.DurationTotal), 13, UiTheme.TextPrimary));
                 foreach (var b in _sim.ProvinceBattles.Where(b => b.Active))
-                    list.AddChild(Ui.Label(
-                        $"{(b.IsRebellion ? "Rebellion" : "Land battle")}: {NationName(b.AttackerId)} vs {NationName(b.DefenderId)} over {b.ProvinceId} - " +
-                        $"advance {b.AttackerAdvance:F0}%, supply {b.AttackerSupply:P0}, entrenchment {b.DefenderEntrenchment:P0}, " +
-                        $"losses {b.AttackerLosses}/{b.DefenderLosses}",
-                        13, UiTheme.Danger));
+                    list.AddChild(Ui.Label(Loc.Format("overview.landBattleLine",
+                        "{0}: {1} vs {2} over {3} - advance {4}%, supply {5}, entrenchment {6}, losses {7}/{8}",
+                        b.IsRebellion ? Loc.T("overview.rebellion", "Rebellion")
+                            : Loc.T("overview.landBattle", "Land battle"),
+                        NationName(b.AttackerId), NationName(b.DefenderId), b.ProvinceId,
+                        $"{b.AttackerAdvance:F0}", $"{b.AttackerSupply:P0}", $"{b.DefenderEntrenchment:P0}",
+                        b.AttackerLosses, b.DefenderLosses), 13, UiTheme.Danger));
             }
             var minorBattles = _sim.MinorBattles.OrderByDescending(b => b.StartedTurn).Take(6).ToList();
             if (minorBattles.Count > 0)
@@ -1815,15 +1853,19 @@ public partial class MainShell : Control
             if (aiFronts.Count > 0)
             {
                 list.AddChild(Ui.SectionHeader(Loc.T("overview.aiFronts", "AI sea-control fronts")));
-                var fronts = new SimpleTable("Nation", "Area", "Enemy", "Needed t", "Assigned t", "Role", "Deployment");
+                var fronts = new SimpleTable(Loc.T("overview.col.nation", "Nation"),
+                    Loc.T("overview.col.area", "Area"), Loc.T("overview.col.enemy", "Enemy"),
+                    Loc.T("overview.col.neededT", "Needed t"), Loc.T("overview.col.assignedT", "Assigned t"),
+                    Loc.T("overview.col.role", "Role"), Loc.T("overview.col.deployment", "Deployment"));
                 foreach (var (n, plan) in aiFronts)
                     fronts.AddRow(n.DisplayName, plan.AreaName,
                         plan.EnemyId is null ? "-" : NationName(plan.EnemyId),
                         $"{plan.NeededTonnage:N0}", $"{plan.AssignedTonnage:N0}",
-                        CampaignSimulation.RoleName(plan.RoleIndex),
-                        plan.IsHomePatrol ? "Home patrol"
-                            : plan.IsSecondary ? $"Secondary - {plan.DistanceMonths:0.0} mo route"
-                            : $"{plan.DistanceMonths:0.0} mo route");
+                        OverviewRoleName(plan.RoleIndex),
+                        plan.IsHomePatrol ? Loc.T("overview.deploy.homePatrol", "Home patrol")
+                            : plan.IsSecondary ? Loc.Format("overview.deploy.secondary", "Secondary - {0} mo route",
+                                $"{plan.DistanceMonths:0.0}")
+                            : Loc.Format("overview.deploy.route", "{0} mo route", $"{plan.DistanceMonths:0.0}"));
                 list.AddChild(fronts);
             }
         }
@@ -1840,7 +1882,7 @@ public partial class MainShell : Control
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         if (human is null)
         {
-            list.AddChild(Ui.Label("No player nation."));
+            list.AddChild(Ui.Label(Loc.T("overview.noPlayer", "No player nation.")));
             return;
         }
         bool canChange = _sim.IsAtTurnBoundary;

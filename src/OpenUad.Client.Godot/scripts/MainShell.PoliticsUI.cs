@@ -16,10 +16,23 @@ public partial class MainShell
     private static readonly string[] GovernmentNames = { "Absolute Monarchy", "Constitutional Monarchy", "Democracy" };
     private static readonly string[] PartyNames = { "Nationalists", "Right Wing", "Centre", "Left Wing", "Communists" };
 
-    public static string GovernmentName(int government) =>
-        government >= 0 && government < GovernmentNames.Length ? GovernmentNames[government] : "Unknown";
+    public static string GovernmentName(int government) => government switch
+    {
+        0 => Loc.T("overview.gov.absolute", GovernmentNames[0]),
+        1 => Loc.T("overview.gov.constitutional", GovernmentNames[1]),
+        2 => Loc.T("overview.gov.democracy", GovernmentNames[2]),
+        _ => Loc.T("overview.unknown", "Unknown"),
+    };
 
-    public static string PartyName(int party) => party >= 0 && party < PartyNames.Length ? PartyNames[party] : "Unknown";
+    public static string PartyName(int party) => party switch
+    {
+        0 => Loc.T("overview.party.nationalists", PartyNames[0]),
+        1 => Loc.T("overview.party.right", PartyNames[1]),
+        2 => Loc.T("overview.party.centre", PartyNames[2]),
+        3 => Loc.T("overview.party.left", PartyNames[3]),
+        4 => Loc.T("overview.party.communists", PartyNames[4]),
+        _ => Loc.T("overview.unknown", "Unknown"),
+    };
 
     /// <summary>Interactive politics, diplomacy, calls to arms and the campaign outcome card.</summary>
     private void BuildPoliticsSection(VBoxContainer list)
