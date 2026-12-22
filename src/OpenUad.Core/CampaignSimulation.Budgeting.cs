@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using OpenUad.Core.Battle;
 using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
 
@@ -189,6 +190,21 @@ public sealed partial class CampaignSimulation
         int monthsLeft = ShipyardExpansionMonthsLeft(nation);
         int total = ShipyardExpansionTotalMonths(nation);
         if (total <= 0 || monthsLeft <= 0) return;
+        if (nation.IsBlockaded)
+        {
+            float stallChance = Math.Clamp(Params.GetFloat("blockade_shipyard_stall_chance", 0.25f), 0f, 1f);
+            if (stallChance > 0f)
+            {
+                var random = new BattleRandom(AiPersonality.Mix(
+                    $"blockade-development/{nation.Id}/{CurrentTurn}", RandomSeed));
+                if (random.NextFloat() < stallChance)
+                {
+                    if (LastReports is not null)
+                        LastReports.Add($"{nation.DisplayName}: shipyard development stalled by the blockade.");
+                    return;
+                }
+            }
+        }
         float amount = ShipyardExpansionAmount(nation);
         monthsLeft--;
         if (monthsLeft <= 0)

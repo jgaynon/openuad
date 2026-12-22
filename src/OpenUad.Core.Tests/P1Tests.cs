@@ -314,7 +314,8 @@ internal static class P1Tests
     private static void BlockadeSlowsShipyardAndRepair()
     {
         var p = Params(("blockade_income_modifier", "0.5"), ("blockader_prestige_per_turn", "-3"),
-            ("blockade_shipyard_stall_chance", "1"), ("blockade_repair_penalty", "0.5"));
+            ("blockade_shipyard_stall_chance", "1"), ("blockade_submarine_stall_chance", "1"),
+            ("blockade_repair_penalty", "0.5"));
         var rules = new OpenUadRuleset(FleetPositionBlockades: true);
         var sim = Sim(p, rules);
         var player = sim.Nations[0];
@@ -332,6 +333,10 @@ internal static class P1Tests
         Assert(rival.IsBlockaded && sim.Blockades.Any(b => b.BlockaderId == player.Id && b.BlockedId == rival.Id && b.Active),
             "blockade is active before throughput test");
         rival.ShipyardQueue.Add(new ShipyardOrder(Ship("Blocked order"), 0, 5));
+        rival.SubmarineQueue.Add(new SubmarineOrder("sub_test", "Blocked sub", 0, 5));
+        rival.ShipyardExpansionMonthsLeft = 5;
+        rival.ShipyardExpansionTotalMonths = 5;
+        rival.ShipyardExpansionAmount = 1000f;
         var damaged = Ship("Damaged imported") with
         {
             Condition = 0.5f,
@@ -339,8 +344,10 @@ internal static class P1Tests
         };
         rival.Fleet.Add(damaged);
         sim.NextTurn();
-        Assert(rival.ShipyardQueue.Single().MonthsRemaining == 5,
-            "blockaded shipyard stalls ship construction for the month");
+        Assert(rival.ShipyardQueue.Single().MonthsRemaining == 5 &&
+            rival.SubmarineOrders.Single().MonthsRemaining == 5 &&
+            rival.ShipyardExpansionMonthsLeft == 5,
+            "blockaded shipyard stalls ships, submarines and shipyard development for the month");
         int repairMonths = Math.Max(1, CampaignSimulation.ConstructionMonths(damaged.Spec.Tonnage) / 2);
         float expectedBlocked = 100f / repairMonths * 0.5f;
         var repaired = rival.Fleet.Single(ship => ship.Name == "Damaged imported").ImportedState!;
@@ -351,6 +358,10 @@ internal static class P1Tests
         var baseline = Sim(p, rules);
         var baseRival = baseline.Nations[1];
         baseRival.ShipyardQueue.Add(new ShipyardOrder(Ship("Normal order"), 0, 5));
+        baseRival.SubmarineQueue.Add(new SubmarineOrder("sub_test", "Normal sub", 0, 5));
+        baseRival.ShipyardExpansionMonthsLeft = 5;
+        baseRival.ShipyardExpansionTotalMonths = 5;
+        baseRival.ShipyardExpansionAmount = 1000f;
         var baseDamaged = Ship("Damaged imported") with
         {
             Condition = 0.5f,
@@ -358,8 +369,10 @@ internal static class P1Tests
         };
         baseRival.Fleet.Add(baseDamaged);
         baseline.NextTurn();
-        Assert(baseRival.ShipyardQueue.Single().MonthsRemaining == 4,
-            "unblockaded shipyard advances construction normally");
+        Assert(baseRival.ShipyardQueue.Single().MonthsRemaining == 4 &&
+            baseRival.SubmarineOrders.Single().MonthsRemaining == 4 &&
+            baseRival.ShipyardExpansionMonthsLeft == 4,
+            "unblockaded shipyard advances ships, submarines and development normally");
         float expectedNormal = 100f / repairMonths;
         var normalRepair = baseRival.Fleet.Single(ship => ship.Name == "Damaged imported").ImportedState!;
         Assert(normalRepair.Status == SavedVesselStatus.Repairing &&

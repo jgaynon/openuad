@@ -167,6 +167,20 @@ public sealed partial class CampaignSimulation
     {
         if (nation.SubmarineQueue.Count == 0) return;
         var order = nation.SubmarineQueue[0];
+        if (nation.IsBlockaded)
+        {
+            float stallChance = Math.Clamp(Params.GetFloat("blockade_submarine_stall_chance", 0.25f), 0f, 1f);
+            if (stallChance > 0f)
+            {
+                var random = new BattleRandom(AiPersonality.Mix(
+                    $"blockade-submarine/{nation.Id}/{order.Name}/{CurrentTurn}", RandomSeed));
+                if (random.NextFloat() < stallChance)
+                {
+                    Report("Blockade", $"{nation.DisplayName}'s submarine {order.Name} construction stalled by the blockade.");
+                    return;
+                }
+            }
+        }
         if (order.MonthsRemaining > 1)
         {
             nation.SubmarineQueue[0] = order with { MonthsRemaining = order.MonthsRemaining - 1 };
