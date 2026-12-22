@@ -50,7 +50,25 @@ public sealed partial class CampaignSimulation
     {
         var queue = nation.ShipyardQueue;
         int building = queue.FindIndex(order => order.MonthsRemaining > 0);
-        if (building >= 0) queue[building] = queue[building] with { MonthsRemaining = queue[building].MonthsRemaining - 1 };
+        if (building >= 0)
+        {
+            bool stalled = false;
+            if (nation.IsBlockaded)
+            {
+                float stallChance = Math.Clamp(Params.GetFloat("blockade_shipyard_stall_chance", 0.25f), 0f, 1f);
+                if (stallChance > 0f)
+                {
+                    var random = new BattleRandom(AiPersonality.Mix(
+                        $"blockade-shipyard/{nation.Id}/{queue[building].Ship.Name}/{CurrentTurn}", RandomSeed));
+                    if (random.NextFloat() < stallChance)
+                    {
+                        stalled = true;
+                        Report("Blockade", $"{nation.DisplayName}'s shipyard work on {queue[building].Ship.Name} stalled by the blockade.");
+                    }
+                }
+            }
+            if (!stalled) queue[building] = queue[building] with { MonthsRemaining = queue[building].MonthsRemaining - 1 };
+        }
         if (!FleetCanReceiveShips(nation)) return;
         while (queue.Count > 0 && queue[0].MonthsRemaining == 0)
         {
@@ -110,6 +128,8 @@ public sealed partial class CampaignSimulation
         if (!nation.IsMajorPower || nation.ImportedEconomy is null) return;
         float construction = Params.GetFloat("ship_construction_time_modifier", 1f);
         float commissioning = Params.GetFloat("commissioning_time_mult", 0.2f);
+        float blockadeFactor = nation.IsBlockaded
+            ? Math.Clamp(1f - Params.GetFloat("blockade_repair_penalty", 0.25f), 0.1f, 1f) : 1f;
         float? load = nation.ImportedSurfaceShipyardLoad;
         float? penalty = null;
         if (load is float tonnage &&
@@ -129,7 +149,7 @@ public sealed partial class CampaignSimulation
             {
                 case SavedVesselStatus.Building when state.BuildPaused == false &&
                     state.BuildProgress is >= 0f and <= 100f and var work && penalty is float factor:
-                    state = state with { BuildProgress = MathF.Min(100f, work + 100f / RoundedMonths(duration * factor)) };
+                    state = state with { BuildProgress = MathF.Min(100f, work + 100f / RoundedMonths(duration * factor) * blockadeFactor) };
                     if (state.BuildProgress >= 100f - 0.0001f)
                     {
                         state = FinishImportedConstruction(nation, state, displacement);

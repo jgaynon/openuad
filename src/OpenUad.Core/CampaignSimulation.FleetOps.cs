@@ -296,6 +296,8 @@ public sealed partial class CampaignSimulation
     private void AdvanceShipsInService(NationState nation)
     {
         bool homePort = FleetTheatre?.StationFor(nation.Id) is null or { Position: FleetPosition.HomePort };
+        float blockadeFactor = nation.IsBlockaded
+            ? Math.Clamp(1f - Params.GetFloat("blockade_repair_penalty", 0.25f), 0f, 1f) : 1f;
         for (int i = 0; i < nation.Fleet.Count; i++)
         {
             var ship = nation.Fleet[i];
@@ -306,7 +308,7 @@ public sealed partial class CampaignSimulation
                 if (state.Status == SavedVesselStatus.Repairing && state.RepairPaused != true)
                 {
                     float progress = state.RepairProgress ?? 0f;
-                    progress = MathF.Min(100f, progress + 100f / RepairMonths(ship) * priority);
+                    progress = MathF.Min(100f, progress + 100f / RepairMonths(ship) * priority * blockadeFactor);
                     var next = state with { RepairProgress = progress };
                     if (progress >= 100f - 0.0001f)
                     {
@@ -318,7 +320,7 @@ public sealed partial class CampaignSimulation
                 else if (state.Status == SavedVesselStatus.Refitting && state.RefitPaused != true)
                 {
                     int months = ship.RefitMonths > 0 ? ship.RefitMonths : Math.Max(1, ConstructionMonths(ship.Spec.Tonnage) / 2);
-                    float progress = MathF.Min(100f, (state.RefitProgress ?? ship.RefitProgress) + 100f / months * priority);
+                    float progress = MathF.Min(100f, (state.RefitProgress ?? ship.RefitProgress) + 100f / months * priority * blockadeFactor);
                     if (progress >= 100f - 0.0001f)
                     {
                         nation.Fleet[i] = ApplyRefit(ship with { RefitProgress = progress }, nation);
@@ -334,7 +336,7 @@ public sealed partial class CampaignSimulation
             if (ship.Refitting && !ship.RefitPaused)
             {
                 int months = Math.Max(1, ship.RefitMonths);
-                float progress = MathF.Min(100f, ship.RefitProgress + 100f / months * priority);
+                float progress = MathF.Min(100f, ship.RefitProgress + 100f / months * priority * blockadeFactor);
                 if (progress >= 100f - 0.0001f)
                 {
                     nation.Fleet[i] = ApplyRefit(ship with { RefitProgress = progress }, nation);
@@ -345,7 +347,7 @@ public sealed partial class CampaignSimulation
             }
             if (ship.Mothballed || ship.Refitting) continue;
             if (!homePort || ship.Condition >= 1f) continue;
-            float rate = RepairPerTurn * priority;
+            float rate = RepairPerTurn * priority * blockadeFactor;
             nation.Fleet[i] = ship with { Condition = MathF.Min(1f, ship.Condition + rate) };
         }
     }

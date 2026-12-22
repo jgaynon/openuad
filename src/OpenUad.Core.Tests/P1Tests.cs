@@ -21,6 +21,7 @@ internal static class P1Tests
         yield return ("Task forces split, merge, receive orders, change role and advance along passable routes", TaskForces);
         yield return ("Canals open by year and are blocked by hostile owners", Canals);
         yield return ("Blockades track power, allies, countdown, income modifier, VP and prestige", Blockades);
+        yield return ("Blockades stall shipyard construction and slow repair/refit throughput", BlockadeSlowsShipyardAndRepair);
         yield return ("Minefields are laid, swept and damage ships in their location", Minefields);
         yield return ("Battle shell, fire discipline, guard, spread and meet-objectives orders work", BattleOrders);
         yield return ("Mission catalog, objectives and progress store parse and persist", MissionCatalogAndProgress);
@@ -308,6 +309,62 @@ internal static class P1Tests
             "lifted blockade enters an ending countdown");
         for (int i = 0; i < 3; i++) sim.NextTurn();
         Assert(!sim.Blockades.Any(b => b.BlockaderId == player.Id && b.BlockedId == rival.Id), "ending blockade expires");
+    }
+
+    private static void BlockadeSlowsShipyardAndRepair()
+    {
+        var p = Params(("blockade_income_modifier", "0.5"), ("blockader_prestige_per_turn", "-3"),
+            ("blockade_shipyard_stall_chance", "1"), ("blockade_repair_penalty", "0.5"));
+        var rules = new OpenUadRuleset(FleetPositionBlockades: true);
+        var sim = Sim(p, rules);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        player.Fleet.Add(Ship("Blockader"));
+        sim.ConfigureFleetTheatre("Test sea", new[]
+        {
+            new FleetStation(player.Id, "West harbour"), new FleetStation(rival.Id, "East harbour"),
+        });
+        sim.EnsureTaskForces();
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        Assert(sim.TrySetFleetOrder(player.Id, FleetOrder.Patrol), "patrol order accepted for blockade");
+        sim.NextTurn();
+        Assert(rival.IsBlockaded && sim.Blockades.Any(b => b.BlockaderId == player.Id && b.BlockedId == rival.Id && b.Active),
+            "blockade is active before throughput test");
+        rival.ShipyardQueue.Add(new ShipyardOrder(Ship("Blocked order"), 0, 5));
+        var damaged = Ship("Damaged imported") with
+        {
+            Condition = 0.5f,
+            ImportedState = new SavedVesselState(SavedVesselStatus.Repairing, null, null, null, "East harbour", null, 0f),
+        };
+        rival.Fleet.Add(damaged);
+        sim.NextTurn();
+        Assert(rival.ShipyardQueue.Single().MonthsRemaining == 5,
+            "blockaded shipyard stalls ship construction for the month");
+        int repairMonths = Math.Max(1, CampaignSimulation.ConstructionMonths(damaged.Spec.Tonnage) / 2);
+        float expectedBlocked = 100f / repairMonths * 0.5f;
+        var repaired = rival.Fleet.Single(ship => ship.Name == "Damaged imported").ImportedState!;
+        Assert(repaired.Status == SavedVesselStatus.Repairing &&
+            MathF.Abs((repaired.RepairProgress ?? 0f) - expectedBlocked) < 0.05f,
+            $"blockade halves repair progress ({repaired.RepairProgress} vs {expectedBlocked})");
+
+        var baseline = Sim(p, rules);
+        var baseRival = baseline.Nations[1];
+        baseRival.ShipyardQueue.Add(new ShipyardOrder(Ship("Normal order"), 0, 5));
+        var baseDamaged = Ship("Damaged imported") with
+        {
+            Condition = 0.5f,
+            ImportedState = new SavedVesselState(SavedVesselStatus.Repairing, null, null, null, "East harbour", null, 0f),
+        };
+        baseRival.Fleet.Add(baseDamaged);
+        baseline.NextTurn();
+        Assert(baseRival.ShipyardQueue.Single().MonthsRemaining == 4,
+            "unblockaded shipyard advances construction normally");
+        float expectedNormal = 100f / repairMonths;
+        var normalRepair = baseRival.Fleet.Single(ship => ship.Name == "Damaged imported").ImportedState!;
+        Assert(normalRepair.Status == SavedVesselStatus.Repairing &&
+            MathF.Abs((normalRepair.RepairProgress ?? 0f) - expectedNormal) < 0.05f,
+            $"unblockaded repair advances at full speed ({normalRepair.RepairProgress} vs {expectedNormal})");
     }
 
     private static void Minefields()
