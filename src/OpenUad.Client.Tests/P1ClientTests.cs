@@ -483,6 +483,13 @@ public class P1ClientTests : TestClass
         Check.That(clamped.OffsetX == 60f && clamped.OffsetZ == 180f && clamped.OffsetY == 2f && clamped.YawOffset == 15f &&
             clampedLow.OffsetX == -60f && clampedLow.OffsetZ == -180f,
             "drag placement clamps offsets to constructor ranges while preserving other transform fields");
+        var lifted = ConstructorPlacementTools.AdjustPart(source,
+            Vector2.Zero, ConstructorPlacementTools.ScreenDragToHeightDelta(-10f, 26f),
+            ConstructorPlacementTools.ScreenDragToYawDelta(20f));
+        var settled = ConstructorPlacementTools.AdjustPart(lifted, Vector2.Zero, -100f, 500f);
+        Check.That(lifted.OffsetY > 1f && lifted.YawOffset > 45f && lifted.OffsetX == 5f &&
+            settled.OffsetY == -30f && settled.YawOffset == 180f,
+            "shift-drag height and ctrl-drag yaw deltas clamp vertical/rotation placement");
         string previous = Loc.Language;
         try
         {

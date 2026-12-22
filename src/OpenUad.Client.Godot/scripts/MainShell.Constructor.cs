@@ -462,16 +462,32 @@ public partial class MainShell
     {
         if (_ship is null || SelectedMountedPartKey() is not { } mount) return;
         var placed = _customParts[mount];
-        var delta = ConstructorPlacementTools.ScreenDragToPlacementDelta(
-            relative.X, relative.Y, _cameraAngle, _cameraRadius);
-        var moved = ConstructorPlacementTools.OffsetPart(placed, delta);
+        PlacedPart moved;
+        if (Input.IsKeyPressed(Key.Shift))
+        {
+            float height = ConstructorPlacementTools.ScreenDragToHeightDelta(relative.Y, _cameraRadius);
+            moved = ConstructorPlacementTools.AdjustPart(placed, Vector2.Zero, height);
+        }
+        else if (Input.IsKeyPressed(Key.Ctrl))
+        {
+            float yaw = ConstructorPlacementTools.ScreenDragToYawDelta(relative.X);
+            moved = ConstructorPlacementTools.AdjustPart(placed, Vector2.Zero, 0f, yaw);
+        }
+        else
+        {
+            var delta = ConstructorPlacementTools.ScreenDragToPlacementDelta(
+                relative.X, relative.Y, _cameraAngle, _cameraRadius);
+            moved = ConstructorPlacementTools.OffsetPart(placed, delta);
+        }
         if (moved == placed) return;
         _customParts[mount] = moved;
         _updatingPartTransform = true;
         try
         {
             _partOffsetX?.SetValueNoSignal(moved.OffsetX);
+            _partOffsetY?.SetValueNoSignal(moved.OffsetY);
             _partOffsetZ?.SetValueNoSignal(moved.OffsetZ);
+            _partYaw?.SetValueNoSignal(moved.YawOffset);
         }
         finally { _updatingPartTransform = false; }
         Rebuild3DShipPreview();

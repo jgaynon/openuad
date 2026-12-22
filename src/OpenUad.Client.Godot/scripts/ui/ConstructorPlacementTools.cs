@@ -23,12 +23,27 @@ public static class ConstructorPlacementTools
             (rightZ * deltaX - forwardZ * deltaY) * scale);
     }
 
+    /// <summary>Vertical screen-drag delta (drag up raises the part) in metres, scaled like the deck drag.</summary>
+    public static float ScreenDragToHeightDelta(float deltaY, float cameraRadius, float sensitivity = 0.0025f) =>
+        -deltaY * MathF.Max(0.02f, cameraRadius * MathF.Max(0f, sensitivity));
+
+    /// <summary>Yaw change in degrees for a horizontal screen drag (Ctrl-drag rotates the part).</summary>
+    public static float ScreenDragToYawDelta(float deltaX, float degreesPerPixel = 0.5f) =>
+        deltaX * MathF.Max(0f, degreesPerPixel);
+
     /// <summary>Adds a world X/Z drag delta to mount-relative placement and clamps to the constructor range.</summary>
-    public static PlacedPart OffsetPart(PlacedPart placed, Vector2 deltaXZ) => placed with
-    {
-        OffsetX = Math.Clamp(placed.OffsetX + deltaXZ.X, -MaxOffsetX, MaxOffsetX),
-        OffsetZ = Math.Clamp(placed.OffsetZ + deltaXZ.Y, -MaxOffsetZ, MaxOffsetZ),
-    };
+    public static PlacedPart OffsetPart(PlacedPart placed, Vector2 deltaXZ) =>
+        AdjustPart(placed, deltaXZ, 0f, 0f);
+
+    /// <summary>Applies deck X/Z, height and yaw deltas to a placed part with constructor clamps.</summary>
+    public static PlacedPart AdjustPart(PlacedPart placed, Vector2 deltaXZ, float deltaHeight = 0f, float deltaYaw = 0f) =>
+        placed with
+        {
+            OffsetX = Math.Clamp(placed.OffsetX + deltaXZ.X, -MaxOffsetX, MaxOffsetX),
+            OffsetY = Math.Clamp(placed.OffsetY + deltaHeight, -30f, 30f),
+            OffsetZ = Math.Clamp(placed.OffsetZ + deltaXZ.Y, -MaxOffsetZ, MaxOffsetZ),
+            YawOffset = Math.Clamp(placed.YawOffset + deltaYaw, -180f, 180f),
+        };
 
     public static PlacedPart ResetPlacement(PlacedPart placed) => placed with
     {
