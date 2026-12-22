@@ -410,6 +410,37 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void ImportedMapDynamicStringsLocalize()
+    {
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "en";
+            Check.That(Loc.T("map.markFavourite", "Mark port as favourite") == "Mark port as favourite" &&
+                Loc.Format("map.importedSummary", "Imported map - {0} ports - {1} sea areas", 12, 7) ==
+                    "Imported map - 12 ports - 7 sea areas",
+                "English imported-map strings use canonical fallback text");
+            foreach (string lang in new[] { "de", "fr", "es" })
+            {
+                Loc.Language = lang;
+                Check.That(Loc.T("map.markFavourite", "Mark port as favourite") != "Mark port as favourite" &&
+                    Loc.T("map.operationRefused", "Operation refused.") != "Operation refused." &&
+                    Loc.T("map.shipsPerSide3", "3 ships per side") != "3 ships per side" &&
+                    Loc.Format("map.importedSummary", "Imported map - {0} ports - {1} sea areas", 12, 7).Contains("12") &&
+                    Loc.Format("map.importedTfHeader", "{0} task force - {1} ships", "A", 3).Contains("A") &&
+                    Loc.Format("map.importedOrdered", "Ordered to {0} - about {1} month{2}.", "Port", 3, "s").Contains("Port") &&
+                    Loc.Format("map.roleSet", "Task force role set to {0}.", "Sea Control").Contains("Sea Control") &&
+                    Loc.Format("map.favouriteMarked", "Marked {0} as favourite.", "p").Contains("p"),
+                    $"{lang} imported-map dynamic status and control strings are translated");
+            }
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");

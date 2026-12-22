@@ -198,7 +198,7 @@ public partial class MainShell
         _importedMovePortButton.Pressed += MoveImportedSelectionToPort;
         _importedPanel.AddChild(_importedMovePortButton);
         _importedRolePicker = new OptionButton { FitToLongestItem = false, ClipText = true };
-        for (int role = 0; role <= 5; role++) _importedRolePicker.AddItem(CampaignSimulation.RoleName(role));
+        for (int role = 0; role <= 5; role++) _importedRolePicker.AddItem(OverviewRoleName(role));
         _importedPanel.AddChild(_importedRolePicker);
         _importedRoleButton = new Button { Text = Loc.T("map.setRole", "Set task force role") };
         _importedRoleButton.Pressed += SetImportedSelectionRole;
@@ -217,11 +217,11 @@ public partial class MainShell
         _importedOpponentPicker.ItemSelected += _ => RefreshImportedBattleButton();
         _importedPanel.AddChild(_importedOpponentPicker);
         _importedCapPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = Loc.T("map.shipsPerSideTip", "Ships per side") };
-        _importedCapPicker.AddItem("3 ships per side");
+        _importedCapPicker.AddItem(Loc.T("map.shipsPerSide3", "3 ships per side"));
         _importedCapPicker.SetItemMetadata(0, 3);
-        _importedCapPicker.AddItem("6 ships per side");
+        _importedCapPicker.AddItem(Loc.T("map.shipsPerSide6", "6 ships per side"));
         _importedCapPicker.SetItemMetadata(1, 6);
-        _importedCapPicker.AddItem("All sailable ships");
+        _importedCapPicker.AddItem(Loc.T("map.allSailable", "All sailable ships"));
         _importedCapPicker.SetItemMetadata(2, 0);
         _importedPanel.AddChild(_importedCapPicker);
         _importedBattleButton = new Button { Text = Loc.T("map.launchTactical", "Launch tactical battle") };
@@ -695,6 +695,14 @@ public partial class MainShell
         return territories.ToArray();
     }
 
+    private static string ImportedPriorityName(int priority) => priority switch
+    {
+        0 => Loc.T("map.priority.low", "Low"),
+        2 => Loc.T("map.priority.high", "High"),
+        3 => Loc.T("map.priority.veryHigh", "Very High"),
+        _ => Loc.T("map.priority.medium", "Medium"),
+    };
+
     private string BlockadeText(string attackerId, string defenderId)
     {
         string attacker = _sim.Nations.Find(nation => nation.Id == attackerId)?.DisplayName ?? attackerId;
@@ -797,7 +805,8 @@ public partial class MainShell
                 lat = start.Lat + (end.Lat - start.Lat) * progress;
             }
             string nationName = nations.GetValueOrDefault(tf.Nation, tf.Nation);
-            taskForces.Add(new CampaignChart.ImportedTaskForce(tf.Id, tf.Nation, $"{nationName} TF", lon, lat,
+            taskForces.Add(new CampaignChart.ImportedTaskForce(tf.Id, tf.Nation,
+                Loc.Format("map.importedTfName", "{0} TF", nationName), lon, lat,
                 tf.Nation == playerId, tf.VesselIds.Count,
                 destination is null ? null : start.Lon, destination is null ? null : start.Lat,
                 destination?.Lon, destination?.Lat));
@@ -819,7 +828,8 @@ public partial class MainShell
         }
         var ordered = _sim.ImportedTaskForces.FirstOrDefault(f => f.Id == forceId);
         int months = ordered is null ? 0 : Math.Max(0, ordered.Path.Count - 1 - ordered.PathIndex);
-        _importedOrderNote = $"Ordered to {destinationName} · about {months} month{(months == 1 ? "" : "s")}.";
+        _importedOrderNote = Loc.Format("map.importedOrdered", "Ordered to {0} - about {1} month{2}.",
+            destinationName, months, months == 1 ? "" : "s");
         UiSfx.Click(this);
         RefreshAllViews();
     }
@@ -849,7 +859,10 @@ public partial class MainShell
             foreach (var p in places.OrderBy(p => p.Name, StringComparer.Ordinal))
             {
                 string star = p.Kind == CampaignPlaceKind.Port && portsById.TryGetValue(p.Id, out var favPort) && favPort.IsFavorite ? " *" : "";
-                _importedPlacePicker.AddItem($"{(p.Kind == CampaignPlaceKind.Port ? "[Port] " : "[Sea] ")}{p.Name}{star}");
+                string placeTag = p.Kind == CampaignPlaceKind.Port
+                    ? Loc.Format("map.importedPortTag", "[Port] {0}", p.Name)
+                    : Loc.Format("map.importedSeaTag", "[Sea] {0}", p.Name);
+                _importedPlacePicker.AddItem(placeTag + star);
                 _importedPlacePicker.SetItemMetadata(_importedPlacePicker.ItemCount - 1, p.Id);
             }
             _importedTfPicker.Clear();
@@ -861,7 +874,9 @@ public partial class MainShell
             _importedDestPicker.Clear();
             foreach (var p in places.Where(p => _sim.IsChartedImportedDestination(p.Id)).OrderBy(p => p.Name, StringComparer.Ordinal))
             {
-                _importedDestPicker.AddItem($"{(p.Kind == CampaignPlaceKind.Port ? "[Port] " : "[Sea] ")}{p.Name}");
+                _importedDestPicker.AddItem(p.Kind == CampaignPlaceKind.Port
+                    ? Loc.Format("map.importedPortTag", "[Port] {0}", p.Name)
+                    : Loc.Format("map.importedSeaTag", "[Sea] {0}", p.Name));
                 _importedDestPicker.SetItemMetadata(_importedDestPicker.ItemCount - 1, p.Id);
             }
             if (_importedDestPicker.ItemCount > 0 && _importedDestPicker.Selected < 0) _importedDestPicker.Select(0);
@@ -872,7 +887,9 @@ public partial class MainShell
                 .OrderByDescending(n => warNations.Contains(n.Id)).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
             {
                 int ready = n.Fleet.Count(CanSailImported);
-                _importedOpponentPicker.AddItem($"{n.DisplayName}{(warNations.Contains(n.Id) ? " [WAR]" : "")} · {ready}");
+                string warTag = warNations.Contains(n.Id) ? Loc.T("map.importedWarTag", " [WAR]") : "";
+                _importedOpponentPicker.AddItem(Loc.Format("map.importedOpponentItem", "{0}{1} - {2}",
+                    n.DisplayName, warTag, ready));
                 _importedOpponentPicker.SetItemMetadata(_importedOpponentPicker.ItemCount - 1, n.Id);
             }
             if (_selectedImportedTf is not null && taskForces.All(t => t.Id != _selectedImportedTf))
@@ -889,8 +906,10 @@ public partial class MainShell
 
         int portCount = places.Count(p => p.Kind == CampaignPlaceKind.Port);
         int seaCount = places.Count(p => p.Kind == CampaignPlaceKind.SeaArea);
-        _mapFleet.Text = $"Imported map · {portCount} ports · {seaCount} sea areas";
-        _mapRoute.Text = $"{taskForces.Count} task forces plotted ({taskForces.Count(t => t.IsPlayer)} yours)";
+        _mapFleet.Text = Loc.Format("map.importedSummary", "Imported map - {0} ports - {1} sea areas",
+            portCount, seaCount);
+        _mapRoute.Text = Loc.Format("map.importedPlotted", "{0} task forces plotted ({1} yours)",
+            taskForces.Count, taskForces.Count(t => t.IsPlayer));
         _mapDestination.Text = "";
         _mapDestination.Hide();
 
@@ -900,32 +919,40 @@ public partial class MainShell
         if (_selectedImportedTf is not null && _sim.ImportedTaskForces.FirstOrDefault(t => t.Id == _selectedImportedTf) is { } selectedTf)
         {
             string nationName = _sim.Nations.Find(n => n.Id == selectedTf.Nation)?.DisplayName ?? selectedTf.Nation;
-            lines.Add($"{nationName} task force · {selectedTf.VesselIds.Count} ships");
-            if (!string.IsNullOrEmpty(selectedTf.OriginPort)) lines.Add($"Port: {PlaceName(selectedTf.OriginPort)}");
-            else if (!string.IsNullOrEmpty(selectedTf.Origin)) lines.Add($"Origin: {PlaceName(selectedTf.Origin)}");
-            if (!string.IsNullOrEmpty(selectedTf.Destination)) lines.Add($"Destination: {PlaceName(selectedTf.Destination)}");
+            lines.Add(Loc.Format("map.importedTfHeader", "{0} task force - {1} ships",
+                nationName, selectedTf.VesselIds.Count));
+            if (!string.IsNullOrEmpty(selectedTf.OriginPort))
+                lines.Add(Loc.Format("map.importedPort", "Port: {0}", PlaceName(selectedTf.OriginPort)));
+            else if (!string.IsNullOrEmpty(selectedTf.Origin))
+                lines.Add(Loc.Format("map.importedOrigin", "Origin: {0}", PlaceName(selectedTf.Origin)));
+            if (!string.IsNullOrEmpty(selectedTf.Destination))
+                lines.Add(Loc.Format("map.importedDestination", "Destination: {0}", PlaceName(selectedTf.Destination)));
             if (selectedTf.Path.Count > 1 && selectedTf.PathIndex >= 0 && selectedTf.PathIndex < selectedTf.Path.Count - 1)
             {
                 int months = selectedTf.Path.Count - 1 - selectedTf.PathIndex;
-                lines.Add($"Under way · about {months} month{(months == 1 ? "" : "s")} to go");
+                lines.Add(Loc.Format("map.importedUnderway", "Under way - about {0} month{1} to go",
+                    months, months == 1 ? "" : "s"));
             }
         }
         else if (_selectedPlace is not null && places.FirstOrDefault(p => p.Id == _selectedPlace) is { Id: not null } sel)
         {
             lines.Add($"{sel.Name} ({sel.Kind})");
             if (sel.OwnerId is { } oid)
-                lines.Add($"Owner: {_sim.Nations.Find(n => n.Id == oid)?.DisplayName ?? oid}");
+                lines.Add(Loc.Format("map.importedOwner", "Owner: {0}",
+                    _sim.Nations.Find(n => n.Id == oid)?.DisplayName ?? oid));
             if (portsById.TryGetValue(sel.Id, out var sp))
             {
-                lines.Add($"Vessels: {sp.VesselCount} · Subs: {sp.SubmarineCount}");
-                if (sp.EffectiveCapacity is { } cap) lines.Add($"Capacity: {cap:N0}");
+                lines.Add(Loc.Format("map.importedVessels", "Vessels: {0} - Subs: {1}",
+                    sp.VesselCount, sp.SubmarineCount));
+                if (sp.EffectiveCapacity is { } cap)
+                    lines.Add(Loc.Format("map.importedCapacity", "Capacity: {0}", $"{cap:N0}"));
             }
             else if (areasById.TryGetValue(sel.Id, out var sa))
             {
-                lines.Add($"Provinces: {sa.ProvinceIds.Count}");
+                lines.Add(Loc.Format("map.importedProvinces", "Provinces: {0}", sa.ProvinceIds.Count));
             }
         }
-        if (taskForces.Count == 0) lines.Add("No task forces at sea in this save.");
+        if (taskForces.Count == 0) lines.Add(Loc.T("map.noImportedTf", "No task forces at sea in this save."));
         // Region forces and VP flags for the selected place (or the selected force's destination).
         string? regionPlace = _selectedPlace;
         if (regionPlace is null && _selectedImportedTf is not null &&
@@ -934,7 +961,8 @@ public partial class MainShell
         if (regionPlace is not null && names.ContainsKey(regionPlace))
         {
             var region = _sim.ImportedRegion(regionPlace);
-            lines.Add($"Region: {region.Ports} ports, {region.Provinces} provinces");
+            lines.Add(Loc.Format("map.importedRegion", "Region: {0} ports, {1} provinces",
+                region.Ports, region.Provinces));
             foreach (string flag in region.Flags) lines.Add(flag);
         }
         if (!string.IsNullOrEmpty(_importedOrderNote)) lines.Add(_importedOrderNote);
@@ -1024,12 +1052,14 @@ public partial class MainShell
         }
         var selectedPort = _selectedPlace is not null && portsById.TryGetValue(_selectedPlace, out var p) ? p : null;
         _importedFavButton.Visible = selectedPort is not null;
-        _importedFavButton.Text = selectedPort is { IsFavorite: true } ? "Remove port favourite" : "Mark port as favourite";
+        _importedFavButton.Text = selectedPort is { IsFavorite: true }
+            ? Loc.T("map.removeFavourite", "Remove port favourite")
+            : Loc.T("map.markFavourite", "Mark port as favourite");
     }
 
     private void ApplyImportedFleetEdit(bool ok, string? problem, string successNote)
     {
-        _importedOrderNote = ok ? successNote : problem ?? "Operation refused.";
+        _importedOrderNote = ok ? successNote : problem ?? Loc.T("map.operationRefused", "Operation refused.");
         RefreshAllViews();
     }
 
@@ -1039,7 +1069,7 @@ public partial class MainShell
         bool ok = _sim.TrySplitImportedTaskForce(forceId, CheckedImportedShipIds(), out string? newId, out string? problem);
         if (ok) _selectedImportedTf = newId;
         _importedShipSignature = "";
-        ApplyImportedFleetEdit(ok, problem, $"Split into {newId}.");
+        ApplyImportedFleetEdit(ok, problem, Loc.Format("map.splitInto", "Split into {0}.", newId ?? ""));
     }
 
     private void MoveImportedSelectionToTaskForce()
@@ -1048,7 +1078,7 @@ public partial class MainShell
         string targetId = _importedTargetPicker.GetItemMetadata(_importedTargetPicker.Selected).AsString();
         bool ok = _sim.TryMoveImportedShips(forceId, targetId, CheckedImportedShipIds(), out string? problem);
         _importedShipSignature = "";
-        ApplyImportedFleetEdit(ok, problem, $"Moved ships to {targetId}.");
+        ApplyImportedFleetEdit(ok, problem, Loc.Format("map.movedShipsTf", "Moved ships to {0}.", targetId));
     }
 
     private void MoveImportedSelectionToPort()
@@ -1057,7 +1087,7 @@ public partial class MainShell
         string portId = _importedPortPicker.GetItemMetadata(_importedPortPicker.Selected).AsString();
         bool ok = _sim.TryMoveImportedShipsToPort(forceId, portId, CheckedImportedShipIds(), out string? problem);
         _importedShipSignature = "";
-        ApplyImportedFleetEdit(ok, problem, $"Moved ships to port {portId}.");
+        ApplyImportedFleetEdit(ok, problem, Loc.Format("map.movedShipsPort", "Moved ships to port {0}.", portId));
     }
 
     private void SetImportedSelectionRole()
@@ -1065,7 +1095,8 @@ public partial class MainShell
         if (_selectedImportedTf is not { } forceId) return;
         int role = _importedRolePicker.Selected;
         bool ok = _sim.TrySetImportedTaskForceRole(forceId, role, out string? problem);
-        ApplyImportedFleetEdit(ok, problem, $"Task force role set to {CampaignSimulation.RoleName(role)}.");
+        ApplyImportedFleetEdit(ok, problem, Loc.Format("map.roleSet", "Task force role set to {0}.",
+            OverviewRoleName(role)));
     }
 
     private void SetImportedSelectionPriority()
@@ -1073,7 +1104,8 @@ public partial class MainShell
         if (_selectedImportedTf is not { } forceId) return;
         int priority = _importedPriorityPicker.Selected;
         bool ok = _sim.TrySetImportedTaskForceRepairPriority(forceId, priority, out string? problem);
-        ApplyImportedFleetEdit(ok, problem, $"Task force repair priority set to {CampaignSimulation.RepairPriorityName(priority)}.");
+        ApplyImportedFleetEdit(ok, problem, Loc.Format("map.repairPrioritySet",
+            "Task force repair priority set to {0}.", ImportedPriorityName(priority)));
     }
 
     private void ToggleImportedPortFavorite()
@@ -1083,7 +1115,9 @@ public partial class MainShell
         if (port is null) return;
         bool favorite = !port.IsFavorite;
         bool ok = _sim.SetImportedPortFavorite(placeId, favorite, out string? problem);
-        ApplyImportedFleetEdit(ok, problem, favorite ? $"Marked {placeId} as favourite." : $"Removed {placeId} from favourites.");
+        ApplyImportedFleetEdit(ok, problem, favorite
+            ? Loc.Format("map.favouriteMarked", "Marked {0} as favourite.", placeId)
+            : Loc.Format("map.favouriteRemoved", "Removed {0} from favourites.", placeId));
     }
 
     private void RefreshImportedBattleButton()
