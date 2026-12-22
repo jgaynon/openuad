@@ -38,6 +38,7 @@ internal static class P1Tests
         yield return ("Local saved designs persist, obsolete designs block orders and save round-trips", DesignPersistenceAndObsolete);
         yield return ("AI admiral names, personality fleet strategy and legacy save conversion work and persist", AiAdmiralsStrategyAndSaveMigration);
         yield return ("AI task forces deploy on the map and AI design libraries record/save plans", AiTaskForceDeploymentAndDesignLibrary);
+        yield return ("Medium/minor squadrons deploy with allies and AI uses multi-front task forces and withdrawals", MinorTaskForcesAndMultiFrontAi);
     }
 
     private static void Assert(bool cond, string msg)
@@ -751,6 +752,70 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MinorTaskForcesAndMultiFrontAi()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 654);
+        sim.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        sim.BattleTypes = Array.Empty<CampaignBattleType>();
+        sim.AssignPersonalities(data);
+        sim.GenerateStartingFleets(data, catalog, skipHuman: false, maxShipsPerNation: 12);
+        sim.ConfigureAiShipbuilding(data, catalog, maxShipsPerNation: 12, maxConcurrentBuilds: 2);
+        var places = new List<CampaignPlace>();
+        var stations = new List<FleetStation>();
+        int index = 0;
+        foreach (var nation in sim.Nations)
+        {
+            string home = $"home-{nation.Id}";
+            string patrol = nation.Id == "britain" ? "sea2" : nation.Id == "france" ? "sea3" : "sea1";
+            places.Add(new CampaignPlace(home, $"{nation.DisplayName} port", CampaignPlaceKind.Port, index++ * 3, 50, nation.Id));
+            stations.Add(new FleetStation(nation.Id, $"{nation.DisplayName} port")
+            {
+                HomePortId = home, PatrolAreaId = patrol, LocationId = home,
+            });
+        }
+        places.Add(new CampaignPlace("sea1", "Sea one", CampaignPlaceKind.SeaArea, 20, 55));
+        places.Add(new CampaignPlace("sea2", "Sea two", CampaignPlaceKind.SeaArea, 35, 58));
+        places.Add(new CampaignPlace("sea3", "Sea three", CampaignPlaceKind.SeaArea, 50, 61));
+        var passages = sim.Nations.Select(n => new SeaPassage($"home-{n.Id}", "sea1", 1))
+            .Concat(new[] { new SeaPassage("sea1", "sea2", 1), new SeaPassage("sea2", "sea3", 1) }).ToArray();
+        sim.ConfigureFleetTheatre(new CampaignMap(places, passages), stations);
+        foreach (var relation in sim.Relations)
+        {
+            if ((relation.NationA == "germany" && relation.NationB is "britain" or "france") ||
+                (relation.NationB == "germany" && relation.NationA is "britain" or "france"))
+            {
+                relation.AtWar = true; relation.Tension = -100f;
+            }
+        }
+        // A minor ally with ships joins the map and follows its major's war direction.
+        sim.MinorNations.Add(new MinorNation("m", "Minorland", 5000, true) { ProvinceCount = 2, Ships = 3 });
+        sim.MinorAlliances.Add(new MinorAllianceState("germany", "m", 0, 500));
+        sim.NextTurn();
+        sim.NextTurn();
+        var germanDetachments = sim.TaskForces.Where(t => t.NationId == "germany" && !t.IsMain && t.ShipNames.Count > 0).ToList();
+        Assert(germanDetachments.Count >= 2, $"AI forms detachments for multiple fronts: {germanDetachments.Count}");
+        Assert(germanDetachments.Select(t => t.PatrolAreaId).Distinct(StringComparer.Ordinal).Count() >= 2,
+            "AI detachments target separate enemy fronts");
+        Assert(germanDetachments.Any(t => t.PatrolAreaId is "sea2" or "sea3") && germanDetachments.Any(t => t.RoleIndex != 0),
+            "AI fronts include the player/other enemy sea area with a war role");
+        Assert(sim.TaskForces.Any(t => t.NationId == "m" && t.ShipNames.Count == 3),
+            "minor nation gets a map squadron sized from its ships");
+        Assert(sim.MinorAlliedInvasionTonnage("germany") > 0f, "minor ally squadron adds invasion landing tonnage");
+        var minorForce = sim.TaskForces.First(t => t.NationId == "m");
+        Assert(minorForce.PatrolAreaId == "sea2" || minorForce.Route.Count > 0 || minorForce.LocationId == "sea2",
+            "allied minor squadron deploys toward its major's enemy sea area");
+
+        // Peace withdraws AI detachments toward home and removes the war role.
+        foreach (var relation in sim.Relations)
+            if (relation.NationA == "germany" || relation.NationB == "germany") relation.AtWar = false;
+        sim.NextTurn();
+        sim.NextTurn();
+        Assert(germanDetachments.All(f => f.LocationId == f.HomePortId || f.Route.Count == 0 || f.Route[^1] == f.HomePortId),
+            "AI detachment withdraws home on peace");
     }
 
     private static void AiTaskForceDeploymentAndDesignLibrary()

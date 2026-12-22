@@ -69,6 +69,7 @@ public sealed partial class CampaignSimulation
             foreach (var tf in TaskForces.Where(t => t.NationId == nation.Id))
                 tf.ShipNames.RemoveAll(name => !live.Contains(name));
         }
+        EnsureMinorTaskForces();
     }
 
     private void ApplyStationRoute(TaskForceState taskForce, FleetStation station)

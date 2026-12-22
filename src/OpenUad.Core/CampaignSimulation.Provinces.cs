@@ -53,9 +53,10 @@ public sealed partial class CampaignSimulation
     /// <summary>The tonnage a nation has at sea for invasion: its whole fleet when no theatre exists, otherwise only when at sea.</summary>
     private float InvasionTonnage(NationState nation)
     {
+        float alliedMinor = MinorAlliedInvasionTonnage(nation.Id);
         if (FleetTheatre is { } theatre && theatre.StationFor(nation.Id) is { Position: FleetPosition.HomePort } or { Position: FleetPosition.InTransit })
-            return 0f;
-        return DeployableTonnage(nation);
+            return alliedMinor;
+        return DeployableTonnage(nation) + alliedMinor;
     }
 
     /// <summary>Starts a naval invasion of an enemy coastal province.</summary>
