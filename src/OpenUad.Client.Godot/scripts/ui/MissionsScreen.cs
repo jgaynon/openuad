@@ -207,11 +207,25 @@ public partial class MissionsScreen : Control
         if (mission.EasySpeedKnots > 0) limitParts.Add($"speed <= {mission.EasySpeedKnots:0.#} kn");
         if (mission.EasyMoney > 0) limitParts.Add($"+${mission.EasyMoney:N0} shipbuilding");
         string easyLimits = limitParts.Count > 0 ? $"Easy/Normal limits: {string.Join(", ", limitParts)}\n" : "";
+        var hardParts = new List<string>();
+        if (mission.HardCaliberInches > 0) hardParts.Add($"calibre <= {mission.HardCaliberInches:0.#} in");
+        if (mission.HardArmorMm > 0) hardParts.Add($"belt armour <= {mission.HardArmorMm:0.#} mm");
+        if (mission.HardSpeedKnots > 0) hardParts.Add($"speed <= {mission.HardSpeedKnots:0.#} kn");
+        if (mission.HardMoney > 0) hardParts.Add($"+${mission.HardMoney:N0} shipbuilding");
+        if (mission.LegendaryCaliberInches > 0) hardParts.Add($"Legendary calibre <= {mission.LegendaryCaliberInches:0.#} in");
+        if (mission.LegendaryArmorMm > 0) hardParts.Add($"Legendary belt armour <= {mission.LegendaryArmorMm:0.#} mm");
+        if (mission.LegendarySpeedKnots > 0) hardParts.Add($"Legendary speed <= {mission.LegendarySpeedKnots:0.#} kn");
+        if (mission.LegendaryMoney > 0) hardParts.Add($"Legendary +${mission.LegendaryMoney:N0}");
+        string hardLimits = hardParts.Count > 0 ? $"Hard/Legendary limits: {string.Join(", ", hardParts)}\n" : "";
+        string? playerFlag = MissionBuilder.PlayerFlagFor(mission);
+        string? enemyFlag = MissionBuilder.EnemyFlagFor(mission);
+        string flags = playerFlag is not null || enemyFlag is not null
+            ? $"Flags: player {(playerFlag ?? "default")}, enemy {(enemyFlag ?? "default")}\n" : "";
         _detailBody.Text = $"Goal: {goal}{desc}\n" +
             $"Hulls: {(mission.AllowedHulls.Length > 0 ? mission.AllowedHulls : "any")} (player year {mission.PlayerYear})\n" +
             $"Enemy: {(string.IsNullOrWhiteSpace(mission.EnemyHulls) ? "none" : mission.EnemyHulls)} (year {mission.EnemyYear})\n" +
             $"Money limit: {(mission.MoneyLimit > 0 ? $"${mission.MoneyLimit:N0}" : "none")}, ship limit: {(mission.ShipLimit > 0 ? mission.ShipLimit : "none")}\n" +
-            $"{easyLimits}" +
+            $"{easyLimits}{hardLimits}{flags}" +
             $"Distance {mission.Distance:N0} m, spread {mission.Spread:N0} m, time limit {mission.TimeLimitMinutes:N0} min\n" +
             $"Custom rules: {(string.IsNullOrWhiteSpace(mission.CustomParams) ? "none" : mission.CustomParams)}";
         string choices = mission.Choices.Count == 0 ? "" :

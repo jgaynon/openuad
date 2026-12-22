@@ -152,15 +152,23 @@ public class P1ClientTests : TestClass
     public void MissionsScreenCyclesDifficultyAndShowsEasyLimits()
     {
         var mission = new MissionSpec("m1", "Limited Mission", true, true, "Sink the enemy", "", 30f, 1000f, "sink",
-            "hull_a", 1, "", 1900, "hull_b", 1900, 4000f, 500f, "", Array.Empty<string>())
+            "hull_a", 1, "", 1900, "hull_b", 1900, 4000f, 500f,
+            "flag_player(confederacy), flag_enemy(union)", Array.Empty<string>())
         {
             EasyCaliberInches = 10f, EasyArmorMm = 100f, EasySpeedKnots = 15f, EasyMoney = 1000000f,
+            HardCaliberInches = 8f, HardArmorMm = 80f, HardSpeedKnots = 12f, HardMoney = 250f,
+            LegendaryCaliberInches = 6f, LegendaryArmorMm = 60f, LegendarySpeedKnots = 10f,
         };
         var screen = new MissionsScreen(new[] { mission }, Array.Empty<string>(), 3);
         Check.That(screen.SelectedDifficulty == CampaignDifficulty.Normal, "missions default to Normal difficulty");
         Check.That(Descendants(screen).OfType<Label>().Any(l => l.Text.Contains("Easy/Normal limits") &&
             l.Text.Contains("calibre <= 10 in") && l.Text.Contains("+$1,000,000 shipbuilding")),
             "mission detail shows easy/normal limits and money bonus");
+        Check.That(Descendants(screen).OfType<Label>().Any(l => l.Text.Contains("Hard/Legendary limits") &&
+            l.Text.Contains("calibre <= 8 in") && l.Text.Contains("Legendary calibre <= 6 in")),
+            "mission detail shows Hard/Legendary limits");
+        Check.That(Descendants(screen).OfType<Label>().Any(l => l.Text.Contains("Flags: player confederacy, enemy union")),
+            "mission detail shows parsed player/enemy flags");
         var difficulty = Buttons(screen).FirstOrDefault(b => b.Text == "Difficulty: Normal");
         Check.That(difficulty is not null, "difficulty cycle button exists");
         difficulty!.EmitSignal(BaseButton.SignalName.Pressed);

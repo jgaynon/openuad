@@ -48,6 +48,16 @@ public sealed record MissionSetup(
     public float RandomEnemyBearingDegrees { get; init; }
     /// <summary>Per-enemy-ship deployment overrides parsed from <c>range(...)</c> and <c>damage(...)</c>.</summary>
     public IReadOnlyList<MissionShipPlacement> EnemyPlacements { get; init; } = Array.Empty<MissionShipPlacement>();
+    /// <summary>Mission player flag/country token from <c>flag_player(...)</c>, when supplied.</summary>
+    public string? PlayerFlag { get; init; }
+    /// <summary>Mission enemy flag/country token from <c>flag_enemy(...)</c>, when supplied.</summary>
+    public string? EnemyFlag { get; init; }
+    /// <summary>Weather accuracy tokens named by <c>acc(...)</c>.</summary>
+    public IReadOnlyList<string> AccuracyWeather { get; init; } = Array.Empty<string>();
+    /// <summary>Summed weather accuracy percent from the resolved <c>acc(...)</c> weather rows.</summary>
+    public float AccuracyWeatherPercent { get; init; }
+    /// <summary>Summed weather detection percent from the resolved <c>acc(...)</c> weather rows.</summary>
+    public float AccuracyWeatherDetectionPercent { get; init; }
 }
 
 /// <summary>Initial range and/or structural damage override for one enemy ship in a scripted mission.</summary>
@@ -92,6 +102,8 @@ public static class MissionBuilder
         bool enemyHolds = false, playerHolds = false, noRetreat = false, runsAway = false;
         bool randomPosition = false, movesAside = false;
         string? weather = null, daytime = null, dontShoot = null, dontShootGuns = null, dontShootTorpedoes = null;
+        string? playerFlag = null, enemyFlag = null;
+        var accuracyWeather = new List<string>();
         var rangeRules = new List<(float Range, List<string> Tokens)>();
         var damageRules = new List<(float Percent, List<string> Tokens)>();
         foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
@@ -113,6 +125,12 @@ public static class MissionBuilder
                 case "dont_shoot" when arg.Length > 0: dontShoot = arg.ToLowerInvariant(); break;
                 case "dont_shoot_guns" when arg.Length > 0: dontShootGuns = arg.ToLowerInvariant(); break;
                 case "dont_shoot_torpedoes" when arg.Length > 0: dontShootTorpedoes = arg.ToLowerInvariant(); break;
+                case "flag_player" when arg.Length > 0: playerFlag = arg.ToLowerInvariant(); break;
+                case "flag_enemy" when arg.Length > 0: enemyFlag = arg.ToLowerInvariant(); break;
+                case "acc" when arg.Length > 0:
+                    foreach (string token in arg.Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        if (!accuracyWeather.Contains(token, StringComparer.OrdinalIgnoreCase)) accuracyWeather.Add(token);
+                    break;
                 case "range":
                 {
                     string[] parts = arg.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -174,29 +192,27 @@ public static class MissionBuilder
         }
         var enemy = BuildSide(data, catalog, mission.EnemyHullEntries, enemyNation, enemyYear, 1, "Enemy", 0, random, addDefault: false);
         if (enemy.Count == 0) { problem = "The mission has no stageable enemy ships."; return null; }
-        // Easy/Normal difficulty enemy limits from missions.csv (easyCaliber/easyArmor/easySpeed).
-        if (UsesEasyLimits(difficulty))
-        {
-            float caliberLimit = mission.EasyCaliberInches > 0f ? mission.EasyCaliberInches : 0f;
-            float armorLimitInches = mission.EasyArmorMm > 0f ? mission.EasyArmorMm / 25.4f : 0f;
-            float speedLimit = mission.EasySpeedKnots > 0f ? mission.EasySpeedKnots : 0f;
-            if (caliberLimit > 0f)
-                enemy = enemy.Select(s => s with
+        // Difficulty enemy limits from missions.csv (Easy/Normal easy* columns; optional hard*/legendary* columns).
+        var limits = DifficultyLimits(mission, difficulty);
+        float caliberLimit = limits.Caliber > 0f ? limits.Caliber : 0f;
+        float armorLimitInches = limits.ArmorMm > 0f ? limits.ArmorMm / 25.4f : 0f;
+        float speedLimit = limits.Speed > 0f ? limits.Speed : 0f;
+        if (caliberLimit > 0f)
+            enemy = enemy.Select(s => s with
+            {
+                Spec = s.Spec with
                 {
-                    Spec = s.Spec with
-                    {
-                        Guns = s.Spec.Guns.Select(g => g.Gun.CaliberInch > caliberLimit
-                            ? g with { Gun = g.Gun with { CaliberInch = caliberLimit } } : g).ToArray(),
-                    },
-                }).ToList();
-            if (armorLimitInches > 0f)
-                enemy = enemy.Select(s => s with
-                {
-                    Spec = s.Spec with { Armor = ScaleArmor(s.Spec, MathF.Min(s.Spec.Armor.BeltInches, armorLimitInches)) },
-                }).ToList();
-            if (speedLimit > 0f)
-                enemy = enemy.Select(s => s with { Spec = s.Spec with { MaxSpeedKnots = MathF.Min(s.Spec.MaxSpeedKnots, speedLimit) } }).ToList();
-        }
+                    Guns = s.Spec.Guns.Select(g => g.Gun.CaliberInch > caliberLimit
+                        ? g with { Gun = g.Gun with { CaliberInch = caliberLimit } } : g).ToArray(),
+                },
+            }).ToList();
+        if (armorLimitInches > 0f)
+            enemy = enemy.Select(s => s with
+            {
+                Spec = s.Spec with { Armor = ScaleArmor(s.Spec, MathF.Min(s.Spec.Armor.BeltInches, armorLimitInches)) },
+            }).ToList();
+        if (speedLimit > 0f)
+            enemy = enemy.Select(s => s with { Spec = s.Spec with { MaxSpeedKnots = MathF.Min(s.Spec.MaxSpeedKnots, speedLimit) } }).ToList();
         // Apply the custom enemy armor and speed overrides.
         float? armorMm = null, speed = null;
         foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
@@ -241,6 +257,20 @@ public static class MissionBuilder
         float randomBearing = 0f;
         if (randomPosition)
             randomBearing = new BattleRandom(AiPersonality.Mix($"missionpos/{mission.Id}/{seed}", unchecked((int)seed))).Range(0f, 360f);
+        float accuracyWeatherPercent = 0f, accuracyWeatherDetection = 0f;
+        if (accuracyWeather.Count > 0)
+        {
+            var weatherOptions = BattleConditionOptions.FromGameData(data).In(BattleConditionOptions.Weather);
+            foreach (string token in accuracyWeather)
+            {
+                var option = weatherOptions.FirstOrDefault(o =>
+                    string.Equals(o.SubName, token, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(o.Id, token, StringComparison.OrdinalIgnoreCase));
+                if (option is null) continue;
+                accuracyWeatherPercent += option.AccuracyPercent;
+                accuracyWeatherDetection += option.DetectionPercent;
+            }
+        }
         var objectives = MissionObjectives(mission.VictoryCondition);
         float distance = mission.Distance > 0f ? mission.Distance : 4000f;
         return new MissionSetup(mission, player, enemy, distance, playerNation, enemyNation,
@@ -251,6 +281,8 @@ public static class MissionBuilder
             DontShoot = dontShoot, DontShootGuns = dontShootGuns, DontShootTorpedoes = dontShootTorpedoes,
             RandomEnemyPosition = randomPosition, EnemyMovesAside = movesAside, RandomEnemyBearingDegrees = randomBearing,
             EnemyPlacements = placementMap.Values.OrderBy(p => p.EnemyIndex).ToArray(),
+            PlayerFlag = playerFlag, EnemyFlag = enemyFlag, AccuracyWeather = accuracyWeather.ToArray(),
+            AccuracyWeatherPercent = accuracyWeatherPercent, AccuracyWeatherDetectionPercent = accuracyWeatherDetection,
         };
     }
 
@@ -258,12 +290,54 @@ public static class MissionBuilder
     public static bool UsesEasyLimits(CampaignDifficulty difficulty) =>
         difficulty is CampaignDifficulty.Easy or CampaignDifficulty.Normal;
 
-    /// <summary>The shipbuilding money limit after the Easy/Normal <c>+money</c> bonus; 0 keeps "no limit".</summary>
+    /// <summary>Enemy caliber, armor, speed and shipbuilding-money modifiers for the chosen difficulty.</summary>
+    public static (float Caliber, float ArmorMm, float Speed, float Money) DifficultyLimits(
+        MissionSpec mission, CampaignDifficulty difficulty)
+    {
+        if (UsesEasyLimits(difficulty))
+            return (mission.EasyCaliberInches, mission.EasyArmorMm, mission.EasySpeedKnots, mission.EasyMoney);
+        if (difficulty == CampaignDifficulty.Hard)
+            return (mission.HardCaliberInches, mission.HardArmorMm, mission.HardSpeedKnots, mission.HardMoney);
+        float caliber = mission.LegendaryCaliberInches > 0f ? mission.LegendaryCaliberInches : mission.HardCaliberInches;
+        float armor = mission.LegendaryArmorMm > 0f ? mission.LegendaryArmorMm : mission.HardArmorMm;
+        float speed = mission.LegendarySpeedKnots > 0f ? mission.LegendarySpeedKnots : mission.HardSpeedKnots;
+        float money = mission.LegendaryMoney > 0f ? mission.LegendaryMoney : mission.HardMoney;
+        return (caliber, armor, speed, money);
+    }
+
+    /// <summary>The shipbuilding money limit after the chosen difficulty's money bonus; 0 keeps "no limit".</summary>
     public static float EffectiveMoneyLimit(MissionSpec mission, CampaignDifficulty difficulty = CampaignDifficulty.Normal)
     {
         if (!(mission.MoneyLimit > 0f)) return 0f;
-        float bonus = UsesEasyLimits(difficulty) && mission.EasyMoney > 0f ? mission.EasyMoney : 0f;
-        return mission.MoneyLimit + bonus;
+        float bonus = DifficultyLimits(mission, difficulty).Money;
+        return mission.MoneyLimit + (bonus > 0f ? bonus : 0f);
+    }
+
+    /// <summary>
+    /// Builds tactical conditions for a mission, combining the required daytime/weather rows with any summed
+    /// <c>acc(...)</c> accuracy weather rows.
+    /// </summary>
+    public static BattleConditions? Conditions(MissionSetup setup, LoadedGameData? data)
+    {
+        BattleConditions? conditions = null;
+        if (data is not null)
+        {
+            var options = BattleConditionOptions.FromGameData(data);
+            var daytime = setup.RequiredDaytime is { Length: > 0 } day ? options.Find(BattleConditionOptions.Daytime, day) : null;
+            var weather = setup.RequiredWeather is { Length: > 0 } w ? options.Find(BattleConditionOptions.Weather, w) : null;
+            if (daytime is not null || weather is not null)
+                conditions = BattleConditionOptions.Conditions(daytime, weather, null, null);
+        }
+        if (setup.AccuracyWeatherPercent != 0f || setup.AccuracyWeatherDetectionPercent != 0f)
+        {
+            var baseConditions = conditions ?? new BattleConditions();
+            conditions = baseConditions with
+            {
+                WeatherPercent = baseConditions.WeatherPercent + setup.AccuracyWeatherPercent,
+                DetectionPercent = baseConditions.DetectionPercent + setup.AccuracyWeatherDetectionPercent,
+            };
+        }
+        return conditions;
     }
 
     /// <summary>
@@ -541,13 +615,22 @@ public static class MissionBuilder
     /// <summary>The enemy nation from the mission's custom params (<c>country_enemy</c>), or germany.</summary>
     public static string EnemyNationFor(MissionSpec mission) => MissionCountry(mission, "country_enemy", "germany");
 
-    private static string MissionCountry(MissionSpec mission, string call, string fallback)
+    private static string MissionCountry(MissionSpec mission, string call, string fallback) =>
+        MissionParam(mission, call) ?? fallback;
+
+    private static string? MissionParam(MissionSpec mission, string call)
     {
         foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
             if (match.Groups[1].Value.Equals(call, StringComparison.OrdinalIgnoreCase) && match.Groups[2].Value.Trim().Length > 0)
                 return match.Groups[2].Value.Trim().ToLowerInvariant();
-        return fallback;
+        return null;
     }
+
+    /// <summary>The mission player flag token from <c>flag_player(...)</c>, or null when absent.</summary>
+    public static string? PlayerFlagFor(MissionSpec mission) => MissionParam(mission, "flag_player");
+
+    /// <summary>The mission enemy flag token from <c>flag_enemy(...)</c>, or null when absent.</summary>
+    public static string? EnemyFlagFor(MissionSpec mission) => MissionParam(mission, "flag_enemy");
 
     /// <summary>Builds the mission's default (auto) player ship selection, enforcing hull availability, count and money limits.</summary>
     public static IReadOnlyList<MissionShipChoice> AutoPlayerChoices(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,

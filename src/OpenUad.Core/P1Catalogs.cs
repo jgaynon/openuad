@@ -119,6 +119,14 @@ public static class P1Catalogs
                 EasyArmorMm = Float(r.GetValueOrDefault("easyArmor", ""), -1f),
                 EasySpeedKnots = Float(r.GetValueOrDefault("easySpeed", ""), -1f),
                 EasyMoney = Float(r.GetValueOrDefault("easyMoney", ""), 0f),
+                HardCaliberInches = Float(r.GetValueOrDefault("hardCaliber", ""), -1f),
+                HardArmorMm = Float(r.GetValueOrDefault("hardArmor", ""), -1f),
+                HardSpeedKnots = Float(r.GetValueOrDefault("hardSpeed", ""), -1f),
+                HardMoney = Float(r.GetValueOrDefault("hardMoney", ""), 0f),
+                LegendaryCaliberInches = Float(r.GetValueOrDefault("legendaryCaliber", ""), -1f),
+                LegendaryArmorMm = Float(r.GetValueOrDefault("legendaryArmor", ""), -1f),
+                LegendarySpeedKnots = Float(r.GetValueOrDefault("legendarySpeed", ""), -1f),
+                LegendaryMoney = Float(r.GetValueOrDefault("legendaryMoney", ""), 0f),
             });
         }
         return result;

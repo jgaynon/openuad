@@ -213,6 +213,22 @@ public sealed record MissionSpec(
     public float EasySpeedKnots { get; init; } = -1f;
     /// <summary>Extra shipbuilding money granted on Easy/Normal difficulty.</summary>
     public float EasyMoney { get; init; }
+    /// <summary>Optional Hard difficulty enemy caliber limit in inches; <= 0 means no extra limit.</summary>
+    public float HardCaliberInches { get; init; } = -1f;
+    /// <summary>Optional Hard difficulty enemy belt armor limit in millimetres; <= 0 means no extra limit.</summary>
+    public float HardArmorMm { get; init; } = -1f;
+    /// <summary>Optional Hard difficulty enemy speed limit in knots; <= 0 means no extra limit.</summary>
+    public float HardSpeedKnots { get; init; } = -1f;
+    /// <summary>Optional Hard difficulty shipbuilding money bonus.</summary>
+    public float HardMoney { get; init; }
+    /// <summary>Optional Legendary difficulty enemy caliber limit in inches; falls back to Hard when absent.</summary>
+    public float LegendaryCaliberInches { get; init; } = -1f;
+    /// <summary>Optional Legendary difficulty enemy belt armor limit in millimetres; falls back to Hard when absent.</summary>
+    public float LegendaryArmorMm { get; init; } = -1f;
+    /// <summary>Optional Legendary difficulty enemy speed limit in knots; falls back to Hard when absent.</summary>
+    public float LegendarySpeedKnots { get; init; } = -1f;
+    /// <summary>Optional Legendary difficulty shipbuilding money bonus; falls back to Hard when absent.</summary>
+    public float LegendaryMoney { get; init; }
     /// <summary>Enemy ships as (hull token or name, amount, size ratio).</summary>
     public IReadOnlyList<MissionHullEntry> EnemyHullEntries { get; init; } = Array.Empty<MissionHullEntry>();
     public IReadOnlyList<MissionHullEntry> PlayerHullEntries { get; init; } = Array.Empty<MissionHullEntry>();

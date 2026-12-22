@@ -107,15 +107,8 @@ public partial class MainShell
         }
     }
 
-    private BattleConditions? MissionConditions(MissionSetup setup)
-    {
-        if (_gameData is null) return null;
-        var options = BattleConditionOptions.FromGameData(_gameData);
-        var daytime = setup.RequiredDaytime is { Length: > 0 } day ? options.Find(BattleConditionOptions.Daytime, day) : null;
-        var weather = setup.RequiredWeather is { Length: > 0 } w ? options.Find(BattleConditionOptions.Weather, w) : null;
-        if (daytime is null && weather is null) return null;
-        return BattleConditionOptions.Conditions(daytime, weather, null, null);
-    }
+    private BattleConditions? MissionConditions(MissionSetup setup) =>
+        MissionBuilder.Conditions(setup, _gameData);
 
     private static void ConfigureMissionBattle(FleetEngagement engagement, MissionSetup setup)
     {

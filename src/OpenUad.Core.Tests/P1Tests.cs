@@ -47,6 +47,7 @@ internal static class P1Tests
         yield return ("Mission range, damage, move_aside, random_pos and difficulty limits apply", MissionRangeDamageMoveAsideRandomPosAndDifficultyLimits);
         yield return ("Medium/minor nations own real provinces, run independent diplomacy and fight task-force battles", MinorProvincesDiplomacyAndTaskForceCombat);
         yield return ("AI needed-tonnage planning sizes detachments per front and adapts to enemy strength", AiNeededTonnageFrontPlanning);
+        yield return ("Mission acc weather, flags and Hard/Legendary limits parse and apply", MissionAccFlagsAndHigherDifficultyLimits);
     }
 
     private static void Assert(bool cond, string msg)
@@ -763,6 +764,77 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MissionAccFlagsAndHigherDifficultyLimits()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var weather = BattleConditionOptions.FromGameData(data).In(BattleConditionOptions.Weather)
+            .GroupBy(w => w.SubName, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Take(2).ToList();
+        Assert(weather.Count >= 2, "accuracy table provides weather rows");
+        string accArg = string.Join(";", weather.Select(w => w.SubName));
+        float expectedAccuracy = weather.Sum(w => w.AccuracyPercent);
+        float expectedDetection = weather.Sum(w => w.DetectionPercent);
+        var mission = new MissionSpec("acc_flags", "Acc and flags", true, true, "Sink the enemy", "", 60f, 0f, "sink", "b_2",
+            1, "", 1900, "b_2", 1900, 4000f, 500f,
+            $"country_player(britain), country_enemy(germany), flag_player(confederacy), flag_enemy(union), acc({accArg})",
+            Array.Empty<string>())
+        {
+            PlayerHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            EnemyHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+        };
+        var setup = MissionBuilder.Build(data, catalog, mission, seed: 99UL);
+        Assert(setup is not null && setup.PlayerFlag == "confederacy" && setup.EnemyFlag == "union" &&
+            MissionBuilder.PlayerFlagFor(mission) == "confederacy" && MissionBuilder.EnemyFlagFor(mission) == "union",
+            "flag_player and flag_enemy parse into the mission setup and helpers");
+        Assert(setup!.AccuracyWeather.Count == weather.Count &&
+            MathF.Abs(setup.AccuracyWeatherPercent - expectedAccuracy) < 0.01f &&
+            MathF.Abs(setup.AccuracyWeatherDetectionPercent - expectedDetection) < 0.01f,
+            "acc(...) weather tokens resolve to summed accuracy and detection modifiers");
+        var conditions = MissionBuilder.Conditions(setup, data);
+        Assert(conditions is not null && MathF.Abs(conditions.WeatherPercent - expectedAccuracy) < 0.01f &&
+            MathF.Abs(conditions.DetectionPercent - expectedDetection) < 0.01f,
+            "mission conditions include acc(...) weather modifiers");
+
+        var parsedTable = UadCsvParser.ParseVanilla("missions", Encoding.UTF8.GetBytes(
+            "@name,nameUi,enabled,playable,goal,desc,image,time,money,win,hulls,shipsLimit,allyHulls,year,enemyHulls,enemyYear,distance,spread,param,ch1,ch2,ch3,ch4,easyCaliber,easyArmor,easySpeed,easyMoney,hardCaliber,hardArmor,hardSpeed,hardMoney,legendaryCaliber,legendaryArmor,legendarySpeed,legendaryMoney\n" +
+            "hard_row,Hard Row,,1,Goal,Desc,,60,1000,sink,b_2,1,,1900,b_2,1900,4000,500,param,,,,,10,100,15,1000,8,80,12,25,6,60,10,50\n"),
+            "missions");
+        var parsedData = new LoadedGameData(new Dictionary<string, CsvTable> { ["missions"] = parsedTable },
+            new ParamStore(new Dictionary<string, string>()), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+        var parsed = P1Catalogs.Missions(parsedData).Single();
+        Assert(MathF.Abs(parsed.HardCaliberInches - 8f) < 0.01f && MathF.Abs(parsed.HardArmorMm - 80f) < 0.01f &&
+            MathF.Abs(parsed.HardSpeedKnots - 12f) < 0.01f && MathF.Abs(parsed.HardMoney - 25f) < 0.01f &&
+            MathF.Abs(parsed.LegendaryCaliberInches - 6f) < 0.01f && MathF.Abs(parsed.LegendaryArmorMm - 60f) < 0.01f &&
+            MathF.Abs(parsed.LegendarySpeedKnots - 10f) < 0.01f && MathF.Abs(parsed.LegendaryMoney - 50f) < 0.01f,
+            "missions parser reads optional Hard and Legendary limit columns");
+
+        var limited = new MissionSpec("higher_limits", "Higher limits", true, true, "Sink the enemy", "", 60f, 0f, "sink", "b_2",
+            1, "", 1900, "b_2", 1900, 4000f, 500f, "country_player(britain), country_enemy(germany)", Array.Empty<string>())
+        {
+            PlayerHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            EnemyHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            MoneyLimit = 2_000_000f, EasyCaliberInches = 9f, EasyArmorMm = 90f, EasySpeedKnots = 14f, EasyMoney = 100f,
+            HardCaliberInches = 2f, HardArmorMm = 20f, HardSpeedKnots = 6f, HardMoney = 500f,
+            LegendaryCaliberInches = 1f, LegendaryArmorMm = 10f, LegendarySpeedKnots = 4f, LegendaryMoney = 0f,
+        };
+        Assert(MathF.Abs(MissionBuilder.EffectiveMoneyLimit(limited, CampaignDifficulty.Hard) - 2_000_500f) < 0.01f &&
+            MathF.Abs(MissionBuilder.EffectiveMoneyLimit(limited, CampaignDifficulty.Legendary) - 2_000_500f) < 0.01f,
+            "Hard and Legendary money bonuses fall back from Legendary to Hard when absent");
+        var hard = MissionBuilder.Build(data, catalog, limited, seed: 42UL, difficulty: CampaignDifficulty.Hard);
+        Assert(hard is not null && hard.EnemyFleet.All(s => s.Spec.Guns.All(g => g.Gun.CaliberInch <= 2f + 1e-4f)) &&
+            hard.EnemyFleet.All(s => s.Spec.Armor.BeltInches <= 20f / 25.4f + 0.05f) &&
+            hard.EnemyFleet.All(s => s.Spec.MaxSpeedKnots <= 6f + 1e-4f),
+            "Hard difficulty clamps enemy calibre, belt armor and speed");
+        var legendary = MissionBuilder.Build(data, catalog, limited, seed: 42UL, difficulty: CampaignDifficulty.Legendary);
+        Assert(legendary is not null && legendary.EnemyFleet.All(s => s.Spec.Guns.All(g => g.Gun.CaliberInch <= 1f + 1e-4f)) &&
+            legendary.EnemyFleet.All(s => s.Spec.Armor.BeltInches <= 10f / 25.4f + 0.05f) &&
+            legendary.EnemyFleet.All(s => s.Spec.MaxSpeedKnots <= 4f + 1e-4f),
+            "Legendary difficulty clamps enemy calibre, belt armor and speed");
+        Assert(MathF.Abs(MissionBuilder.DifficultyLimits(limited, CampaignDifficulty.Hard).Caliber - 2f) < 0.01f &&
+            MathF.Abs(MissionBuilder.DifficultyLimits(limited, CampaignDifficulty.Legendary).Caliber - 1f) < 0.01f,
+            "difficulty limit lookup returns Hard and Legendary values");
     }
 
     private static void AiNeededTonnageFrontPlanning()
