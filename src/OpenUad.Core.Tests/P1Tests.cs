@@ -42,6 +42,7 @@ internal static class P1Tests
         yield return ("Mission tech choices map real types, close thresholds are data-driven and dont_shoot flags parse", MissionTechMappingThresholdsAndCustomFlags);
         yield return ("Refit flaw repair and random convoy loss events update economy and bookkeeping", RefitFlawRepairAndRandomConvoyEvents);
         yield return ("Campaign preparation years control AI starting-fleet generation", PreparationYearsControlStartingFleets);
+        yield return ("Polygon minefield areas and tactical pre-battle mine damage work", PolygonAndTacticalMinefields);
     }
 
     private static void Assert(bool cond, string msg)
@@ -758,6 +759,47 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void PolygonAndTacticalMinefields()
+    {
+        var p = Params(("minefield_hit_spenting", "100"), ("minefield_tactical_hit_modifier", "1"),
+            ("minefield_dmg_factor_ships", "0.5"), ("minefield_tactical_damage_factor", "1"));
+        var sim = Sim(p);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        var map = new CampaignMap(new[]
+        {
+            new CampaignPlace("homeA", "A port", CampaignPlaceKind.Port, 0, 50, player.Id),
+            new CampaignPlace("homeB", "B port", CampaignPlaceKind.Port, 10, 50, rival.Id),
+            new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 5, 50),
+            new CampaignPlace("outside", "Outside sea", CampaignPlaceKind.SeaArea, 20, 50),
+        }, new[]
+        {
+            new SeaPassage("homeA", "sea", 1), new SeaPassage("homeB", "sea", 1),
+        });
+        sim.ConfigureFleetTheatre(map, new[]
+        {
+            new FleetStation(player.Id, "A port") { HomePortId = "homeA", PatrolAreaId = "sea", LocationId = "sea", Position = FleetPosition.PatrolArea },
+            new FleetStation(rival.Id, "B port") { HomePortId = "homeB", PatrolAreaId = "sea", LocationId = "sea", Position = FleetPosition.PatrolArea },
+        });
+        var polygon = new[]
+        {
+            new ChartCoordinate(4.5, 49.5), new ChartCoordinate(5.5, 49.5),
+            new ChartCoordinate(5.5, 50.5), new ChartCoordinate(4.5, 50.5),
+        };
+        var field = sim.AddMinefieldPolygon(rival.Id, "sea", polygon, 9000f);
+        Assert(field is not null && field.Polygon.Count == 4 && field.Strength > 0f, "polygon minefield is stored with its boundary");
+        Assert(sim.HostileMinefieldsAt(player, "sea").Count == 1 && sim.HostileMinefieldsAt(player, "outside").Count == 0,
+            "polygon minefield affects places inside its boundary only");
+        Assert(sim.HostileMinefieldsOnRoute(player, "homeA", "sea").Count == 1, "a route leg entering a polygon minefield is detected");
+        for (int i = 0; i < 4; i++) player.Fleet.Add(Ship($"Player {i + 1}"));
+        rival.Fleet.Add(Ship("Rival 1"));
+        var engagement = sim.BeginFleetBattle(player, rival, sim.BattleRules!, 6000f, 123UL);
+        Assert(engagement is not null && engagement.Simulation.Ships.Where(s => s.Spec.Side == 0).Any(s => s.StructureRatio < 1f),
+            "tactical battle applies pre-battle mine damage to ships entering a mined sea area");
     }
 
     private static void PreparationYearsControlStartingFleets()

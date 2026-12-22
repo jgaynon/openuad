@@ -106,6 +106,8 @@ public sealed class MinefieldState
     public bool Active { get; set; } = true;
     /// <summary>Submarines lay deep-water fields that also count as raiding zones.</summary>
     public bool SubmarineLaid { get; set; }
+    /// <summary>Optional longitude/latitude polygon boundary; when it has at least 3 points it defines the field area.</summary>
+    public List<ChartCoordinate> Polygon { get; set; } = new();
 }
 
 /// <summary>A blockade of one nation (and its allies) by another and its allies, with a countdown when it ends.</summary>

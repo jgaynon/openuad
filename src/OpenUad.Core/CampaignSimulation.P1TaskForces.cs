@@ -343,7 +343,7 @@ public sealed partial class CampaignSimulation
             if (!previousLocations.TryGetValue(taskForce.Id, out string? previous) ||
                 string.Equals(previous, taskForce.LocationId, StringComparison.Ordinal)) continue;
             if (Nation(taskForce.NationId) is not { } nation) continue;
-            ApplyMinefieldsToTaskForce(nation, taskForce, taskForce.LocationId);
+            ApplyMinefieldsToTaskForce(nation, taskForce, taskForce.LocationId, previous);
             taskForce.LastMineCheckedTurn = CurrentTurn;
         }
         EnsureTaskForces();

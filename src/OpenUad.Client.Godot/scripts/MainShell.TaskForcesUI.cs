@@ -236,7 +236,8 @@ public partial class MainShell
         if (_sim.Minefields.Count > 0)
         {
             box.AddChild(Ui.Label("Minefields: " + string.Join("; ", _sim.Minefields.Where(m => m.Active).Select(m =>
-                $"{placeName(m.LocationId)} - {_sim.Nation(m.OwnerId)?.DisplayName ?? m.OwnerId} {m.Strength:F0}{(m.SubmarineLaid ? " (submarine)" : "")}")),
+                $"{placeName(m.LocationId)} - {_sim.Nation(m.OwnerId)?.DisplayName ?? m.OwnerId} {m.Strength:F0}" +
+                $"{(m.SubmarineLaid ? " (submarine)" : "")}{(m.Polygon.Count >= 3 ? $" (polygon {m.Polygon.Count} pts)" : "")}")),
                 11, UiTheme.TextSecondary));
         }
         if (_sim.Canals.Count > 0)

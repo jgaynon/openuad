@@ -419,6 +419,32 @@ public sealed partial class CampaignSimulation
         return CompleteFleetBattle(engagement)!;
     }
 
+    /// <summary>Applies hostile polygon/radius minefields at the meeting station to ships before the tactical fight.</summary>
+    private void ApplyBattleMinefields(NationState first, NationState second, FleetEngagement engagement, ulong seed)
+    {
+        if (FleetTheatre is not { } theatre || engagement.Fleet.Count == 0) return;
+        string? location = theatre.StationFor(first.Id)?.LocationId ?? theatre.StationFor(second.Id)?.LocationId;
+        if (string.IsNullOrEmpty(location)) return;
+        if (theatre.Map.FindPlace(location)?.Kind != CampaignPlaceKind.SeaArea) return;
+        float spenting = Params.GetFloat("minefield_hit_spenting", 0.02f);
+        float tacticalModifier = Params.GetFloat("minefield_tactical_hit_modifier", 0.5f);
+        float damageFactor = Params.GetFloat("minefield_dmg_factor_ships", 0.06f) * Params.GetFloat("minefield_tactical_damage_factor", 1f);
+        for (int i = 0; i < engagement.Fleet.Count && i < engagement.Simulation.Ships.Count; i++)
+        {
+            var owner = engagement.Fleet[i].Spec.Side == 0 ? first : second;
+            var hostile = HostileMinefieldsAt(owner, location);
+            if (hostile.Count == 0) continue;
+            float strength = hostile.Sum(f => f.Strength);
+            float chance = Math.Clamp(strength * spenting / 100f * tacticalModifier, 0f, 0.85f);
+            if (chance <= 0f) continue;
+            var random = new BattleRandom(AiPersonality.Mix($"battle-mine/{owner.Id}/{engagement.Fleet[i].Name}/{CurrentTurn}/{seed}", RandomSeed));
+            if (random.NextFloat() >= chance) continue;
+            float fraction = Math.Clamp(damageFactor, 0.01f, 0.35f);
+            engagement.Simulation.ApplyMinePreBattleDamage(engagement.Simulation.Ships[i], fraction);
+            Report("Mines", $"{owner.DisplayName}'s {engagement.Fleet[i].Name} struck a mine entering battle at {location}.");
+        }
+    }
+
     public FleetEngagement? BeginFleetBattle(NationState first, NationState second, BattleRules rules, float rangeMeters,
         ulong seed, float maxSeconds = BattleResolver.DefaultMaxSeconds)
     {
@@ -452,6 +478,7 @@ public sealed partial class CampaignSimulation
             }
         }
         var engagement = BattleResolver.Start(rules, a, b, rangeMeters, seed, maxSeconds, weather?.Conditions, objectives);
+        ApplyBattleMinefields(first, second, engagement, seed);
         // Transports make away from the enemy from the start.
         for (int i = 0; i < engagement.Fleet.Count; i++)
             if (engagement.Fleet[i].IsBattleTransport && !engagement.Simulation.Ships[i].Division.Retreating)

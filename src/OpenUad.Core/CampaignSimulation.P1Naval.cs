@@ -426,19 +426,27 @@ public sealed partial class CampaignSimulation
     private bool MinefieldAffectsLocation(MinefieldState field, string locationId)
     {
         if (field.LocationId == locationId) return true;
-        if (field.RadiusKm <= 0f || FleetTheatre is not { } theatre) return false;
-        var center = theatre.Map.FindPlace(field.LocationId);
+        if (FleetTheatre is not { } theatre) return false;
         var place = theatre.Map.FindPlace(locationId);
-        if (center is null || place is null) return false;
+        if (place is null) return false;
+        if (field.Polygon.Count >= 3)
+            return PointInPolygon(new ChartCoordinate(place.Longitude, place.Latitude), field.Polygon);
+        if (field.RadiusKm <= 0f) return false;
+        var center = theatre.Map.FindPlace(field.LocationId);
+        if (center is null) return false;
         double dLat = (place.Latitude - center.Latitude) * 111.0;
         double dLon = (place.Longitude - center.Longitude) * 111.0 * Math.Cos(center.Latitude * Math.PI / 180.0);
         return Math.Sqrt(dLat * dLat + dLon * dLon) <= field.RadiusKm;
     }
 
-    private void ApplyMinefieldsToTaskForce(NationState nation, TaskForceState taskForce, string locationId)
+    private void ApplyMinefieldsToTaskForce(NationState nation, TaskForceState taskForce, string locationId,
+        string? fromLocationId = null)
     {
         var fields = Minefields.Where(m => m.Active && m.OwnerId != nation.Id && m.Strength > 0f &&
-            EnemyOf(m.OwnerId, nation.Id) && MinefieldAffectsLocation(m, locationId)).ToArray();
+            EnemyOf(m.OwnerId, nation.Id) &&
+            (MinefieldAffectsLocation(m, locationId) ||
+             (fromLocationId is not null && (MinefieldAffectsLocation(m, fromLocationId) ||
+                 MinefieldAffectsRouteLeg(m, fromLocationId, locationId))))).ToArray();
         if (fields.Length == 0) return;
         var ships = nation.Fleet.Where(s => IsShipActiveForMines(s) && taskForce.ShipNames.Contains(s.Name)).ToArray();
         if (ships.Length == 0) return;
@@ -486,6 +494,91 @@ public sealed partial class CampaignSimulation
         }
         field.Strength = MathF.Min(cap, field.Strength + strength);
     }
+
+    /// <summary>Lays or adds strength to a polygonal minefield area (lon/lat vertices in order).</summary>
+    public MinefieldState? AddMinefieldPolygon(string ownerId, string locationId, IEnumerable<ChartCoordinate> polygon,
+        float strength, bool submarineLaid = false)
+    {
+        var points = polygon?.Where(p => p is not null && p.Longitude is >= -180 and <= 180 && p.Latitude is >= -90 and <= 90)
+            .ToList() ?? new List<ChartCoordinate>();
+        if (points.Count < 3 || strength <= 0f) return null;
+        float cap = MathF.Max(100f, Params.GetFloat("max_minefield_size", 2f) * 500f);
+        string areaKey = string.Join(",", points.Select(p => $"{p.Longitude:F4},{p.Latitude:F4}"));
+        var field = Minefields.FirstOrDefault(m => m.Active && m.OwnerId == ownerId && m.LocationId == locationId &&
+            m.SubmarineLaid == submarineLaid && m.Polygon.Count >= 3 &&
+            string.Equals(string.Join(",", m.Polygon.Select(p => $"{p.Longitude:F4},{p.Latitude:F4}")), areaKey, StringComparison.Ordinal));
+        if (field is null)
+        {
+            field = new MinefieldState
+            {
+                OwnerId = ownerId, LocationId = locationId, CreatedTurn = CurrentTurn, SubmarineLaid = submarineLaid,
+                RadiusKm = Params.GetFloat("sub_zone_radius_min", 10f), Polygon = points.ToList(), Strength = 0f,
+            };
+            Minefields.Add(field);
+        }
+        field.Strength = MathF.Min(cap, field.Strength + strength);
+        return field;
+    }
+
+    private static bool PointInPolygon(ChartCoordinate point, IReadOnlyList<ChartCoordinate> polygon)
+    {
+        bool inside = false;
+        for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+        {
+            var a = polygon[i];
+            var b = polygon[j];
+            bool crosses = ((a.Latitude > point.Latitude) != (b.Latitude > point.Latitude)) &&
+                point.Longitude < (b.Longitude - a.Longitude) * (point.Latitude - a.Latitude) /
+                    ((b.Latitude - a.Latitude) == 0 ? 1e-12 : b.Latitude - a.Latitude) + a.Longitude;
+            if (crosses) inside = !inside;
+        }
+        return inside;
+    }
+
+    private static bool SegmentIntersectsPolygon(ChartCoordinate a, ChartCoordinate b, IReadOnlyList<ChartCoordinate> polygon)
+    {
+        if (PointInPolygon(a, polygon) || PointInPolygon(b, polygon)) return true;
+        for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            if (SegmentsIntersect(a, b, polygon[j], polygon[i])) return true;
+        return false;
+    }
+
+    private static bool SegmentsIntersect(ChartCoordinate a, ChartCoordinate b, ChartCoordinate c, ChartCoordinate d)
+    {
+        static double Cross(ChartCoordinate p, ChartCoordinate q, ChartCoordinate r) =>
+            (q.Longitude - p.Longitude) * (r.Latitude - p.Latitude) - (q.Latitude - p.Latitude) * (r.Longitude - p.Longitude);
+        double d1 = Cross(a, b, c), d2 = Cross(a, b, d), d3 = Cross(c, d, a), d4 = Cross(c, d, b);
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+    }
+
+    private bool MinefieldAffectsRouteLeg(MinefieldState field, string fromId, string toId)
+    {
+        if (FleetTheatre is not { } theatre) return false;
+        var from = theatre.Map.FindPlace(fromId);
+        var to = theatre.Map.FindPlace(toId);
+        if (from is null || to is null) return false;
+        if (field.Polygon.Count >= 3)
+            return SegmentIntersectsPolygon(new ChartCoordinate(from.Longitude, from.Latitude),
+                new ChartCoordinate(to.Longitude, to.Latitude), field.Polygon);
+        if (field.RadiusKm <= 0f) return false;
+        var center = theatre.Map.FindPlace(field.LocationId);
+        if (center is null) return false;
+        double midLon = (from.Longitude + to.Longitude) * 0.5, midLat = (from.Latitude + to.Latitude) * 0.5;
+        double dLat = (midLat - center.Latitude) * 111.0;
+        double dLon = (midLon - center.Longitude) * 111.0 * Math.Cos(center.Latitude * Math.PI / 180.0);
+        return Math.Sqrt(dLat * dLat + dLon * dLon) <= field.RadiusKm;
+    }
+
+    /// <summary>Active hostile fields affecting a nation at a place (including polygon areas).</summary>
+    public IReadOnlyList<MinefieldState> HostileMinefieldsAt(NationState nation, string locationId) =>
+        Minefields.Where(m => m.Active && m.OwnerId != nation.Id && m.Strength > 0f &&
+            EnemyOf(m.OwnerId, nation.Id) && MinefieldAffectsLocation(m, locationId)).ToArray();
+
+    /// <summary>Active hostile fields affecting a route leg between two places.</summary>
+    public IReadOnlyList<MinefieldState> HostileMinefieldsOnRoute(NationState nation, string fromId, string toId) =>
+        Minefields.Where(m => m.Active && m.OwnerId != nation.Id && m.Strength > 0f &&
+            EnemyOf(m.OwnerId, nation.Id) &&
+            (MinefieldAffectsLocation(m, toId) || MinefieldAffectsLocation(m, fromId) || MinefieldAffectsRouteLeg(m, fromId, toId))).ToArray();
 
     private void HitShipByMine(NationState nation, FleetShip ship, float damage, string location)
     {

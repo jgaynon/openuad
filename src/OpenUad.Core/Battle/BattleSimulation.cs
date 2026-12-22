@@ -601,6 +601,17 @@ public sealed partial class BattleSimulation
         return ship;
     }
 
+    /// <summary>Applies pre-battle minehull damage to a ship entering a mined sea area.</summary>
+    public void ApplyMinePreBattleDamage(BattleShip ship, float structureFraction)
+    {
+        if (ship.IsSunk || _ships.Count == 0 || !(structureFraction > 0f)) return;
+        float totalHp = ship.Sections.Sum(s => s.MaxHp);
+        float damage = totalHp * Math.Clamp(structureFraction, 0.01f, 0.4f);
+        if (damage <= 0f) return;
+        int section = _random.Index(10);
+        DamageSections(ship, section, damage);
+    }
+
     /// <summary>Advances one tick and returns what happened in it. Once there is a winner, ships only sail on.</summary>
     public IReadOnlyList<BattleEvent> NextTick() => NextTick(recordedMotion: null);
 
