@@ -381,6 +381,35 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void MinefieldMapGeometryApproximatesCircularAreasAndLabels()
+    {
+        var circle = MinefieldMapGeometry.Circle(5.0, 50.0, 111.0, 24);
+        Check.That(circle.Count == 24, "circular minefield approximation returns the requested number of vertices");
+        double minLat = circle.Min(p => p.Latitude), maxLat = circle.Max(p => p.Latitude);
+        double minLon = circle.Min(p => p.Longitude), maxLon = circle.Max(p => p.Longitude);
+        Check.That(Math.Abs((maxLat - minLat) - 2.0) < 0.02 &&
+            maxLon - minLon > 3.0 && maxLon - minLon < 3.25,
+            "circular minefield vertices span the expected latitude and longitude radius");
+        var again = MinefieldMapGeometry.Circle(5.0, 50.0, 111.0, 24);
+        Check.That(circle.Zip(again).All(pair => Math.Abs(pair.First.Longitude - pair.Second.Longitude) < 1e-9 &&
+            Math.Abs(pair.First.Latitude - pair.Second.Latitude) < 1e-9), "minefield circle geometry is deterministic");
+        Check.That(MinefieldMapGeometry.Circle(0.0, 0.0, 10.0, 2).Count == 8,
+            "minefield circle geometry clamps segment counts to a sensible minimum");
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "de";
+            Check.That(Loc.T("map.legendMinefields", "Minefields") != "Minefields" &&
+                Loc.Format("map.minefieldLabel", "{0} mines", "500").Contains("500"),
+                "minefield map legend and strength labels localize");
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");

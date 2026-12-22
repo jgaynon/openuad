@@ -1807,6 +1807,7 @@ internal static class P1Tests
             new CampaignPlace("homeA", "A port", CampaignPlaceKind.Port, 0, 50, player.Id),
             new CampaignPlace("homeB", "B port", CampaignPlaceKind.Port, 10, 50, rival.Id),
             new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 5, 50),
+            new CampaignPlace("near", "Near sea", CampaignPlaceKind.SeaArea, 1, 50),
             new CampaignPlace("outside", "Outside sea", CampaignPlaceKind.SeaArea, 20, 50),
         }, new[]
         {
@@ -1827,6 +1828,17 @@ internal static class P1Tests
         Assert(sim.HostileMinefieldsAt(player, "sea").Count == 1 && sim.HostileMinefieldsAt(player, "outside").Count == 0,
             "polygon minefield affects places inside its boundary only");
         Assert(sim.HostileMinefieldsOnRoute(player, "homeA", "sea").Count == 1, "a route leg entering a polygon minefield is detected");
+        var circle = new MinefieldState
+        {
+            OwnerId = rival.Id, LocationId = "near", RadiusKm = 60f, Strength = 1000f, Active = true,
+        };
+        sim.Minefields.Add(circle);
+        Assert(sim.HostileMinefieldsOnRoute(player, "homeA", "homeB").Any(f => ReferenceEquals(f, circle)),
+            "a circular minefield intersecting a route leg off its midpoint is detected");
+        Assert(!sim.HostileMinefieldsAt(player, "homeA").Any(f => ReferenceEquals(f, circle)) &&
+            !sim.HostileMinefieldsAt(player, "homeB").Any(f => ReferenceEquals(f, circle)),
+            "the circular route intersection does not require a field at either endpoint");
+        sim.Minefields.Remove(circle);
         for (int i = 0; i < 4; i++) player.Fleet.Add(Ship($"Player {i + 1}"));
         rival.Fleet.Add(Ship("Rival 1"));
         var engagement = sim.BeginFleetBattle(player, rival, sim.BattleRules!, 6000f, 123UL);

@@ -67,6 +67,7 @@ public partial class CampaignChart : Control
     private IReadOnlyList<ImportedPlace> _importedPlaces = Array.Empty<ImportedPlace>();
     private IReadOnlyList<ImportedTaskForce> _importedTaskForces = Array.Empty<ImportedTaskForce>();
     private IReadOnlyList<ImportedTaskForce> _taskForceMarkers = Array.Empty<ImportedTaskForce>();
+    private IReadOnlyList<MinefieldState> _minefields = Array.Empty<MinefieldState>();
     private string? _selectedTaskForce;
     private string? _selectedProvince;
 
@@ -181,6 +182,13 @@ public partial class CampaignChart : Control
                  taskForces.FirstOrDefault(tf => tf.Id == selectedTaskForce) is { Id: not null } focusTf)
             EnsureVisible(focusTf.Longitude, focusTf.Latitude);
         if (sourceChanged) _landDirty = true;
+        QueueRedraw();
+    }
+
+    /// <summary>Active minefields drawn as owner-tinted circular or polygon areas on the chart.</summary>
+    public void SetMinefields(IReadOnlyList<MinefieldState>? minefields)
+    {
+        _minefields = minefields ?? Array.Empty<MinefieldState>();
         QueueRedraw();
     }
 
@@ -398,6 +406,7 @@ public partial class CampaignChart : Control
             if (_route is not null)
                 foreach (var leg in _route.Legs)
                     DrawPassage(map, leg, SelectedRoute, 3f);
+            DrawMinefields(map);
             foreach (var place in map.Places) DrawPlace(place);
             DrawFleets(map);
             DrawTaskForceMarkers();
@@ -407,6 +416,65 @@ public partial class CampaignChart : Control
             DrawImportedMap();
         }
         DrawRect(_chart, Grid, false, 1f);
+    }
+
+    private void DrawMinefields(CampaignMap map)
+    {
+        if (_minefields.Count == 0) return;
+        var font = GetThemeDefaultFont();
+        float alpha = _geography.Size.X > 140f ? 0.55f : 1f;
+        foreach (var field in _minefields)
+        {
+            if (!field.Active || field.Strength <= 0f) continue;
+            var color = OwnerColor(field.OwnerId, Rival);
+            if (field.Polygon.Count >= 3)
+            {
+                var points = field.Polygon.Select(p => ProjectCoord(p.Longitude, p.Latitude)).ToArray();
+                if (!OverlapsChart(points)) continue;
+                DrawColoredPolygon(points, new Color(color.R, color.G, color.B, 0.2f * alpha));
+                DrawPolyline(points.Append(points[0]).ToArray(), new Color(color.R, color.G, color.B, 0.75f * alpha), 1.4f, true);
+                var center = points.Aggregate(Vector2.Zero, (sum, p) => sum + p) / points.Length;
+                DrawMinefieldMarker(font, center, field, color, alpha);
+                continue;
+            }
+            if (map.FindPlace(field.LocationId) is not { } place) continue;
+            var centerPoint = ProjectCoord(place.Longitude, place.Latitude);
+            if (field.RadiusKm > 0f)
+            {
+                var points = MinefieldMapGeometry.Circle(place.Longitude, place.Latitude, field.RadiusKm)
+                    .Select(p => ProjectCoord(p.Longitude, p.Latitude)).ToArray();
+                if (!OverlapsChart(points) && !_chart.HasPoint(centerPoint)) continue;
+                DrawColoredPolygon(points, new Color(color.R, color.G, color.B, 0.16f * alpha));
+                DrawPolyline(points.Append(points[0]).ToArray(), new Color(color.R, color.G, color.B, 0.7f * alpha), 1.3f, true);
+            }
+            else if (!_chart.HasPoint(centerPoint)) continue;
+            DrawMinefieldMarker(font, centerPoint, field, color, alpha);
+        }
+    }
+
+    private bool OverlapsChart(Vector2[] points)
+    {
+        var bounds = new Rect2(points[0], Vector2.Zero);
+        foreach (var point in points.Skip(1)) bounds = bounds.Expand(point);
+        return bounds.Intersects(_chart);
+    }
+
+    private void DrawMinefieldMarker(Font? font, Vector2 center, MinefieldState field, Color color, float alpha)
+    {
+        if (!_chart.Grow(8f).HasPoint(center)) return;
+        float pulse = 1f + MathF.Min(0.8f, field.Strength / 5000f);
+        var marker = color.Lightened(0.25f);
+        for (int i = 0; i < 4; i++)
+        {
+            float angle = i * MathF.PI * 0.5f + MathF.PI * 0.25f;
+            var offset = new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * (5f * pulse);
+            DrawCircle(center + offset, 2.1f, new Color(0.06f, 0.08f, 0.08f, 0.65f * alpha));
+            DrawCircle(center + offset, 1.3f, new Color(marker.R, marker.G, marker.B, 0.9f * alpha));
+        }
+        if (font is not null && alpha > 0.8f)
+            DrawString(font, center + new Vector2(8f, 4f),
+                Loc.Format("map.minefieldLabel", "{0} mines", $"{field.Strength:F0}"),
+                HorizontalAlignment.Left, 120f, 10, new Color(marker.R, marker.G, marker.B, 0.95f));
     }
 
     private void DrawImportedMap()

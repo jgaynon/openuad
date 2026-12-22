@@ -77,6 +77,7 @@ public partial class MainShell
         AddLegend(key, Loc.T("map.legendYourFleet", "Your fleet"), "#d9b877");
         AddLegend(key, Loc.T("map.legendOtherFleets", "Other fleets"), "#d0624f");
         AddLegend(key, Loc.T("map.legendPorts", "Ports"), "#c99a45");
+    AddLegend(key, Loc.T("map.legendMinefields", "Minefields"), "#d9534f");
         key.AddChild(Ui.Label(Loc.T("map.panZoom", "Drag to pan - wheel to zoom"), 13, UiTheme.TextSecondary));
 
         // Top-left overview map, below the toggle and legend, with the current region framed.
@@ -490,6 +491,7 @@ public partial class MainShell
     private void RefreshCampaignMap()
     {
         _campaignChart.SetOwnerColors(OwnerColors());
+        _campaignChart.SetMinefields(_sim.Minefields);
         if (_sim.FleetTheatre is null && HasImportedMapData())
         {
             RefreshImportedCampaignMap();

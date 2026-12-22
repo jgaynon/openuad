@@ -594,6 +594,8 @@ public static class Loc
         ["fleetOrders.route"] = new() { ["de"] = "{0}{1} - noch {2}", ["fr"] = "{0}{1} - {2} restant", ["es"] = "{0}{1} - {2} restante" },
         ["fleetOrders.months"] = new() { ["de"] = "{0} Monate", ["fr"] = "{0} mois", ["es"] = "{0} meses" },
         ["fleetOrders.oneMonth"] = new() { ["de"] = "1 Monat", ["fr"] = "1 mois", ["es"] = "1 mes" },
+        ["map.legendMinefields"] = new() { ["de"] = "Minenfelder", ["fr"] = "Champs de mines", ["es"] = "Campos de minas" },
+        ["map.minefieldLabel"] = new() { ["de"] = "{0} Minen", ["fr"] = "{0} mines", ["es"] = "{0} minas" },
     };
 
     public static string T(string key, string fallback)

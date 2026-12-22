@@ -563,10 +563,18 @@ public sealed partial class CampaignSimulation
         if (field.RadiusKm <= 0f) return false;
         var center = theatre.Map.FindPlace(field.LocationId);
         if (center is null) return false;
-        double midLon = (from.Longitude + to.Longitude) * 0.5, midLat = (from.Latitude + to.Latitude) * 0.5;
-        double dLat = (midLat - center.Latitude) * 111.0;
-        double dLon = (midLon - center.Longitude) * 111.0 * Math.Cos(center.Latitude * Math.PI / 180.0);
-        return Math.Sqrt(dLat * dLat + dLon * dLon) <= field.RadiusKm;
+        // Closest approach of the route leg to the field centre in local kilometres, so a leg that clips
+        // a circular field near either end is detected even when its midpoint lies outside the radius.
+        double lonScale = 111.0 * Math.Cos(center.Latitude * Math.PI / 180.0);
+        double ax = (from.Longitude - center.Longitude) * lonScale;
+        double ay = (from.Latitude - center.Latitude) * 111.0;
+        double bx = (to.Longitude - center.Longitude) * lonScale;
+        double by = (to.Latitude - center.Latitude) * 111.0;
+        double dx = bx - ax, dy = by - ay;
+        double lengthSquared = dx * dx + dy * dy;
+        double t = lengthSquared <= 1e-12 ? 0.0 : Math.Clamp(-(ax * dx + ay * dy) / lengthSquared, 0.0, 1.0);
+        double closestX = ax + t * dx, closestY = ay + t * dy;
+        return Math.Sqrt(closestX * closestX + closestY * closestY) <= field.RadiusKm;
     }
 
     /// <summary>Active hostile fields affecting a nation at a place (including polygon areas).</summary>
