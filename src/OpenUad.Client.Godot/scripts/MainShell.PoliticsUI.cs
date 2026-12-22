@@ -162,18 +162,30 @@ public partial class MainShell
 
                 if (relation.AtWar && other is not null)
                 {
-                    BuildInvasionControls(content, human, other);
+                    BuildInvasionControls(content, human, other.Id);
                 }
             }
         }
         if (_diplomacyMessage.Length > 0)
             content.AddChild(Ui.Label(_diplomacyMessage, 12, UiTheme.Accent));
         list.AddChild(card);
+
+        var minorWars = _sim.MinorNations.Where(m => !m.IsDissolved && _sim.IsMinorHostileTo(m.Id, human.Id))
+            .OrderBy(m => m.DisplayName, StringComparer.Ordinal).Take(4).ToList();
+        foreach (var minor in minorWars)
+        {
+            var (minorCard, minorBox) = Ui.Panel($"Minor war: {minor.DisplayName}");
+            string cause = minor.WarTargetId is { Length: > 0 } war
+                ? _sim.OwnerDisplayName(war) : "its major ally's war";
+            minorBox.AddChild(Ui.Label($"{minor.DisplayName} is hostile to {human.DisplayName} via {cause}.", 12, UiTheme.Danger));
+            BuildInvasionControls(minorBox, human, minor.Id);
+            list.AddChild(minorCard);
+        }
     }
 
-    private void BuildInvasionControls(VBoxContainer content, NationState human, NationState enemy)
+    private void BuildInvasionControls(VBoxContainer content, NationState human, string enemyId)
     {
-        var targets = _sim.Provinces.Where(p => p.ControllerId == enemy.Id).ToList();
+        var targets = _sim.Provinces.Where(p => p.ControllerId == enemyId).ToList();
         if (targets.Count == 0)
         {
             content.AddChild(Ui.Label("No enemy provinces to invade.", 12, UiTheme.TextSecondary));
@@ -185,7 +197,7 @@ public partial class MainShell
         foreach (var province in targets)
         {
             string port = province.HasPort ? ", port" : ", inland";
-            picker.AddItem($"{province.Id} ({(province.ControllerId == enemy.Id ? enemy.DisplayName : province.ControllerId)}){port}");
+            picker.AddItem($"{province.Id} ({_sim.OwnerDisplayName(province.ControllerId)}){port}");
             picker.SetItemMetadata(picker.ItemCount - 1, province.Id);
         }
         content.AddChild(picker);
@@ -195,7 +207,7 @@ public partial class MainShell
         invade.Pressed += () =>
         {
             string provinceId = picker.GetItemMetadata(picker.Selected).AsString();
-            _diplomacyMessage = _sim.TryStartNavalInvasion(human, enemy, provinceId, out string? problem)
+            _diplomacyMessage = _sim.TryStartNavalInvasion(human, enemyId, provinceId, out string? problem)
                 ? $"Naval invasion of {provinceId} started." : problem ?? "Naval invasion cannot start.";
             RefreshAllViews();
         };
@@ -203,7 +215,7 @@ public partial class MainShell
         offensive.Pressed += () =>
         {
             string provinceId = picker.GetItemMetadata(picker.Selected).AsString();
-            _diplomacyMessage = _sim.TryStartProvinceBattle(human, enemy, provinceId, out string? problem)
+            _diplomacyMessage = _sim.TryStartProvinceBattle(human, enemyId, provinceId, out string? problem)
                 ? $"Offensive into {provinceId} started." : problem ?? "An offensive cannot start.";
             RefreshAllViews();
         };

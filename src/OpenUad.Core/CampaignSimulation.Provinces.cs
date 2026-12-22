@@ -10,6 +10,60 @@ public sealed partial class CampaignSimulation
     /// <summary>Whether any province carries port data; when none does (synthetic fixtures), every province may be invaded.</summary>
     private bool HasProvincePortData => Provinces.Any(p => p.HasPort);
 
+    private bool OwnerExists(string id) =>
+        Nation(id) is not null || MinorNationById(id) is { IsDissolved: false };
+
+    private bool OwnerAvailable(string id) =>
+        Nation(id) is { IsDisabled: false } || MinorNationById(id) is { IsDissolved: false };
+
+    private bool OwnersAtWar(string firstId, string secondId)
+    {
+        if (string.Equals(firstId, secondId, StringComparison.Ordinal)) return false;
+        if (FindRelation(firstId, secondId) is { AtWar: true }) return true;
+        bool firstIsNation = Nation(firstId) is not null;
+        bool secondIsNation = Nation(secondId) is not null;
+        bool firstIsMinor = MinorNationById(firstId) is not null;
+        bool secondIsMinor = MinorNationById(secondId) is not null;
+        if (firstIsNation && secondIsMinor) return IsMinorHostileTo(secondId, firstId);
+        if (secondIsNation && firstIsMinor) return IsMinorHostileTo(firstId, secondId);
+        if (firstIsMinor && secondIsMinor)
+            return IsMinorHostileTo(firstId, secondId) || IsMinorHostileTo(secondId, firstId);
+        return false;
+    }
+
+    private float OwnerArmy(string id)
+    {
+        if (Nation(id) is { } nation) return LandArmy(nation);
+        if (MinorNationById(id) is { } minor)
+        {
+            float budgetArmy = (float)Math.Clamp(Math.Max(1d, minor.ProvinceIncome) / 1e9, 1d, 1000d);
+            return Math.Clamp(budgetArmy + minor.Ships * 0.5f, 1f, 1000f);
+        }
+        return 1f;
+    }
+
+    private float OwnerInvasionTonnage(string id)
+    {
+        if (Nation(id) is { } nation) return InvasionTonnage(nation);
+        return MinorNationById(id) is { IsDissolved: false } minor ? minor.Ships * 1500f : 0f;
+    }
+
+    private bool OwnerDefenderAtSea(string id)
+    {
+        if (Nation(id) is { } nation)
+            return FleetTheatre is { } theatre && theatre.StationFor(nation.Id) is { Position: FleetPosition.PatrolArea } &&
+                HasReadyShips(nation);
+        if (MinorNationById(id) is { IsDissolved: false, Ships: > 0 })
+        {
+            var force = TaskForces.FirstOrDefault(t => t.NationId == id);
+            return force is not null && IsTaskForceAtSea(force) &&
+                FleetTheatre?.Map.FindPlace(force.LocationId)?.Kind == CampaignPlaceKind.SeaArea;
+        }
+        return false;
+    }
+
+    private float OwnerUnrest(string id) => Nation(id)?.Unrest ?? MinorNationById(id)?.Unrest ?? 0f;
+
     /// <summary>Transfers a province to a new major owner, moving its yearly income between the two state budgets.</summary>
     public bool TransferProvince(ProvinceState province, NationState newOwner, NationState? oldOwner, string reason) =>
         TransferProvinceToOwner(province, newOwner.Id, oldOwner?.Id ?? province.ControllerId, reason);
@@ -111,9 +165,17 @@ public sealed partial class CampaignSimulation
 
     /// <summary>Starts a naval invasion of an enemy coastal province.</summary>
     public bool TryStartNavalInvasion(NationState attacker, NationState defender, string provinceId, out string? problem) =>
-        StartNavalInvasion(attacker, defender, provinceId, duringTurn: false, out problem);
+        StartNavalInvasion(attacker.Id, defender.Id, provinceId, duringTurn: false, out problem);
 
-    private bool StartNavalInvasion(NationState attacker, NationState defender, string provinceId, bool duringTurn, out string? problem)
+    /// <summary>Starts a naval invasion against any active owner (major or simulated medium/minor nation).</summary>
+    public bool TryStartNavalInvasion(NationState attacker, string defenderId, string provinceId, out string? problem) =>
+        StartNavalInvasion(attacker.Id, defenderId, provinceId, duringTurn: false, out problem);
+
+    /// <summary>Starts a naval invasion by any active owner id (major or simulated medium/minor nation).</summary>
+    public bool TryStartNavalInvasion(string attackerId, string defenderId, string provinceId, out string? problem) =>
+        StartNavalInvasion(attackerId, defenderId, provinceId, duringTurn: false, out problem);
+
+    private bool StartNavalInvasion(string attackerId, string defenderId, string provinceId, bool duringTurn, out string? problem)
     {
         problem = null;
         if (!duringTurn && (!IsAtTurnBoundary || HasPendingFleetBattle || PendingWartimeEncounter is not null))
@@ -121,10 +183,14 @@ public sealed partial class CampaignSimulation
             problem = "Finish the turn first.";
             return false;
         }
+        if (!OwnerAvailable(attackerId) || !OwnerExists(defenderId))
+        {
+            problem = "Choose two active nations.";
+            return false;
+        }
         var province = Provinces.FirstOrDefault(p => p.Id == provinceId);
-        if (province is null || province.ControllerId != defender.Id) { problem = "Choose an enemy province."; return false; }
-        var relation = FindRelation(attacker.Id, defender.Id);
-        if (relation is not { AtWar: true }) { problem = "You are not at war with that nation."; return false; }
+        if (province is null || province.ControllerId != defenderId) { problem = "Choose an enemy province."; return false; }
+        if (!OwnersAtWar(attackerId, defenderId)) { problem = "You are not at war with that nation."; return false; }
         if (HasProvincePortData && !province.HasPort) { problem = "That province has no port for a landing."; return false; }
         if (ConquestEvents.Any(c => c.Active && c.ProvinceId == province.Id) || ProvinceBattles.Any(b => b.Active && b.ProvinceId == province.Id))
         {
@@ -132,20 +198,22 @@ public sealed partial class CampaignSimulation
             return false;
         }
         float required = Math.Max(5_000f, province.Development * Params.GetFloat("invasion_tonnage_per_development", 5_000f));
-        if (DeployableTonnage(attacker) < Math.Min(required, 20_000f))
+        float attackerTonnage = Nation(attackerId) is { } attacker
+            ? DeployableTonnage(attacker) : OwnerInvasionTonnage(attackerId);
+        if (attackerTonnage < Math.Min(required, 20_000f))
         {
-            problem = $"The fleet is too small to land ({DeployableTonnage(attacker):N0} t; {required:N0} t needed in the province).";
+            problem = $"The fleet is too small to land ({attackerTonnage:N0} t; {required:N0} t needed in the province).";
             return false;
         }
         int duration = Math.Clamp((int)MathF.Ceiling(required / 20_000f), 3, 12);
         var conquest = new ConquestEvent
         {
-            AttackerId = attacker.Id, DefenderId = defender.Id, ProvinceId = province.Id,
-            RequiredTonnage = required, CurrentTonnage = InvasionTonnage(attacker),
+            AttackerId = attackerId, DefenderId = defenderId, ProvinceId = province.Id,
+            RequiredTonnage = required, CurrentTonnage = OwnerInvasionTonnage(attackerId),
             DurationCurrent = 0, DurationTotal = duration, StartedTurn = CurrentTurn, Active = true,
         };
         ConquestEvents.Add(conquest);
-        Report("Provinces", $"{attacker.DisplayName} began a naval invasion of {province.Id} (needs {required:N0} t for {duration} months).");
+        Report("Provinces", $"{OwnerDisplayName(attackerId)} began a naval invasion of {province.Id} (needs {required:N0} t for {duration} months).");
         return true;
     }
 
@@ -156,7 +224,18 @@ public sealed partial class CampaignSimulation
     }
 
     /// <summary>Starts a land offensive against an enemy province held in an ongoing war.</summary>
-    public bool TryStartProvinceBattle(NationState attacker, NationState defender, string provinceId, out string? problem)
+    public bool TryStartProvinceBattle(NationState attacker, NationState defender, string provinceId, out string? problem) =>
+        StartProvinceBattle(attacker.Id, defender.Id, provinceId, out problem);
+
+    /// <summary>Starts a land offensive against any active owner (major or simulated medium/minor nation).</summary>
+    public bool TryStartProvinceBattle(NationState attacker, string defenderId, string provinceId, out string? problem) =>
+        StartProvinceBattle(attacker.Id, defenderId, provinceId, out problem);
+
+    /// <summary>Starts a land offensive by any active owner id (major or simulated medium/minor nation).</summary>
+    public bool TryStartProvinceBattle(string attackerId, string defenderId, string provinceId, out string? problem) =>
+        StartProvinceBattle(attackerId, defenderId, provinceId, out problem);
+
+    private bool StartProvinceBattle(string attackerId, string defenderId, string provinceId, out string? problem)
     {
         problem = null;
         if (!IsAtTurnBoundary || HasPendingFleetBattle || PendingWartimeEncounter is not null)
@@ -164,24 +243,28 @@ public sealed partial class CampaignSimulation
             problem = "Finish the turn first.";
             return false;
         }
+        if (!OwnerAvailable(attackerId) || !OwnerExists(defenderId))
+        {
+            problem = "Choose two active nations.";
+            return false;
+        }
         var province = Provinces.FirstOrDefault(p => p.Id == provinceId);
-        if (province is null || province.ControllerId != defender.Id) { problem = "Choose an enemy province."; return false; }
-        var relation = FindRelation(attacker.Id, defender.Id);
-        if (relation is not { AtWar: true }) { problem = "You are not at war with that nation."; return false; }
+        if (province is null || province.ControllerId != defenderId) { problem = "Choose an enemy province."; return false; }
+        if (!OwnersAtWar(attackerId, defenderId)) { problem = "You are not at war with that nation."; return false; }
         if (ConquestEvents.Any(c => c.Active && c.ProvinceId == province.Id) || ProvinceBattles.Any(b => b.Active && b.ProvinceId == province.Id))
         {
             problem = "An operation is already under way there.";
             return false;
         }
-        float attackerStrength = LandArmy(attacker);
-        float defenderStrength = LandArmy(defender) * (province.PreviousOwner == defender.Id ? 1.15f : 1f);
+        float attackerStrength = OwnerArmy(attackerId);
+        float defenderStrength = OwnerArmy(defenderId) * (province.PreviousOwner == defenderId ? 1.15f : 1f);
         var battle = new ProvinceBattle
         {
-            ProvinceId = province.Id, AttackerId = attacker.Id, DefenderId = defender.Id,
+            ProvinceId = province.Id, AttackerId = attackerId, DefenderId = defenderId,
             StartedTurn = CurrentTurn, AttackerStrength = attackerStrength, DefenderStrength = defenderStrength, Active = true,
         };
         ProvinceBattles.Add(battle);
-        Report("Provinces", $"{attacker.DisplayName} launched a land offensive into {province.Id}.");
+        Report("Provinces", $"{OwnerDisplayName(attackerId)} launched a land offensive into {province.Id}.");
         return true;
     }
 
@@ -198,29 +281,23 @@ public sealed partial class CampaignSimulation
     {
         foreach (var eventItem in ConquestEvents.Where(c => c.Active).ToArray())
         {
-            var attacker = Nation(eventItem.AttackerId);
-            var defender = Nation(eventItem.DefenderId);
             var province = Provinces.FirstOrDefault(p => p.Id == eventItem.ProvinceId);
-            if (attacker is null || defender is null || province is null || province.ControllerId != defender.Id || attacker.IsDisabled)
+            if (province is null || province.ControllerId != eventItem.DefenderId ||
+                !OwnerAvailable(eventItem.AttackerId) || !OwnerExists(eventItem.DefenderId) ||
+                !OwnersAtWar(eventItem.AttackerId, eventItem.DefenderId))
             {
                 eventItem.Active = false;
                 continue;
             }
-            if (FindRelation(attacker.Id, defender.Id) is not { AtWar: true })
-            {
-                eventItem.Active = false;
-                continue;
-            }
-            float tonnage = InvasionTonnage(attacker);
+            float tonnage = OwnerInvasionTonnage(eventItem.AttackerId);
             eventItem.CurrentTonnage = tonnage;
-            bool defenderAtSea = FleetTheatre is { } theatre && theatre.StationFor(defender.Id) is { Position: FleetPosition.PatrolArea } &&
-                HasReadyShips(defender);
+            bool defenderAtSea = OwnerDefenderAtSea(eventItem.DefenderId);
             if (tonnage >= eventItem.RequiredTonnage && !defenderAtSea)
             {
                 eventItem.DurationCurrent++;
                 if (eventItem.DurationCurrent >= eventItem.DurationTotal)
                 {
-                    TransferProvince(province, attacker, defender, "naval invasion");
+                    TransferProvinceToOwner(province, eventItem.AttackerId, eventItem.DefenderId, "naval invasion");
                     eventItem.Active = false;
                 }
             }
@@ -232,15 +309,10 @@ public sealed partial class CampaignSimulation
     {
         foreach (var battle in ProvinceBattles.Where(b => b.Active).ToArray())
         {
-            var attacker = Nation(battle.AttackerId);
-            var defender = Nation(battle.DefenderId);
             var province = Provinces.FirstOrDefault(p => p.Id == battle.ProvinceId);
-            if (attacker is null || defender is null || province is null || province.ControllerId != defender.Id || attacker.IsDisabled)
-            {
-                battle.Active = false;
-                continue;
-            }
-            if (FindRelation(attacker.Id, defender.Id) is not { AtWar: true })
+            if (province is null || province.ControllerId != battle.DefenderId ||
+                !OwnerAvailable(battle.AttackerId) || !OwnerExists(battle.DefenderId) ||
+                !OwnersAtWar(battle.AttackerId, battle.DefenderId))
             {
                 battle.Active = false;
                 continue;
@@ -254,13 +326,14 @@ public sealed partial class CampaignSimulation
             battle.DefenderStrength *= 0.93f;
             if (battle.AttackerAdvance >= 100f)
             {
-                TransferProvince(province, attacker, defender, battle.AttackerId == province.Claimant ? "rebellion" : "land offensive");
+                TransferProvinceToOwner(province, battle.AttackerId, battle.DefenderId,
+                    battle.AttackerId == province.Claimant ? "rebellion" : "land offensive");
                 battle.Active = false;
             }
             else if (CurrentTurn - battle.StartedTurn >= 12 || battle.AttackerStrength <= 0.05f)
             {
                 battle.Active = false;
-                Report("Provinces", $"{attacker.DisplayName}'s offensive into {province.Id} failed.");
+                Report("Provinces", $"{OwnerDisplayName(battle.AttackerId)}'s offensive into {province.Id} failed.");
             }
         }
         ProvinceBattles.RemoveAll(b => !b.Active && CurrentTurn - b.StartedTurn > 60);
@@ -273,42 +346,68 @@ public sealed partial class CampaignSimulation
             if (province.RevoltCooldown > 0 || province.RevoltChance <= 0f) continue;
             if (ConquestEvents.Any(c => c.Active && c.ProvinceId == province.Id) ||
                 ProvinceBattles.Any(b => b.Active && b.ProvinceId == province.Id)) continue;
-            var owner = Nation(province.ControllerId);
-            if (owner is null || owner.IsDisabled) continue;
-            var claimant = Nation(province.Claimant) ?? Nation(province.PreviousOwner);
-            if (claimant is null || claimant.Id == owner.Id || claimant.IsDisabled) continue;
+            string ownerId = province.ControllerId;
+            if (!OwnerAvailable(ownerId)) continue;
+            string? claimantId = province.Claimant ?? province.PreviousOwner;
+            if (claimantId is null || claimantId == ownerId || !OwnerAvailable(claimantId)) continue;
             var random = new BattleRandom(AiPersonality.Mix($"revolt/{province.Id}/{CurrentTurn}", RandomSeed));
-            float chance = Math.Clamp(province.RevoltChance + owner.Unrest / 1000f, 0f, 0.3f);
+            float chance = Math.Clamp(province.RevoltChance + OwnerUnrest(ownerId) / 1000f, 0f, 0.3f);
             if (random.NextFloat() >= chance) continue;
             var battle = new ProvinceBattle
             {
-                ProvinceId = province.Id, AttackerId = claimant.Id, DefenderId = owner.Id, StartedTurn = CurrentTurn,
-                AttackerStrength = LandArmy(claimant) * 0.8f, DefenderStrength = LandArmy(owner) * 1.1f, Active = true,
+                ProvinceId = province.Id, AttackerId = claimantId, DefenderId = ownerId, StartedTurn = CurrentTurn,
+                AttackerStrength = OwnerArmy(claimantId) * 0.8f, DefenderStrength = OwnerArmy(ownerId) * 1.1f, Active = true,
             };
             ProvinceBattles.Add(battle);
-            Report("Provinces", $"Rebellion in {province.Id}: {claimant.DisplayName} rises against {owner.DisplayName}.");
+            Report("Provinces", $"Rebellion in {province.Id}: {OwnerDisplayName(claimantId)} rises against {OwnerDisplayName(ownerId)}.");
         }
     }
 
     private void ProcessAiProvinceActions()
     {
-        foreach (var relation in Relations.ToArray())
+        var actors = Nations.Where(n => n.IsMajorPower && !n.IsHuman && !n.IsDisabled && n.Personality is not null).ToArray();
+        foreach (var actor in actors)
         {
-            if (!relation.AtWar) continue;
-            var first = Nation(relation.NationA);
-            var second = Nation(relation.NationB);
-            if (first is null || second is null || first.IsDisabled || second.IsDisabled) continue;
-            foreach (var (actor, target) in new[] { (first, second), (second, first) })
+            var opponents = new List<string>();
+            foreach (var relation in Relations.ToArray())
             {
-                if (actor.IsHuman || actor.Personality is null) continue;
-                var random = new BattleRandom(AiPersonality.Mix($"ai-province/{relation.NationA}/{relation.NationB}/{actor.Id}/{CurrentTurn}", RandomSeed));
-                if (random.NextFloat() >= Math.Clamp(0.015f * actor.Personality.NavalInvasion, 0f, 0.1f)) continue;
-                var targets = Provinces.Where(p => p.ControllerId == target.Id && (!HasProvincePortData || p.HasPort) &&
-                    !ConquestEvents.Any(c => c.Active && c.ProvinceId == p.Id) && !ProvinceBattles.Any(b => b.Active && b.ProvinceId == p.Id)).ToList();
+                if (!relation.AtWar) continue;
+                var first = Nation(relation.NationA);
+                var second = Nation(relation.NationB);
+                if (first is null || second is null || first.IsDisabled || second.IsDisabled) continue;
+                if (first.Id == actor.Id) opponents.Add(second.Id);
+                else if (second.Id == actor.Id) opponents.Add(first.Id);
+            }
+            foreach (var minor in MinorNations.Where(m => !m.IsDissolved && OwnersAtWar(actor.Id, m.Id)).ToArray())
+                opponents.Add(minor.Id);
+            foreach (string opponentId in opponents.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal))
+            {
+                if (!OwnersAtWar(actor.Id, opponentId)) continue;
+                var random = new BattleRandom(AiPersonality.Mix(
+                    $"ai-province/{actor.Id}/{opponentId}/{actor.Id}/{CurrentTurn}", RandomSeed));
+                if (random.NextFloat() >= Math.Clamp(0.015f * actor.Personality!.NavalInvasion, 0f, 0.1f)) continue;
+                var targets = Provinces.Where(p => p.ControllerId == opponentId && (!HasProvincePortData || p.HasPort) &&
+                    !ConquestEvents.Any(c => c.Active && c.ProvinceId == p.Id) &&
+                    !ProvinceBattles.Any(b => b.Active && b.ProvinceId == p.Id)).ToList();
                 if (targets.Count == 0) continue;
                 var province = targets[random.Index(targets.Count)];
-                StartNavalInvasion(actor, target, province.Id, duringTurn: true, out _);
+                StartNavalInvasion(actor.Id, opponentId, province.Id, duringTurn: true, out _);
             }
+        }
+        foreach (var minor in MinorNations.Where(m => !m.IsDissolved && m.WarTargetId is { Length: > 0 }).ToArray())
+        {
+            string? targetId = minor.WarTargetId;
+            if (targetId is null || !OwnerAvailable(targetId) || !OwnersAtWar(minor.Id, targetId)) continue;
+            var random = new BattleRandom(AiPersonality.Mix(
+                $"ai-minor-province/{minor.Id}/{targetId}/{CurrentTurn}", RandomSeed));
+            float chance = Math.Clamp(Params.GetFloat("minor_invasion_chance", 0.04f) * (1f + minor.Ships * 0.05f), 0f, 0.25f);
+            if (random.NextFloat() >= chance) continue;
+            var targets = Provinces.Where(p => p.ControllerId == targetId && (!HasProvincePortData || p.HasPort) &&
+                !ConquestEvents.Any(c => c.Active && c.ProvinceId == p.Id) &&
+                !ProvinceBattles.Any(b => b.Active && b.ProvinceId == p.Id)).ToList();
+            if (targets.Count == 0) continue;
+            var province = targets[random.Index(targets.Count)];
+            StartNavalInvasion(minor.Id, targetId, province.Id, duringTurn: true, out _);
         }
     }
 }

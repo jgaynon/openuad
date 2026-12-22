@@ -49,6 +49,7 @@ internal static class P1Tests
         yield return ("AI needed-tonnage planning sizes detachments per front and adapts to enemy strength", AiNeededTonnageFrontPlanning);
         yield return ("Mission acc weather, flags and Hard/Legendary limits parse and apply", MissionAccFlagsAndHigherDifficultyLimits);
         yield return ("Full preparation months simulate economy, research, AI fleets, minor progression and events before turn 0", FullPreparationMonthsSimulation);
+        yield return ("Medium/minor nations can be invaded and invade or defend in naval and land province operations", MinorNationProvinceInvasionsAndLandBattles);
     }
 
     private static void Assert(bool cond, string msg)
@@ -765,6 +766,72 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MinorNationProvinceInvasionsAndLandBattles()
+    {
+        var p = Params(("minor_peace_chance", "0"), ("minor_diplomacy_event_chance", "0"),
+            ("minor_invasion_chance", "0"), ("minor_war_min_months", "99"));
+        var sim = Sim(p);
+        var human = sim.Nations[0];
+        human.StateBudget = 10_000_000_000d;
+        sim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800, WarTargetId = "a", RivalId = "a", Tension = 100f, WarStartTurn = 0,
+        });
+        sim.Provinces.Add(new ProvinceState("pm1", "m1", 100_000, 2f)
+        {
+            AnnualIncome = 5_000, HasPort = true, PreviousOwner = "m1",
+        });
+        human.Fleet.Add(Ship("A Fleet", 30_000f));
+        Assert(sim.IsMinorHostileTo("m1", human.Id), "a minor war target is hostile to the major");
+        Assert(sim.TryStartNavalInvasion(human, "m1", "pm1", out string? problem1),
+            $"a major can launch a naval invasion against a hostile minor: {problem1}");
+        Assert(sim.ConquestEvents.Any(c => c.Active && c.AttackerId == human.Id && c.DefenderId == "m1" && c.ProvinceId == "pm1"),
+            "minor-defended naval invasion is recorded");
+        for (int i = 0; i < 3; i++) sim.NextTurn();
+        Assert(sim.Provinces.Single(prov => prov.Id == "pm1").ControllerId == human.Id &&
+            sim.MinorNationById("m1")!.IsDissolved && sim.MinorProvinces("m1").Count == 0,
+            "a naval invasion captures a minor province and dissolves a landless minor");
+
+        sim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, false)
+        {
+            ProvinceCount = 1, Ships = 0, FleetPower = 0, WarTargetId = "a", RivalId = "a", Tension = 100f, WarStartTurn = 0,
+        });
+        sim.Provinces.Add(new ProvinceState("pm2", "m2", 100_000, 2f)
+        {
+            AnnualIncome = 5_000, HasPort = false, PreviousOwner = "m2",
+        });
+        Assert(sim.TryStartProvinceBattle(human, "m2", "pm2", out string? problem2),
+            $"a major can launch a land offensive against a minor: {problem2}");
+        Assert(sim.ProvinceBattles.Any(b => b.Active && b.AttackerId == human.Id && b.DefenderId == "m2" &&
+            b.ProvinceId == "pm2"), "minor-defended land battle is recorded");
+        for (int i = 0; i < 12 && sim.MinorNationById("m2") is { IsDissolved: false }; i++) sim.NextTurn();
+        Assert(sim.Provinces.Single(prov => prov.Id == "pm2").ControllerId == human.Id &&
+            sim.MinorNationById("m2")!.IsDissolved, "a land offensive captures a minor province and dissolves the minor");
+
+        var rival = sim.Nations[1];
+        rival.StateBudget = 5_000_000;
+        rival.Fleet.Clear();
+        sim.MinorNations.Add(new MinorNation("m3", "Minor Three", 5000, true)
+        {
+            ProvinceCount = 2, Ships = 8, FleetPower = 3200, WarTargetId = "b", RivalId = "b", Tension = 100f, WarStartTurn = 0,
+        });
+        sim.Provinces.Add(new ProvinceState("pm3", "m3", 100_000, 2f)
+        {
+            AnnualIncome = 5_000, HasPort = true, PreviousOwner = "m3",
+        });
+        double rivalBudget = rival.StateBudget;
+        double minorIncome = sim.MinorNationById("m3")!.ProvinceIncome;
+        int minorCount = sim.MinorNationById("m3")!.ProvinceCount;
+        Assert(sim.TryStartNavalInvasion("m3", "b", "pb", out string? problem3),
+            $"a minor can launch its own naval invasion against a major: {problem3}");
+        for (int i = 0; i < 3; i++) sim.NextTurn();
+        Assert(sim.Provinces.Single(prov => prov.Id == "pb").ControllerId == "m3" &&
+            sim.MinorNationById("m3")!.ProvinceCount == minorCount + 1 &&
+            sim.MinorNationById("m3")!.ProvinceIncome > minorIncome &&
+            rival.StateBudget < rivalBudget,
+            "a minor naval invasion captures a major province and moves its income");
     }
 
     private static void FullPreparationMonthsSimulation()
