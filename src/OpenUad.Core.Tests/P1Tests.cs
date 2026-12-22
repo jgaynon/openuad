@@ -44,6 +44,7 @@ internal static class P1Tests
         yield return ("Refit flaw repair and random convoy loss events update economy and bookkeeping", RefitFlawRepairAndRandomConvoyEvents);
         yield return ("Campaign preparation years control AI starting-fleet generation", PreparationYearsControlStartingFleets);
         yield return ("Polygon minefield areas and tactical pre-battle mine damage work", PolygonAndTacticalMinefields);
+        yield return ("Minefield route checks follow sea-passage bends in both directions", BendAwareMinefieldRouteChecks);
         yield return ("Alliance blocs stack blockade power, ally lists and coalition blockade detection", BlockadeAllianceBlocs);
         yield return ("Mission range, damage, move_aside, random_pos and difficulty limits apply", MissionRangeDamageMoveAsideRandomPosAndDifficultyLimits);
         yield return ("Medium/minor nations own real provinces, run independent diplomacy and fight task-force battles", MinorProvincesDiplomacyAndTaskForceCombat);
@@ -2151,6 +2152,53 @@ internal static class P1Tests
             "tactical battle applies pre-battle mine damage to ships entering a mined sea area");
         Assert(engagement!.Simulation.Ships.Where(s => s.Spec.Side == 0).Any(s => s.Sections.Any(sec => sec.Flooding)),
             "tactical mine strikes can flood underwater sections before the fight starts");
+    }
+
+    private static void BendAwareMinefieldRouteChecks()
+    {
+        var p = Params(("sub_zone_radius_min", "10"));
+        var sim = Sim(p);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        var map = new CampaignMap(new[]
+        {
+            new CampaignPlace("homeA", "A port", CampaignPlaceKind.Port, 0, 0, player.Id),
+            new CampaignPlace("homeB", "B port", CampaignPlaceKind.Port, 10, 0, rival.Id),
+            new CampaignPlace("bend", "Bend sea", CampaignPlaceKind.SeaArea, 5, 5),
+        }, new[]
+        {
+            new SeaPassage("homeA", "homeB", 2, new ChartCoordinate(5, 5)),
+            new SeaPassage("homeA", "bend", 1),
+            new SeaPassage("homeB", "bend", 1),
+        });
+        sim.ConfigureFleetTheatre(map, new[]
+        {
+            new FleetStation(player.Id, "A port") { HomePortId = "homeA", PatrolAreaId = "bend", LocationId = "homeA", Position = FleetPosition.HomePort },
+            new FleetStation(rival.Id, "B port") { HomePortId = "homeB", PatrolAreaId = "bend", LocationId = "homeB", Position = FleetPosition.HomePort },
+        });
+        var circle = new MinefieldState
+        {
+            OwnerId = rival.Id, LocationId = "bend", RadiusKm = 80f, Strength = 1000f, Active = true,
+        };
+        sim.Minefields.Add(circle);
+        string label = $"bend-aware route checks (forward={sim.HostileMinefieldsOnRoute(player, "homeA", "homeB").Count}, " +
+            $"reverse={sim.HostileMinefieldsOnRoute(player, "homeB", "homeA").Count})";
+        Assert(sim.HostileMinefieldsOnRoute(player, "homeA", "homeB").Any(f => ReferenceEquals(f, circle)),
+            "a circular field on a passage bend is detected even when the direct chord misses it " + label);
+        Assert(sim.HostileMinefieldsOnRoute(player, "homeB", "homeA").Any(f => ReferenceEquals(f, circle)),
+            "the reverse leg follows the same passage bend " + label);
+        var polygon = new[]
+        {
+            new ChartCoordinate(4.95, 4.95), new ChartCoordinate(5.05, 4.95),
+            new ChartCoordinate(5.05, 5.05), new ChartCoordinate(4.95, 5.05),
+        };
+        sim.Minefields.Remove(circle);
+        var polygonField = sim.AddMinefieldPolygon(rival.Id, "bend", polygon, 1000f);
+        Assert(polygonField is not null &&
+            sim.HostileMinefieldsOnRoute(player, "homeA", "homeB").Any(f => ReferenceEquals(f, polygonField)),
+            "a polygon field on a passage bend is detected through bent sub-segments");
     }
 
     private static void PreparationYearsControlStartingFleets()

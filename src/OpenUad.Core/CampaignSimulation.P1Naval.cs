@@ -571,24 +571,35 @@ public sealed partial class CampaignSimulation
         var from = theatre.Map.FindPlace(fromId);
         var to = theatre.Map.FindPlace(toId);
         if (from is null || to is null) return false;
-        if (field.Polygon.Count >= 3)
-            return SegmentIntersectsPolygon(new ChartCoordinate(from.Longitude, from.Latitude),
-                new ChartCoordinate(to.Longitude, to.Latitude), field.Polygon);
-        if (field.RadiusKm <= 0f) return false;
-        var center = theatre.Map.FindPlace(field.LocationId);
-        if (center is null) return false;
-        // Closest approach of the route leg to the field centre in local kilometres, so a leg that clips
-        // a circular field near either end is detected even when its midpoint lies outside the radius.
-        double lonScale = 111.0 * Math.Cos(center.Latitude * Math.PI / 180.0);
-        double ax = (from.Longitude - center.Longitude) * lonScale;
-        double ay = (from.Latitude - center.Latitude) * 111.0;
-        double bx = (to.Longitude - center.Longitude) * lonScale;
-        double by = (to.Latitude - center.Latitude) * 111.0;
-        double dx = bx - ax, dy = by - ay;
-        double lengthSquared = dx * dx + dy * dy;
-        double t = lengthSquared <= 1e-12 ? 0.0 : Math.Clamp(-(ax * dx + ay * dy) / lengthSquared, 0.0, 1.0);
-        double closestX = ax + t * dx, closestY = ay + t * dy;
-        return Math.Sqrt(closestX * closestX + closestY * closestY) <= field.RadiusKm;
+        var points = new List<ChartCoordinate> { new(from.Longitude, from.Latitude) };
+        // Chart passages may bend through a waypoint; test every sub-segment, not just the chord.
+        if (theatre.Map.FindPassage(fromId, toId)?.Bend is { } bend) points.Add(bend);
+        points.Add(new ChartCoordinate(to.Longitude, to.Latitude));
+        var center = field.Polygon.Count >= 3 ? null : theatre.Map.FindPlace(field.LocationId);
+        if (field.Polygon.Count < 3 && (field.RadiusKm <= 0f || center is null)) return false;
+        double lonScale = center is null ? 1.0 : 111.0 * Math.Cos(center.Latitude * Math.PI / 180.0);
+        for (int i = 1; i < points.Count; i++)
+        {
+            var a = points[i - 1];
+            var b = points[i];
+            if (field.Polygon.Count >= 3)
+            {
+                if (SegmentIntersectsPolygon(a, b, field.Polygon)) return true;
+                continue;
+            }
+            // Closest approach of the route sub-segment to the field centre in local kilometres, so a leg
+            // that clips a circular field near either end is detected even when its midpoint lies outside.
+            double ax = (a.Longitude - center!.Longitude) * lonScale;
+            double ay = (a.Latitude - center.Latitude) * 111.0;
+            double bx = (b.Longitude - center.Longitude) * lonScale;
+            double by = (b.Latitude - center.Latitude) * 111.0;
+            double dx = bx - ax, dy = by - ay;
+            double lengthSquared = dx * dx + dy * dy;
+            double t = lengthSquared <= 1e-12 ? 0.0 : Math.Clamp(-(ax * dx + ay * dy) / lengthSquared, 0.0, 1.0);
+            double closestX = ax + t * dx, closestY = ay + t * dy;
+            if (Math.Sqrt(closestX * closestX + closestY * closestY) <= field.RadiusKm) return true;
+        }
+        return false;
     }
 
     /// <summary>Active hostile fields affecting a nation at a place (including polygon areas).</summary>
