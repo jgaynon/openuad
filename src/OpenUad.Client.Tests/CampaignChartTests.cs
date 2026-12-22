@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Chickensoft.GoDotTest;
@@ -51,6 +54,45 @@ public class CampaignChartTests : TestClass
         float centerLonAfter = view.Position.X + view.Size.X * 0.5f;
         Check.That(centerLonAfter > centerLonBefore + 1f, $"dragging left pans east ({centerLonBefore} -> {centerLonAfter})");
         chart._GuiInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = new Vector2(400, 300) });
+    }
+
+    [Test]
+    public void RuntimeFlagTexturesResolveForMapPortsAndTokens()
+    {
+        string folder = Directory.CreateTempSubdirectory("openuad-chart-flags-").FullName;
+        try
+        {
+            string flagsDir = Path.Combine(folder, "Flags");
+            Directory.CreateDirectory(flagsDir);
+            File.WriteAllText(Path.Combine(folder, "flags.csv"),
+                "@name,civilFlag,navalFlag,civilGovFlags,navalGovFlags\n" +
+                "netherlands,dutch.png,dutchNaval.png,\"Monarchy(dutch.png), Fascists(dutchFascist.png), Communists(dutchCommunist.png), Democracy(dutch.png)\"," +
+                "\"Monarchy(dutchNaval.png), Fascists(dutchFascistNaval.png), Communists(dutchNaval.png), Democracy(dutchNaval.png)\"\n");
+            var normal = Image.CreateEmpty(2, 1, false, Image.Format.Rgba8);
+            normal.Fill(Colors.Red);
+            normal.SavePng(Path.Combine(flagsDir, "dutchNaval.png"));
+            var fascist = Image.CreateEmpty(3, 1, false, Image.Format.Rgba8);
+            fascist.Fill(Colors.Blue);
+            fascist.SavePng(Path.Combine(flagsDir, "dutchFascistNaval.png"));
+            var chart = new CampaignChart();
+            chart.SetFlagDirectories(MissionFlags.DefaultDirectories(folder));
+            var defaultTexture = chart.ResolveOwnerFlagTexture("netherlands");
+            chart.SetFlagGovernments(new Dictionary<string, string> { ["netherlands"] = "Fascists" });
+            var fascistTexture = chart.ResolveOwnerFlagTexture("netherlands");
+            var missing = chart.ResolveOwnerFlagTexture("unknown");
+            Check.That(defaultTexture is not null && defaultTexture.GetWidth() == 2 &&
+                fascistTexture is not null && fascistTexture.GetWidth() == 3 &&
+                !ReferenceEquals(defaultTexture, fascistTexture) && missing is null,
+                "campaign chart resolves and caches alias/government flag textures with safe fallback");
+            chart.SetFlagDirectories(new[] { Path.Combine(folder, "missing") });
+            Check.That(chart.ResolveOwnerFlagTexture("netherlands") is null,
+                "changing flag folders clears cached chart textures and falls back");
+            chart.Free();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Test]

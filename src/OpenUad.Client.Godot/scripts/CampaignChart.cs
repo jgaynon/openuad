@@ -68,6 +68,9 @@ public partial class CampaignChart : Control
     private IReadOnlyList<ImportedTaskForce> _importedTaskForces = Array.Empty<ImportedTaskForce>();
     private IReadOnlyList<ImportedTaskForce> _taskForceMarkers = Array.Empty<ImportedTaskForce>();
     private IReadOnlyList<MinefieldState> _minefields = Array.Empty<MinefieldState>();
+    private IReadOnlyList<string> _flagDirectories = Array.Empty<string>();
+    private IReadOnlyDictionary<string, string> _flagGovernments = new Dictionary<string, string>();
+    private readonly Dictionary<string, Texture2D?> _flagTextures = new(StringComparer.OrdinalIgnoreCase);
     private string? _selectedTaskForce;
     private string? _selectedProvince;
 
@@ -82,6 +85,41 @@ public partial class CampaignChart : Control
     {
         get => _startWorldView;
         set => _startWorldView = value;
+    }
+
+    /// <summary>Supplies read-only vanilla flag folders for port/task-force flags; missing files keep code-drawn colours.</summary>
+    public void SetFlagDirectories(IReadOnlyList<string>? directories)
+    {
+        _flagDirectories = directories is null ? Array.Empty<string>() : directories.ToArray();
+        _flagTextures.Clear();
+        QueueRedraw();
+    }
+
+    /// <summary>Supplies per-nation government flag tags (Monarchy/Fascists/Communists/Democracy) for texture lookup.</summary>
+    public void SetFlagGovernments(IReadOnlyDictionary<string, string>? governments)
+    {
+        var next = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (governments is not null)
+            foreach (var (id, tag) in governments) next[id] = tag;
+        bool changed = next.Count != _flagGovernments.Count ||
+            next.Any(pair => !_flagGovernments.TryGetValue(pair.Key, out var existing) ||
+                !string.Equals(existing, pair.Value, StringComparison.OrdinalIgnoreCase));
+        if (!changed) return;
+        _flagGovernments = next;
+        QueueRedraw();
+    }
+
+    /// <summary>Resolves and caches a nation's runtime flag texture; null leaves the code-drawn flag fallback.</summary>
+    public Texture2D? ResolveOwnerFlagTexture(string? ownerId)
+    {
+        if (string.IsNullOrWhiteSpace(ownerId) || _flagDirectories.Count == 0) return null;
+        string key = ownerId.Trim();
+        _flagGovernments.TryGetValue(key, out string? government);
+        string cacheKey = key + "|" + (government ?? "");
+        if (_flagTextures.TryGetValue(cacheKey, out var cached)) return cached;
+        var texture = MissionFlags.TryLoadTexture(key, _flagDirectories, government);
+        _flagTextures[cacheKey] = texture;
+        return texture;
     }
 
     /// <summary>Supplies the vanilla world map the first time the chart draws (null or unavailable falls back to a plain chart).</summary>
@@ -488,7 +526,7 @@ public partial class CampaignChart : Control
             bool selected = place.Id == _selected;
             var color = place.Kind == CampaignPlaceKind.Port ? OwnerColor(place.OwnerId, Port) : Ink;
             if (selected) DrawArc(point, 12, 0, Mathf.Tau, 28, SelectedRoute, 2, true);
-            if (place.Kind == CampaignPlaceKind.Port) DrawPortFlag(point, color);
+            if (place.Kind == CampaignPlaceKind.Port) DrawPortFlag(point, color, place.OwnerId);
             else DrawSeaMarker(point);
             if (selected || (!worldScale && place.Kind == CampaignPlaceKind.SeaArea) ||
                 (!worldScale && place.Kind == CampaignPlaceKind.Port && _geography.Size.X <= 50f))
@@ -516,7 +554,7 @@ public partial class CampaignChart : Control
             token = token.Clamp(inset.Position, inset.End);
             bool selected = tf.Id == _selectedTaskForce;
             var ownerColor = OwnerColor(tf.NationId, tf.IsPlayer ? SelectedRoute : Rival);
-            DrawShipToken(token, ownerColor, selected, 0.95f);
+            DrawShipToken(token, ownerColor, selected, 0.95f, tf.NationId);
             if (selected || (!worldScale && tf.ShipCount > 0))
             {
                 const int fontSize = 12;
@@ -842,9 +880,10 @@ public partial class CampaignChart : Control
     {
         var point = Project(place);
         if (!_chart.HasPoint(point)) return;
-        var color = place.Kind == CampaignPlaceKind.Port ? OwnerColor(_theatre?.PortOwner(place), Port) : Ink;
+        string? ownerId = _theatre?.PortOwner(place);
+        var color = place.Kind == CampaignPlaceKind.Port ? OwnerColor(ownerId, Port) : Ink;
         if (place.Id == _selected) DrawArc(point, 12, 0, Mathf.Tau, 28, SelectedRoute, 2, true);
-        if (place.Kind == CampaignPlaceKind.Port) DrawPortFlag(point, color);
+        if (place.Kind == CampaignPlaceKind.Port) DrawPortFlag(point, color, ownerId);
         else DrawSeaMarker(point);
         if (_geography.Size.X <= 140f || place.Id == _selected)
         {
@@ -885,7 +924,7 @@ public partial class CampaignChart : Control
             var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
             token = token.Clamp(inset.Position, inset.End);
             var ownerColor = OwnerColor(station.NationId, station.NationId == _playerId ? SelectedRoute : Rival);
-            DrawShipToken(token, ownerColor, station.NationId == _playerId, 0.95f);
+            DrawShipToken(token, ownerColor, station.NationId == _playerId, 0.95f, station.NationId);
         }
     }
 
@@ -911,7 +950,7 @@ public partial class CampaignChart : Control
             var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
             var token = point.Clamp(inset.Position, inset.End);
             var ownerColor = OwnerColor(tf.NationId, tf.IsPlayer ? SelectedRoute : Rival);
-            DrawShipToken(token, ownerColor, tf.IsPlayer, 0.9f);
+            DrawShipToken(token, ownerColor, tf.IsPlayer, 0.9f, tf.NationId);
             if (!worldScale && (tf.IsPlayer || tf.ShipCount > 0))
                 DrawMapLabel(font, token + new Vector2(8, -4), $"{tf.Name} ({tf.ShipCount})", 11, ownerColor, true);
         }
@@ -921,7 +960,7 @@ public partial class CampaignChart : Control
         id is { Length: > 0 } key && _ownerColors.TryGetValue(key, out var color) ? color : fallback;
 
     /// <summary>A small cream ship silhouette with a nation-coloured flag, like the original's task-force tokens.</summary>
-    private void DrawShipToken(Vector2 center, Color owner, bool selected, float scale = 1f)
+    private void DrawShipToken(Vector2 center, Color owner, bool selected, float scale = 1f, string? ownerId = null)
     {
         if (selected) DrawArc(center, 12 * scale, 0, Mathf.Tau, 24, SelectedRoute, 2, true);
         Vector2 P(float x, float y) => center + new Vector2(x, y) * scale;
@@ -934,19 +973,21 @@ public partial class CampaignChart : Control
         DrawRect(new Rect2(P(-3f, -4.5f), new Vector2(6, 3.5f) * scale), new Color("#20231f"), false, 0.9f);
         // Owner flag at the stern, outlined so dark navy colours stay readable on water.
         var flag = new Rect2(P(-8.5f, -4.8f), new Vector2(4.2f, 3.2f) * scale);
-        DrawRect(flag, owner);
+        if (ResolveOwnerFlagTexture(ownerId) is { } texture) DrawTextureRect(texture, flag, false);
+        else DrawRect(flag, owner);
         DrawRect(flag, new Color("#f5f0e2"), false, 0.9f);
         DrawRect(flag, new Color("#20231f"), false, 1.2f);
     }
 
-    private void DrawPortFlag(Vector2 point, Color owner)
+    private void DrawPortFlag(Vector2 point, Color owner, string? ownerId = null)
     {
         var pole = new Color("#22241f");
         var flag = new Rect2(point + new Vector2(-1.5f, -13f), new Vector2(11f, 6.5f));
         DrawLine(point + new Vector2(-2.5f, 2f), point + new Vector2(-2.5f, -12.5f), new Color(0.06f, 0.08f, 0.07f, 0.45f), 2.2f, true);
         DrawLine(point + new Vector2(-2.5f, 2f), point + new Vector2(-2.5f, -12.5f), pole, 1.4f, true);
         DrawRect(new Rect2(flag.Position + new Vector2(1.2f, 1.4f), flag.Size), new Color(0.05f, 0.07f, 0.06f, 0.42f));
-        DrawRect(flag, owner);
+        if (ResolveOwnerFlagTexture(ownerId) is { } texture) DrawTextureRect(texture, flag, false);
+        else DrawRect(flag, owner);
         DrawRect(flag, new Color("#f5f0e2"), false, 0.9f);
         DrawRect(flag, pole, false, 1.2f);
         DrawCircle(point, 2.3f, new Color("#f5f0e2"));

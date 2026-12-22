@@ -55,6 +55,7 @@ public partial class MainShell
     {
         var frame = new Control { Name = "Campaign Map", ClipContents = true };
         _campaignChart = new CampaignChart();
+        _campaignChart.SetFlagDirectories(MissionFlags.DefaultDirectories(_installRoot));
         _campaignChart.WorldMapLoader = LoadVanillaWorldMap;
         _campaignChart.StartWorldView = OS.GetCmdlineUserArgs().Contains("--world-map");
         _campaignChart.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -491,6 +492,7 @@ public partial class MainShell
     private void RefreshCampaignMap()
     {
         _campaignChart.SetOwnerColors(OwnerColors());
+        _campaignChart.SetFlagGovernments(OwnerGovernments());
         _campaignChart.SetMinefields(_sim.Minefields);
         if (_sim.FleetTheatre is null && HasImportedMapData())
         {
@@ -642,6 +644,15 @@ public partial class MainShell
                 destLon is not null ? lon : null, destLat is not null ? lat : null, destLon, destLat));
         }
         return markers;
+    }
+
+    private Dictionary<string, string> OwnerGovernments()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var nation in _sim.Nations)
+            if (!nation.IsDisabled)
+                result[nation.Id] = MissionFlags.GovernmentTag(nation.Government, nation.MainParty);
+        return result;
     }
 
     /// <summary>Nation colours from the game's players table for map flags, with a fallback palette.</summary>
