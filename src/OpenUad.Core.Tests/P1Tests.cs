@@ -36,6 +36,7 @@ internal static class P1Tests
         yield return ("Convoy transport losses cut transport capacity and income, award war score, dissipate monthly and save", ConvoyTransportEconomics);
         yield return ("Medium/minor nations grow, research, build fleets, aid allies and dissolve when landless", MinorNationProgression);
         yield return ("Local saved designs persist, obsolete designs block orders and save round-trips", DesignPersistenceAndObsolete);
+        yield return ("AI admiral names, personality fleet strategy and legacy save conversion work and persist", AiAdmiralsStrategyAndSaveMigration);
     }
 
     private static void Assert(bool cond, string msg)
@@ -749,6 +750,70 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void AiAdmiralsStrategyAndSaveMigration()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var personalities = AiPersonality.FromGameData(data);
+        var britainPersonality = personalities["britain_ai"];
+        Assert(britainPersonality.AdmiralNamesByDecade.Count >= 2 &&
+            britainPersonality.AdmiralNameAt(1900) is { Length: > 0 } &&
+            britainPersonality.AdmiralNameAt(1940) is { Length: > 0 }, "personality parses per-decade admiral names");
+        Assert(AiPersonality.RandomAdmiral(data, "germany", 42) is { Length: > 0 }, "aiAdmirals table yields a random admiral name");
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 123);
+        sim.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        sim.AssignPersonalities(data);
+        var germany = sim.Nations.First(n => n.Id == "germany");
+        Assert(sim.Nations.First(n => n.IsHuman).AdmiralName == "" && germany.AdmiralName.Length > 0,
+            "AI nations get admiral names while the player stays unnamed");
+        Assert(germany.Personality is not null && germany.Personality.SeaControlProbability >= 0f &&
+            germany.Personality.ProtectProbability >= 0f && germany.Personality.InvadeProbability >= 0f,
+            "personality role probabilities parse");
+        sim.GenerateStartingFleets(data, catalog, skipHuman: false, maxShipsPerNation: 6);
+        sim.ConfigureAiShipbuilding(data, catalog, maxShipsPerNation: 6, maxConcurrentBuilds: 2);
+        var relation = sim.Relations.FirstOrDefault(r =>
+            (r.NationA == "britain" && r.NationB == "germany") || (r.NationA == "germany" && r.NationB == "britain"));
+        if (relation is not null) { relation.AtWar = true; relation.Tension = -100f; }
+        bool sawRefit = false;
+        for (int turn = 0; turn < 24; turn++)
+        {
+            var summary = sim.NextTurn();
+            if (summary.Reports.Any(r => r.Contains("refitting", StringComparison.OrdinalIgnoreCase))) sawRefit = true;
+        }
+        Assert(sim.Nations.Where(n => !n.IsHuman && n.IsMajorPower).Any(n => n.Fleet.Any(s => s.Role != 0)),
+            "AI assigns personality-driven fleet roles during war");
+        Assert(sawRefit, "AI personalities refit ships during monthly progression");
+        Assert(germany.AdmiralName.Length > 0, "AI admiral name remains populated across turns");
+
+        // Save round-trip preserves admiral names/roles, and an older version-1 JSON snapshot converts to current.
+        string folder = Directory.CreateTempSubdirectory("openuad-ai-strategy-").FullName;
+        string path = Path.Combine(folder, "strategy.openuad");
+        OpenUadCampaignSave.Write(path, sim);
+        var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+        Assert(loaded.Nations.First(n => n.Id == "germany").AdmiralName == germany.AdmiralName,
+            "AI admiral names survive save/load");
+        Assert(loaded.Nations.Where(n => !n.IsHuman).SelectMany(n => n.Fleet).Any(s => s.Role != 0),
+            "AI ship roles survive save/load");
+        string legacy = Path.Combine(folder, "legacy.openuad");
+        string json = File.ReadAllText(path);
+        int versionAt = json.IndexOf("\"version\":", StringComparison.Ordinal);
+        Assert(versionAt >= 0, "save JSON contains a version field");
+        int valueStart = json.IndexOf(':', versionAt) + 1;
+        int valueEnd = valueStart;
+        while (valueEnd < json.Length && (char.IsWhiteSpace(json[valueEnd]) || char.IsDigit(json[valueEnd]))) valueEnd++;
+        json = json[..valueStart] + " 1" + json[valueEnd..];
+        File.WriteAllText(legacy, json);
+        Assert(OpenUadCampaignSave.ReadVersion(legacy) == 1, "legacy save reports version 1");
+        Assert(OpenUadCampaignSave.Read(legacy, sim.Params, sim.BattleRules).CurrentTurn == sim.CurrentTurn,
+            "legacy version-1 snapshot still loads");
+        string migrated = Path.Combine(folder, "migrated.openuad");
+        OpenUadCampaignSave.ResaveCurrent(legacy, migrated, sim.Params, sim.BattleRules);
+        Assert(OpenUadCampaignSave.ReadVersion(migrated) == OpenUadCampaignSave.SaveVersion,
+            "legacy save converts to the current version");
+        Assert(OpenUadCampaignSave.Read(migrated, sim.Params, sim.BattleRules).Nations.Count == sim.Nations.Count,
+            "converted save loads with the same nations");
     }
 
     private static void DesignPersistenceAndObsolete()

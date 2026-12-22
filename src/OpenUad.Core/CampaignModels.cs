@@ -180,6 +180,8 @@ public sealed class NationState
     public float Unrest { get; set; }
     public float Reputation { get; set; }
     public float Respect { get; set; }
+    /// <summary>The AI admiral's name for this nation (empty for the player), shown in reports and the overview.</summary>
+    public string AdmiralName { get; set; } = "";
     public int Government { get; set; }
     public int MainParty { get; set; }
     public float[] PartyShares { get; set; } = new float[5];

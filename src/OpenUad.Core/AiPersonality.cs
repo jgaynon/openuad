@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using OpenUad.Core.Battle;
 using OpenUad.Data;
+using UadCalendar;
 
 namespace OpenUad.Core;
 
@@ -34,6 +35,42 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
     public float NavalInvasion { get; init; } = 0.5f;
     /// <summary>How readily the nation refits ships (<c>aiRefit</c>); 0.25 when absent.</summary>
     public float Refit { get; init; } = 0.25f;
+    /// <summary>Probability weight for sea-control fleet roles (<c>seaControlProbability</c>); 0.5 default.</summary>
+    public float SeaControlProbability { get; init; } = 0.5f;
+    /// <summary>Probability weight for invasion fleet roles (<c>invadeProbability</c>); 0.5 default.</summary>
+    public float InvadeProbability { get; init; } = 0.5f;
+    /// <summary>Probability weight for protect fleet roles (<c>protectProbability</c>); 0.5 default.</summary>
+    public float ProtectProbability { get; init; } = 0.5f;
+    /// <summary>Probability weight for unrestricted submarine warfare (<c>unrestrictedProbability</c>); 0.5 default.</summary>
+    public float UnrestrictedProbability { get; init; } = 0.5f;
+    /// <summary>Historical admiral names from <c>aiTextName</c>, one per ten-year bucket from 1890.</summary>
+    public IReadOnlyList<string> AdmiralNamesByDecade { get; init; } = Array.Empty<string>();
+
+    /// <summary>The historical admiral name for a calendar year, clamped to the listed decades, or null.</summary>
+    public string? AdmiralNameAt(int year)
+    {
+        if (AdmiralNamesByDecade.Count == 0) return null;
+        int index = Math.Clamp((year - CampaignLifecycle.MinStartYear) / 10, 0, AdmiralNamesByDecade.Count - 1);
+        return AdmiralNamesByDecade[index];
+    }
+
+    /// <summary>Picks a deterministic admiral from the game's <c>aiAdmirals</c> table for a nation.</summary>
+    public static string? RandomAdmiral(LoadedGameData data, string nationId, ulong seed)
+    {
+        if (data.GetTable("aiAdmirals") is not { } table) return null;
+        var names = new List<string>();
+        foreach (string id in table.Order)
+        {
+            if (!table.Rows.TryGetValue(id, out var row)) continue;
+            string nation = row.GetValueOrDefault("Nation", row.GetValueOrDefault("nation", "")).Trim();
+            if (!nation.Equals(nationId, StringComparison.OrdinalIgnoreCase)) continue;
+            string first = row.GetValueOrDefault("AdmiralName", row.GetValueOrDefault("admiralName", "")).Trim();
+            string last = row.GetValueOrDefault("AdmiralSurname", row.GetValueOrDefault("admiralSurname", "")).Trim();
+            string full = $"{first} {last}".Trim();
+            if (full.Length > 0) names.Add(full);
+        }
+        return names.Count == 0 ? null : names[new BattleRandom(seed).Index(names.Count)];
+    }
 
     /// <summary>The personality's build ratio for <paramref name="shipClass"/>, or 0 when absent.</summary>
     public float GetShipBuildRatio(string shipClass) =>
@@ -85,6 +122,14 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
                     return v;
             return 1f;
         }
+        float Probability(IReadOnlyDictionary<string, string> row, string column)
+        {
+            foreach (var source in new[] { row, defaults })
+                if (source is not null && float.TryParse(source.GetValueOrDefault(column, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float v)
+                    && float.IsFinite(v))
+                    return Math.Clamp(v, 0f, 1f);
+            return 0.5f;
+        }
         Dictionary<string, float> ParseRatios(IReadOnlyDictionary<string, string>? source, IReadOnlyDictionary<string, float>? fallback = null)
         {
             var ratios = fallback is null
@@ -122,6 +167,13 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
                 Action = Value(row, "aiAction"),
                 NavalInvasion = Value(row, "aiNavalnvasion"),
                 Refit = Value(row, "aiRefit"),
+                SeaControlProbability = Probability(row, "seaControlProbability"),
+                InvadeProbability = Probability(row, "invadeProbability"),
+                ProtectProbability = Probability(row, "protectProbability"),
+                UnrestrictedProbability = Probability(row, "unrestrictedProbability"),
+                AdmiralNamesByDecade = row.GetValueOrDefault("aiTextName", "")
+                    .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                    .Where(n => n != "-1").ToArray(),
             };
             string flag = row.GetValueOrDefault("random", "").Trim();
             if (flag == "1" || flag.Equals("true", StringComparison.OrdinalIgnoreCase)) random.Add(personality);

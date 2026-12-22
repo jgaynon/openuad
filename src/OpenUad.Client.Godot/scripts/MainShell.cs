@@ -1655,11 +1655,12 @@ public partial class MainShell : Control
                 list.AddChild(Ui.Label($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}", 0, UiTheme.Danger));
 
             list.AddChild(Ui.SectionHeader("Nations"));
-            var nations = new SimpleTable("Nation", "Cash", "Budget/mo", "Expenses/mo", "Unrest", "Reputation");
+            var nations = new SimpleTable("Nation", "Admiral", "Cash", "Budget/mo", "Expenses/mo", "Unrest", "Reputation");
             foreach (var n in _sim.Nations.OrderBy(n => n.IsHuman ? 0 : 1).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
             {
                 var bd = EconomyEngine.ComputeMonthlyBreakdown(n, _sim.Params);
-                nations.AddRow(n.DisplayName + (n.IsDisabled ? " (dissolved)" : ""), $"${Ui.Money(n.Cash)}", $"${Ui.Money(bd.MonthlyBudget)}",
+                nations.AddRow(n.DisplayName + (n.IsDisabled ? " (dissolved)" : ""), n.IsHuman ? "-" : n.AdmiralName,
+                    $"${Ui.Money(n.Cash)}", $"${Ui.Money(bd.MonthlyBudget)}",
                     $"${Ui.Money(bd.TotalExpenses)}", $"{n.Unrest:F1}", $"{n.Reputation:F1}");
             }
             list.AddChild(nations);

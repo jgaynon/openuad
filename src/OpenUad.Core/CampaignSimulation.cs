@@ -130,7 +130,11 @@ public sealed partial class CampaignSimulation
     public Func<NationState, int, BattleRandom, FleetShip?>? TransportFactory { get; set; }
 
     /// <summary>Gives the computer nations their personalities by the ruleset's historical AI choice.</summary>
-    public void AssignPersonalities(LoadedGameData data) => AiPersonality.Assign(Nations, data, Ruleset.HistoricalAi, RandomSeed);
+    public void AssignPersonalities(LoadedGameData data)
+    {
+        AiPersonality.Assign(Nations, data, Ruleset.HistoricalAi, RandomSeed);
+        AssignAdmiralNames(data);
+    }
 
     /// <summary>How far apart fleets start, in metres, when no battle type decides it.</summary>
     public float BattleRangeMeters { get; set; } = 8000f;
@@ -196,6 +200,7 @@ public sealed partial class CampaignSimulation
         CurrentTurn++;
         _reports = new List<string>();
         AdvanceCanals();
+        RefreshHistoricalAdmiralNames();
         RefreshBlockadeIncomeFlags();
         var diffMult = EconomyEngine.ReadDifficultyMultipliers(Difficulty, Params);
         double maxMajorBudget = Nations.Where(n => n.IsMajorPower).Select(n => n.StateBudget).DefaultIfEmpty().Max();
@@ -325,6 +330,7 @@ public sealed partial class CampaignSimulation
             ReplenishCrews(nation);
             TrainCrews(nation);
             RunAiShipbuilding(nation);
+            RunAiFleetStrategy(nation);
             AdvanceShipyard(nation);
             AdvanceSubmarineOrders(nation);
             AdvanceShipsInService(nation);

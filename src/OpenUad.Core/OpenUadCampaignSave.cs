@@ -10,6 +10,8 @@ namespace OpenUad.Core;
 public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
+    /// <summary>The current OpenUAD campaign snapshot version written by <see cref="Write"/>.</summary>
+    public const int SaveVersion = Version;
     private const string Format = "OpenUAD.Campaign";
     private const int Version = 11;
     private static readonly JsonSerializerOptions Json = new()
@@ -36,6 +38,32 @@ public static class OpenUadCampaignSave
         var midTurn = campaign.CaptureMidTurnState() ??
             throw new InvalidOperationException("There is no in-progress campaign state to save.");
         WriteSnapshot(path, campaign, midTurn);
+    }
+
+    /// <summary>Reads the schema version of an OpenUAD campaign save without loading the campaign.</summary>
+    public static int ReadVersion(string path)
+    {
+        using var stream = File.OpenRead(SavePath(path));
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("format", out var format) ||
+            format.ValueKind != JsonValueKind.String || format.GetString() != Format ||
+            !root.TryGetProperty("version", out var version) || !version.TryGetInt32(out int number))
+            throw new InvalidDataException("This file is not an OpenUAD campaign.");
+        return number;
+    }
+
+    /// <summary>
+    /// Converts any supported OpenUAD save version (1 through the current schema) into a fresh current-version JSON
+    /// save. The source file is never modified; this is the legacy-save migration/export path.
+    /// </summary>
+    public static void ResaveCurrent(string sourcePath, string destinationPath, ParamStore parameters, BattleRules? battleRules)
+    {
+        if (string.Equals(Path.GetFullPath(SavePath(sourcePath)), Path.GetFullPath(SavePath(destinationPath)), StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Choose a different destination path so the legacy source save is kept intact.", nameof(destinationPath));
+        var campaign = Read(sourcePath, parameters, battleRules);
+        if (campaign.IsAtTurnBoundary) Write(destinationPath, campaign);
+        else WriteBattle(destinationPath, campaign);
     }
 
     private static void WriteSnapshot(string path, CampaignSimulation campaign, CampaignMidTurnSave? midTurn)
@@ -362,7 +390,7 @@ public static class OpenUadCampaignSave
         string[]? UsedEvents = null, int ShipsBuilt = 0, int ShipsLost = 0,
         SubmarineState[]? Submarines = null, SubmarineOrder[]? SubmarineOrders = null,
         float TransportIncomeLoss = 0, float TransportGdpLoss = 0, int TransportsLost = 0,
-        string[]? ObsoleteDesigns = null)
+        string[]? ObsoleteDesigns = null, string AdmiralName = "")
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -384,7 +412,7 @@ public static class OpenUadCampaignSave
             nation.Submarines.Count > 0 ? nation.Submarines.ToArray() : null,
             nation.SubmarineQueue.Count > 0 ? nation.SubmarineQueue.ToArray() : null,
             nation.TransportIncomeLoss, nation.TransportGdpLoss, nation.TransportsLost,
-            nation.ObsoleteDesigns.Count > 0 ? nation.ObsoleteDesigns.ToArray() : null);
+            nation.ObsoleteDesigns.Count > 0 ? nation.ObsoleteDesigns.ToArray() : null, nation.AdmiralName ?? "");
 
         internal NationState Restore()
         {
@@ -408,7 +436,8 @@ public static class OpenUadCampaignSave
                 ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,
                 ShipRepairExpense = ShipRepairExpense, ShipCommissioningExpense = ShipCommissioningExpense,
                 ShipRefitExpense = ShipRefitExpense, AmmunitionExpense = AmmunitionExpense, FuelExpense = FuelExpense,
-                Reputation = Reputation, Respect = Respect, Government = Government, MainParty = MainParty,
+                Reputation = Reputation, Respect = Respect, AdmiralName = AdmiralName ?? "",
+                Government = Government, MainParty = MainParty,
                 PartyShares = PartyShares is { Length: 5 } shares ? shares.ToArray() : new float[5],
                 LastElectionsTurn = LastElectionsTurn, GovernmentChangePenalty = GovernmentChangePenalty,
                 InRevolution = InRevolution, IsDisabled = IsDisabled, TransportCapacityBudget = TransportCapacityBudget,
