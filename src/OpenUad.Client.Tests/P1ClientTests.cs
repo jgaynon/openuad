@@ -469,6 +469,20 @@ public class P1ClientTests : TestClass
             parts["m2"].BoreInches == 0.5f && parts["m2"].Length == 5f && parts["m2"].OffsetX == 3f &&
             parts["m3"].CaliberOverride is null && ConstructorPlacementTools.ApplyGunFittingToSameType(parts, "missing") == 0,
             "apply gun fitting clones overrides to same-part mounts only and ignores missing sources");
+        var sideDrag = ConstructorPlacementTools.ScreenDragToPlacementDelta(10f, 0f, MathF.PI, 26f);
+        var depthDrag = ConstructorPlacementTools.ScreenDragToPlacementDelta(0f, -10f, MathF.PI, 26f);
+        Check.That(MathF.Abs(sideDrag.X) < 0.001f && sideDrag.Y > 0.6f &&
+            depthDrag.X > 0.6f && MathF.Abs(depthDrag.Y) < 0.001f,
+            "screen drag projects onto deck X/Z axes from the current orbit camera");
+        var clamped = ConstructorPlacementTools.OffsetPart(
+            new OpenUad.Core.ShipDesign.PlacedPart("m4", "gun_a") { OffsetX = 59.9f, OffsetZ = 179.9f, OffsetY = 2f, YawOffset = 15f },
+            new Vector2(5f, 5f));
+        var clampedLow = ConstructorPlacementTools.OffsetPart(
+            new OpenUad.Core.ShipDesign.PlacedPart("m5", "gun_a") { OffsetX = -59.9f, OffsetZ = -179.9f },
+            new Vector2(-5f, -5f));
+        Check.That(clamped.OffsetX == 60f && clamped.OffsetZ == 180f && clamped.OffsetY == 2f && clamped.YawOffset == 15f &&
+            clampedLow.OffsetX == -60f && clampedLow.OffsetZ == -180f,
+            "drag placement clamps offsets to constructor ranges while preserving other transform fields");
         string previous = Loc.Language;
         try
         {

@@ -101,6 +101,7 @@ public partial class MainShell : Control
     // Side-on from starboard with the bow to the right, as the original's designer shows a ship.
     private float _cameraAngle = MathF.PI;
     private bool _orbiting;
+    private bool _draggingPart;
     private float _cameraRadius = 26f;
     private float _cameraHeight = 9f;
     private Vector3 _cameraTarget = Vector3.Zero;
@@ -1087,13 +1088,26 @@ public partial class MainShell : Control
         vpContainer.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         var vp = new SubViewport { Size = new Vector2I(960, 720), RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
         vpContainer.AddChild(vp);
-        // Drag to look round the ship, scroll to move in or out.
+        // Left-drag looks round the ship, right-drag moves the selected mounted part on the deck plane,
+        // and the wheel zooms in or out.
         vpContainer.GuiInput += input =>
         {
             switch (input)
             {
                 case InputEventMouseButton { ButtonIndex: MouseButton.Left } button:
                     _orbiting = button.Pressed;
+                    break;
+                case InputEventMouseButton { ButtonIndex: MouseButton.Right } right:
+                    if (right.Pressed)
+                        _draggingPart = SelectedMountedPartKey() is not null;
+                    else if (_draggingPart)
+                    {
+                        _draggingPart = false;
+                        CommitDesignerState();
+                    }
+                    break;
+                case InputEventMouseMotion motion when _draggingPart:
+                    DragSelectedPart(motion.Relative);
                     break;
                 case InputEventMouseButton { ButtonIndex: MouseButton.WheelUp, Pressed: true }:
                     _cameraRadius *= 0.9f; _cameraHeight *= 0.9f;

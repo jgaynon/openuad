@@ -458,6 +458,27 @@ public partial class MainShell
         return _shipCatalog.Parts.TryGetValue(placed.PartName, out var spec) && spec.Type == "gun";
     }
 
+    private void DragSelectedPart(Vector2 relative)
+    {
+        if (_ship is null || SelectedMountedPartKey() is not { } mount) return;
+        var placed = _customParts[mount];
+        var delta = ConstructorPlacementTools.ScreenDragToPlacementDelta(
+            relative.X, relative.Y, _cameraAngle, _cameraRadius);
+        var moved = ConstructorPlacementTools.OffsetPart(placed, delta);
+        if (moved == placed) return;
+        _customParts[mount] = moved;
+        _updatingPartTransform = true;
+        try
+        {
+            _partOffsetX?.SetValueNoSignal(moved.OffsetX);
+            _partOffsetZ?.SetValueNoSignal(moved.OffsetZ);
+        }
+        finally { _updatingPartTransform = false; }
+        Rebuild3DShipPreview();
+        RefreshDesignerStats();
+        UpdatePartsSummaryOnly();
+    }
+
     private void ResetSelectedPartPlacement()
     {
         if (SelectedMountedPartKey() is not { } mount) return;
