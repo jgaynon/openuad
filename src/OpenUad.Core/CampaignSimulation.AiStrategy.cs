@@ -128,7 +128,10 @@ public sealed partial class CampaignSimulation
             bool home = FleetTheatre?.StationFor(nation.Id) is null or { Position: FleetPosition.HomePort };
             if (!home) return;
             var ship = nation.Fleet.Where(s => !s.IsSunk && s.ImportedState is null && !s.Refitting && !s.Mothballed)
-                .OrderBy(s => s.DesignCost ?? s.Spec.Price).ThenBy(s => s.Name, StringComparer.Ordinal).FirstOrDefault();
+                .OrderBy(s => s.ConstructionFlaw is null ? 1 : 0)
+                .ThenBy(s => s.Condition)
+                .ThenBy(s => s.DesignCost ?? s.Spec.Price)
+                .ThenBy(s => s.Name, StringComparer.Ordinal).FirstOrDefault();
             if (ship is null) return;
             int index = nation.Fleet.FindIndex(s => ReferenceEquals(s, ship));
             if (index < 0) return;
@@ -157,7 +160,11 @@ public sealed partial class CampaignSimulation
             DesignClass(_aiCatalog, d) == ship.ShipClass).ToList();
         if (saved.Count > 0)
         {
-            var savedDesign = saved[random.Index(saved.Count)];
+            var savedDesign = saved
+                .OrderByDescending(d => DesignYear(d.Name))
+                .ThenByDescending(d => d.TargetDisplacementTons)
+                .ThenBy(d => d.Name, StringComparer.Ordinal)
+                .First();
             if (BlueprintFleetBuilder.Build(_aiData, _aiCatalog, savedDesign, nation.Id, year, 0, ship.Name, random) is { } built)
             {
                 target = built;
@@ -238,9 +245,37 @@ public sealed partial class CampaignSimulation
             foreach (var old in sameClass.Where(d => DesignYear(d.Name) > 0 && CurrentDate.Year - DesignYear(d.Name) > 15))
                 if (!nation.ObsoleteDesigns.Contains(old.Name, StringComparer.Ordinal)) nation.ObsoleteDesigns.Add(old.Name);
         }
-        if (nation.Designs.Count > 16)
+        // Refresh outdated active plans so the library follows the current year/technology instead of
+        // reusing an initial design forever.
+        int refreshYears = Math.Max(1, Params.GetInt("ai_design_refresh_years", 5));
+        int maxLibrary = Math.Max(1, Params.GetInt("ai_design_library_max", 16));
+        int currentYear = CurrentDate.Year;
+        foreach (string shipClass in AiShipDesigner.SurfaceClasses)
         {
-            foreach (var extra in nation.Designs.Skip(16).ToArray()) nation.Designs.Remove(extra);
+            float ratio = personality.BuildRatios.TryGetValue(shipClass, out float weight) ? weight : 0f;
+            if (ratio <= 0f) continue;
+            var active = nation.Designs.Where(d => !nation.ObsoleteDesigns.Contains(d.Name, StringComparer.Ordinal) &&
+                DesignClass(_aiCatalog, d) == shipClass).ToList();
+            int newestYear = active.Count == 0 ? 0 : active.Max(d => DesignYear(d.Name));
+            if (active.Count > 0 && newestYear > 0 && currentYear - newestYear < refreshYears) continue;
+            if (currentYear <= newestYear) continue;
+            string name = $"{nation.DisplayName} {shipClass.ToUpperInvariant()} {currentYear} Design";
+            if (nation.Designs.Any(d => string.Equals(d.Name, name, StringComparison.Ordinal))) continue;
+            var random = new BattleRandom(AiPersonality.Mix(
+                $"ai-design-refresh/{nation.Id}/{currentYear}/{shipClass}", RandomSeed));
+            if (AiShipDesigner.DesignShip(_aiData, _aiCatalog, nation.Id, shipClass, currentYear, name, random) is { } designed)
+                RecordAiShipDesign(nation, _aiCatalog, designed.Ship, shipClass, currentYear);
+        }
+        foreach (string shipClass in AiShipDesigner.SurfaceClasses)
+        {
+            var sameClass = nation.Designs.Where(d => DesignClass(_aiCatalog, d) == shipClass)
+                .OrderByDescending(d => DesignYear(d.Name)).ToList();
+            foreach (var old in sameClass.Skip(2))
+                if (!nation.ObsoleteDesigns.Contains(old.Name, StringComparer.Ordinal)) nation.ObsoleteDesigns.Add(old.Name);
+        }
+        if (nation.Designs.Count > maxLibrary)
+        {
+            foreach (var extra in nation.Designs.Skip(maxLibrary).ToArray()) nation.Designs.Remove(extra);
         }
     }
 
@@ -250,7 +285,9 @@ public sealed partial class CampaignSimulation
     private static int DesignYear(string name)
     {
         var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length > 0 && int.TryParse(parts.Last(), out int year) ? year : 0;
+        for (int i = parts.Length - 1; i >= 0; i--)
+            if (int.TryParse(parts[i], out int year)) return year;
+        return 0;
     }
 
     private void RecordAiShipDesign(NationState nation, ShipCatalog catalog, FleetShip ship, string shipClass, int year)

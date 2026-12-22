@@ -54,6 +54,7 @@ internal static class P1Tests
         yield return ("Minor nations form defensive pacts that block war, call allies to arms and persist in saves", MinorDefensivePacts);
         yield return ("Land battles model entrenchment, supply, deterministic monthly rolls, casualties and stalled offensives", RicherLandBattleResolution);
         yield return ("Minor non-aggression and trade treaty tiers block war, add trade income and persist in saves", MinorNonAggressionAndTradeTreaties);
+        yield return ("AI design library refreshes plans by year and retires oldest plans as obsolete", AiDesignLibraryRefreshAndObsoleteManagement);
     }
 
     private static void Assert(bool cond, string msg)
@@ -770,6 +771,32 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void AiDesignLibraryRefreshAndObsoleteManagement()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 4242);
+        sim.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        var skip = sim.Nations.Where(n => n.IsMajorPower && n.Id != "germany")
+            .Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        var summary = sim.SimulatePreparationMonths(data, catalog, 180, maxShipsPerNation: 2,
+            maxConcurrentBuilds: 1, skipFleetNations: skip, skipNations: skip);
+        var germany = sim.Nations.First(n => n.Id == "germany");
+        Assert(germany.Designs.Count > 0 && germany.Designs.Count <= 16,
+            $"AI design library stays populated and bounded after long preparation ({germany.Designs.Count})");
+        Assert(germany.Designs.Any(d => d.Name.EndsWith("1885 Design", StringComparison.Ordinal)) &&
+            germany.Designs.Any(d => d.Name.EndsWith("1890 Design", StringComparison.Ordinal)) &&
+            germany.Designs.Any(d => d.Name.EndsWith("1895 Design", StringComparison.Ordinal)),
+            "AI design library refreshes plans every refresh period as the campaign year advances");
+        Assert(germany.ObsoleteDesigns.Count > 0 &&
+            germany.ObsoleteDesigns.Any(name => name.EndsWith("1885 Design", StringComparison.Ordinal)),
+            "oldest AI plans become obsolete once newer refreshed plans exist");
+        Assert(germany.ObsoleteDesigns.All(name => germany.Designs.Any(d => d.Name == name) ||
+            germany.Designs.Count <= 16), "obsolete AI plans are tracked against the design library");
+        Assert(summary.Months == 180 && sim.CurrentTurn == 0 && sim.CurrentDate.Year == 1900,
+            "long preparation restores the campaign to turn 0");
     }
 
     private static void MinorNonAggressionAndTradeTreaties()
