@@ -29,10 +29,10 @@ public partial class MainShell
         var missions = P1Catalogs.Missions(_gameData);
         var wins = MissionProgressStore.Load(MissionProgressPath);
         int required = _gameData?.Params.GetInt("new_game_missions_won", 3) ?? 3;
-        _missionsScreen = new MissionsScreen(missions, wins, required);
+        _missionsScreen = new MissionsScreen(missions, wins, required, _gameData, _shipCatalog);
         AddChild(_missionsScreen);
         ScreenFade.FadeIn(_missionsScreen);
-        _missionsScreen.MissionChosen += (mission, choice) => StartMission(mission, choice);
+        _missionsScreen.MissionLoadoutChosen += (mission, choice, choices) => StartMission(mission, choice, choices);
         _missionsScreen.BattleChosen += ResumeBattle;
         _missionsScreen.BackPressed += () =>
         {
@@ -51,7 +51,7 @@ public partial class MainShell
     private static string MissionDisplayName(MissionSpec mission) => mission.Name;
 
     /// <summary>Starts a scripted mission battle from missions.csv.</summary>
-    private void StartMission(MissionSpec mission, int choice)
+    private void StartMission(MissionSpec mission, int choice, IReadOnlyList<MissionShipChoice>? playerChoices = null)
     {
         if (_battle is null || _gameData is null || _shipCatalog is null || _battleRules is null)
         {
@@ -62,11 +62,26 @@ public partial class MainShell
         {
             ulong seed = 1900UL;
             foreach (char c in mission.Id) seed = seed * 131UL + c;
-            var setup = MissionBuilder.Build(_gameData, _shipCatalog, mission, choice, seed: seed);
-            if (setup is null)
+            MissionSetup? setup;
+            if (playerChoices is { Count: > 0 })
             {
-                GD.PushWarning($"Mission '{mission.Id}' has no stageable enemy hulls.");
-                return;
+                setup = MissionBuilder.BuildWithPlayerChoices(_gameData, _shipCatalog, mission, playerChoices,
+                    out double playerCost, out string? loadoutProblem, choice, seed: seed);
+                if (setup is null)
+                {
+                    GD.PushWarning($"Mission '{mission.Id}' cannot start: {loadoutProblem ?? "no stageable enemy hulls"}");
+                    return;
+                }
+                GD.Print($"[OpenUAD] Mission {mission.Id} fleet cost ${playerCost:N0}");
+            }
+            else
+            {
+                setup = MissionBuilder.Build(_gameData, _shipCatalog, mission, choice, seed: seed);
+                if (setup is null)
+                {
+                    GD.PushWarning($"Mission '{mission.Id}' has no stageable enemy hulls.");
+                    return;
+                }
             }
             var conditions = MissionConditions(setup);
             float missionSpread = mission.Spread > 0f ? Math.Clamp(mission.Spread / 500f, 0.5f, 2f) : 1f;

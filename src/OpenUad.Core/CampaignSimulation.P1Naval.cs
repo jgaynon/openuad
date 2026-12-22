@@ -175,7 +175,15 @@ public sealed partial class CampaignSimulation
         nation.SubmarineQueue.RemoveAt(0);
         var spec = SubmarineClass(order.ClassId);
         double upkeep = spec is null ? 0d : Params.GetFloat("ship_maintenance", 0.05f) * spec.Cost;
-        nation.Submarines.Add(new SubmarineState(order.Name, order.Name, order.ClassId, (int)SubmarineRole.Restricted, false, 1f, 100f, 0f, upkeep));
+        EnsureTaskForce(nation.Id);
+        var main = TaskForces.FirstOrDefault(t => t.NationId == nation.Id && t.IsMain)
+            ?? TaskForces.FirstOrDefault(t => t.NationId == nation.Id);
+        string home = main?.HomePortId ?? PrimaryLocation(nation);
+        string? patrol = main?.PatrolAreaId ?? FleetTheatre?.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.SeaArea)?.Id;
+        nation.Submarines.Add(new SubmarineState(order.Name, order.Name, order.ClassId, (int)SubmarineRole.Restricted, false, 1f, 100f, 0f, upkeep)
+        {
+            LocationId = home, HomePortId = home, PatrolAreaId = patrol,
+        });
         nation.ShipsBuilt++;
         Report("Fleet", $"{nation.DisplayName} commissioned submarine {order.Name}.");
     }
@@ -264,6 +272,7 @@ public sealed partial class CampaignSimulation
     private void AdvanceSubmarineWarfare()
     {
         EnsureTaskForces();
+        EnsureSubmarineLocations();
         foreach (var nation in Nations)
         {
             if (nation.IsDisabled) continue;
@@ -292,12 +301,20 @@ public sealed partial class CampaignSimulation
                         float multiplier = sub.SubRole == SubmarineRole.Unrestricted
                             ? Params.GetFloat("sub_unrestricted_raidingPower_multiplier", 2f)
                             : Params.GetFloat("sub_defend_raidingPower_multiplier", 0.75f);
-                        float raid = spec.RaidingPower / 50_000_000f * multiplier;
+                        float locationFactor = 1f;
+                        if (FleetTheatre is { } theatre && sub.LocationId is { } boatLocation)
+                        {
+                            if (sub.InTransit || (sub.Route?.Count ?? 0) > 0) locationFactor = 0.5f;
+                            else if (theatre.Map.FindPlace(boatLocation) is { Kind: CampaignPlaceKind.SeaArea })
+                                locationFactor = sub.PatrolAreaId == boatLocation ? 1.25f : 0.75f;
+                            else locationFactor = 0.1f;
+                        }
+                        float raid = spec.RaidingPower / 50_000_000f * multiplier * locationFactor;
                         if (raid > 0f)
                         {
                             float before = enemy.TransportCapacity;
                             enemy.TransportCapacity = MathF.Max(0f, enemy.TransportCapacity - raid * 10f);
-                            float vp = spec.RaidingPower / 2_000_000f * multiplier;
+                            float vp = spec.RaidingPower / 2_000_000f * multiplier * locationFactor;
                             if (playerIsA) relation.VictoryPointsA += vp; else relation.VictoryPointsB += vp;
                             Report("Submarines", $"{nation.DisplayName}'s {sub.Name} raided {enemy.DisplayName} shipping " +
                                 $"(-{MathF.Max(0f, before - enemy.TransportCapacity):F1}% transport capacity, +{vp:F1} war score).");
@@ -312,14 +329,17 @@ public sealed partial class CampaignSimulation
                     var random = new BattleRandom(AiPersonality.Mix($"subwar/{nation.Id}/{enemy.Id}/{sub.Name}/{CurrentTurn}", RandomSeed));
                     if (random.NextFloat() >= detectChance) continue;
                     float survival = Math.Clamp(spec.HullStrength / (spec.HullStrength + asw * 12f + 1f), 0.15f, 0.9f);
+                    var detectedType = PickSubmarineBattleType(nation, enemy, sub);
                     var encounterRecord = new SubmarineBattleState
                     {
                         AttackerNationId = nation.Id, DefenderNationId = enemy.Id, SubmarineName = sub.Name,
-                        SubmarineClassId = sub.ClassId, LocationId = PrimaryLocation(enemy), Round = 1,
+                        SubmarineClassId = sub.ClassId, LocationId = sub.LocationId ?? PrimaryLocation(enemy), Round = 1,
                         StartedTurn = CurrentTurn, SubmarineHull = MathF.Max(10f, spec.HullStrength * 10f),
                         EscortNames = enemy.Fleet.Where(IsDeployable).Take(4).Select(s => s.Name).ToList(),
                         EscortHull = enemy.Fleet.Where(IsDeployable).Take(4).Sum(s => 12f + s.Spec.Tonnage / 4000f),
-                        Transports = 0,
+                        Transports = 0, BattleTypeId = detectedType?.Id,
+                        MissionTitle = detectedType is null ? "Submarine detected" : SubmarineBattleTitle(detectedType, true),
+                        MissionText = detectedType is null ? "" : SubmarineBattleText(detectedType),
                     };
                     if (random.NextFloat() < survival)
                     {

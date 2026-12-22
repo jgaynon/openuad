@@ -7,7 +7,11 @@ namespace OpenUad.Core;
 
 /// <summary>Summary of the forces at one map place, for the region/area UI.</summary>
 public sealed record TaskForceAreaSummary(string PlaceId, string PlaceName, float Tonnage, float Power,
-    IReadOnlyList<TaskForceState> TaskForces, IReadOnlyList<MinefieldState> Minefields);
+    IReadOnlyList<TaskForceState> TaskForces, IReadOnlyList<MinefieldState> Minefields)
+{
+    public IReadOnlyList<SubmarineState> Submarines { get; init; } = Array.Empty<SubmarineState>();
+    public float SubmarineRaidingPower { get; init; }
+}
 
 /// <summary>Nation overview figures for the country info / fleet summary card.</summary>
 public sealed record NationFleetSummary(int TaskForces, int Submarines, int ShipsBuilding, int ShipsRepairing,
@@ -410,13 +414,20 @@ public sealed partial class CampaignSimulation
         EnsureTaskForces();
         var places = FleetTheatre?.Map.Places ?? Array.Empty<CampaignPlace>();
         var list = new List<TaskForceAreaSummary>();
+        EnsureSubmarineLocations();
+        var allSubs = Nations.SelectMany(n => n.Submarines.Where(s => !s.Mothballed && s.Condition > 0f)).ToArray();
         foreach (var place in places)
         {
             var forces = TaskForces.Where(t => t.LocationId == place.Id).ToArray();
             var fields = Minefields.Where(m => m.Active && m.LocationId == place.Id).ToArray();
-            if (forces.Length == 0 && fields.Length == 0) continue;
+            var submarines = allSubs.Where(s => s.LocationId == place.Id).ToArray();
+            if (forces.Length == 0 && fields.Length == 0 && submarines.Length == 0) continue;
             list.Add(new TaskForceAreaSummary(place.Id, place.Name, forces.Sum(TaskForceTonnage), forces.Sum(TaskForcePower),
-                forces, fields));
+                forces, fields)
+            {
+                Submarines = submarines,
+                SubmarineRaidingPower = submarines.Sum(s => (SubmarineClass(s.ClassId)?.RaidingPower ?? 0f) / 1_000_000f),
+            });
         }
         // Locations that do not exist on the map (synthetic campaigns without a theatre) are still listed.
         foreach (var group in TaskForces.GroupBy(t => t.LocationId).Where(g => list.All(s => s.PlaceId != g.Key)))

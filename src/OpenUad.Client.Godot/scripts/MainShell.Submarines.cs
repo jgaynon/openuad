@@ -14,6 +14,7 @@ public partial class MainShell
     private string _submarineBattleMessage = "";
     private string? _submarineBattleSub;
     private string? _submarineBattleEnemy;
+    private string? _submarinePatrolArea;
 
     /// <summary>Interactive submarine arm: class picker, construction, roles, refit/mothball/scrap and raiding summary.</summary>
     private Control BuildSubmarinesTab()
@@ -126,8 +127,10 @@ public partial class MainShell
             var spec = _sim.SubmarineClass(sub.ClassId);
             var row = new VBoxContainer();
             row.AddThemeConstantOverride("separation", 2);
+            string where = _sim.FleetTheatre?.Map.FindPlace(sub.LocationId ?? "")?.Name ?? sub.LocationId ?? "home port";
+            string routeInfo = sub.Route is { Count: > 0 } ? $" - under way ({sub.LegMonthsRemaining} mo, {sub.Route.Count} legs)" : "";
             row.AddChild(Ui.Label($"{sub.Name}  {(spec?.Name ?? sub.ClassId)} - {CampaignSimulation.SubmarineRoleName(sub.Role)}" +
-                (sub.Mothballed ? " (mothballed)" : "") + $" - condition {sub.Condition:P0}", 13, UiTheme.TextPrimary));
+                (sub.Mothballed ? " (mothballed)" : "") + $" - condition {sub.Condition:P0} - at {where}{routeInfo}", 13, UiTheme.TextPrimary));
             row.AddChild(Ui.Label($"Attack {spec?.Attack ?? 0f:F1}  Stealth {spec?.Stealth ?? 0f:F1}  Hull {spec?.HullStrength ?? 0f:F1}  " +
                 $"Raiding {(spec?.RaidingPower ?? 0f) / 1_000_000f:F1}M", 11, UiTheme.TextSecondary));
             var controls = new HBoxContainer();
@@ -165,6 +168,48 @@ public partial class MainShell
             };
             controls.AddChild(scrap);
             row.AddChild(controls);
+            if (_sim.FleetTheatre is { } patrolTheatre && !sub.Mothballed)
+            {
+                var areas = patrolTheatre.Map.Places.Where(p => p.Kind == CampaignPlaceKind.SeaArea).ToList();
+                if (areas.Count > 0)
+                {
+                    if (_submarinePatrolArea is null || areas.All(a => a.Id != _submarinePatrolArea))
+                        _submarinePatrolArea = areas[0].Id;
+                    var patrolRow = new HBoxContainer();
+                    patrolRow.AddThemeConstantOverride("separation", 4);
+                    var areaPicker = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                    foreach (var area in areas)
+                    {
+                        areaPicker.AddItem(area.Name);
+                        areaPicker.SetItemMetadata(areaPicker.ItemCount - 1, area.Id);
+                        if (area.Id == _submarinePatrolArea) areaPicker.Selected = areaPicker.ItemCount - 1;
+                    }
+                    areaPicker.ItemSelected += index =>
+                    {
+                        _submarinePatrolArea = areaPicker.GetItemMetadata((int)index).AsString();
+                    };
+                    patrolRow.AddChild(areaPicker);
+                    var sail = new Button { Text = "Sail to area", Disabled = !boundary };
+                    sail.Pressed += () =>
+                    {
+                        _submarinePatrolArea ??= areas[0].Id;
+                        if (_sim.TryOrderSubmarinePatrol(human, sub.Name, _submarinePatrolArea, out string? problem))
+                            _submarineMessage = $"{sub.Name} ordered to patrol {patrolTheatre.Map.FindPlace(_submarinePatrolArea)?.Name ?? _submarinePatrolArea}.";
+                        else _submarineMessage = problem ?? "Cannot order patrol.";
+                        RefreshAllViews();
+                    };
+                    patrolRow.AddChild(sail);
+                    var home = new Button { Text = "Return", Disabled = !boundary };
+                    home.Pressed += () =>
+                    {
+                        _sim.TryReturnSubmarine(human, sub.Name, out string? problem);
+                        if (problem is not null) _submarineMessage = problem;
+                        RefreshAllViews();
+                    };
+                    patrolRow.AddChild(home);
+                    row.AddChild(patrolRow);
+                }
+            }
             fleetBox.AddChild(row);
         }
         list.AddChild(fleetCard);
@@ -175,8 +220,11 @@ public partial class MainShell
         if (activeBattle is not null)
         {
             var enemyNation = _sim.Nation(activeBattle.DefenderNationId);
-            opsBox.AddChild(Ui.Label($"Engagement off {activeBattle.LocationId}: {activeBattle.SubmarineName} vs " +
-                $"{enemyNation?.DisplayName ?? activeBattle.DefenderNationId} - round {activeBattle.Round}", 13, UiTheme.Accent));
+            opsBox.AddChild(Ui.Label($"{(activeBattle.MissionTitle.Length > 0 ? activeBattle.MissionTitle : "Engagement")} off {activeBattle.LocationId}: " +
+                $"{activeBattle.SubmarineName} vs {enemyNation?.DisplayName ?? activeBattle.DefenderNationId} - round {activeBattle.Round}" +
+                (activeBattle.BattleTypeId is { Length: > 0 } typeId ? $" [{typeId}]" : ""), 13, UiTheme.Accent));
+            if (activeBattle.MissionText.Length > 0)
+                opsBox.AddChild(Ui.Label(activeBattle.MissionText, 11, UiTheme.TextSecondary));
             opsBox.AddChild(Ui.Label($"Boat hull {activeBattle.SubmarineHull:F0} - escort hull {activeBattle.EscortHull:F0} - " +
                 $"transports left {activeBattle.Transports} - sunk {activeBattle.TransportsSunk}", 12, UiTheme.TextPrimary));
             if (activeBattle.Log.Count > 0)

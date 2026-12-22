@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using Godot;
 using OpenUad.Core;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
 
 namespace OpenUad.Client.Godot;
 
@@ -11,19 +13,26 @@ namespace OpenUad.Client.Godot;
 public partial class MissionsScreen : Control
 {
     public event Action<MissionSpec, int>? MissionChosen;
+    /// <summary>Raised with the player's pre-battle shipbuilding selection (null means the mission's default fleet).</summary>
+    public event Action<MissionSpec, int, IReadOnlyList<MissionShipChoice>?>? MissionLoadoutChosen;
     public event Action<string>? BattleChosen;
     public event Action? BackPressed;
 
     private readonly IReadOnlyList<MissionSpec> _missions;
     private readonly HashSet<string> _wins;
     private readonly int _winsRequired;
+    private readonly LoadedGameData? _data;
+    private readonly ShipCatalog? _catalog;
     private MissionSpec? _selected;
     private int _choice;
-    private Label? _detailTitle, _detailBody, _detailChoices;
+    private List<MissionShipChoice>? _choices;
+    private Label? _detailTitle, _detailBody, _detailChoices, _loadoutStatus;
     private HBoxContainer? _choiceRow;
+    private VBoxContainer? _loadoutBox;
     private Button? _startButton;
 
-    public MissionsScreen(IReadOnlyList<MissionSpec> missions, IEnumerable<string> completed, int winsRequired)
+    public MissionsScreen(IReadOnlyList<MissionSpec> missions, IEnumerable<string> completed, int winsRequired,
+        LoadedGameData? data = null, ShipCatalog? catalog = null)
     {
         Name = "MissionsScreen";
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -31,6 +40,8 @@ public partial class MissionsScreen : Control
         _missions = missions;
         _wins = new HashSet<string>(completed, StringComparer.Ordinal);
         _winsRequired = winsRequired;
+        _data = data;
+        _catalog = catalog;
 
         var backdrop = new ColorRect { Color = UiTheme.Background, MouseFilter = MouseFilterEnum.Ignore };
         backdrop.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -84,6 +95,7 @@ public partial class MissionsScreen : Control
             {
                 _selected = item;
                 _choice = 0;
+                _choices = null;
                 RefreshDetail();
             };
             list.AddChild(button);
@@ -110,13 +122,39 @@ public partial class MissionsScreen : Control
         detailBox.AddChild(choiceRow);
         _choiceRow = choiceRow;
         _startButton = new Button { Text = "Start mission", SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        _startButton.Pressed += () =>
-        {
-            if (_selected is { } mission) MissionChosen?.Invoke(mission, _choice);
-        };
+        _startButton.Pressed += RaiseMissionChosen;
         choiceRow.AddChild(_startButton);
         detailBox.AddChild(Ui.Label($"Winning {_winsRequired} missions unlocks New Game in the original. " +
             "Mission choices pick a branch from the table; money branches add to the mission reward.", 11, UiTheme.TextSecondary));
+
+        // Pre-battle shipbuilding panel: allowed hulls with availability, cost/money and ship-count limits.
+        var (loadoutCard, loadoutPanel) = Ui.Panel("Pre-battle shipbuilding");
+        loadoutCard.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        right.AddChild(loadoutCard);
+        _loadoutStatus = Ui.Label("Select a mission to build its fleet.", 12, UiTheme.TextSecondary);
+        _loadoutStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        loadoutPanel.AddChild(_loadoutStatus);
+        var loadoutButtons = new HBoxContainer();
+        loadoutButtons.AddThemeConstantOverride("separation", 6);
+        var rebuild = new Button { Text = "Rebuild default fleet", TooltipText = "Reset the force to the mission's own default ships within the money limit." };
+        rebuild.Pressed += () =>
+        {
+            _choices = null;
+            RefreshLoadout();
+        };
+        loadoutButtons.AddChild(rebuild);
+        var clear = new Button { Text = "Clear fleet" };
+        clear.Pressed += () =>
+        {
+            _choices = new List<MissionShipChoice>();
+            RefreshLoadout();
+        };
+        loadoutButtons.AddChild(clear);
+        loadoutPanel.AddChild(loadoutButtons);
+        var loadoutScroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, 150), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _loadoutBox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        loadoutScroll.AddChild(_loadoutBox);
+        loadoutPanel.AddChild(loadoutScroll);
 
         // Saved battles.
         var (battlesCard, battlesBox) = Ui.Panel("Saved battles");
@@ -140,6 +178,21 @@ public partial class MissionsScreen : Control
         }
     }
 
+    private static ulong MissionSeed(MissionSpec mission)
+    {
+        ulong seed = 1900UL;
+        foreach (char c in mission.Id) seed = seed * 131UL + c;
+        return seed;
+    }
+
+    private void RaiseMissionChosen()
+    {
+        if (_selected is not { } mission) return;
+        IReadOnlyList<MissionShipChoice>? choices = _choices is { Count: > 0 } ? _choices.ToArray() : null;
+        MissionChosen?.Invoke(mission, _choice);
+        MissionLoadoutChosen?.Invoke(mission, _choice, choices);
+    }
+
     private void RefreshDetail()
     {
         if (_selected is not { } mission || _detailTitle is null || _detailBody is null || _detailChoices is null) return;
@@ -149,6 +202,7 @@ public partial class MissionsScreen : Control
         _detailBody.Text = $"Goal: {goal}{desc}\n" +
             $"Hulls: {(mission.AllowedHulls.Length > 0 ? mission.AllowedHulls : "any")} (player year {mission.PlayerYear})\n" +
             $"Enemy: {(string.IsNullOrWhiteSpace(mission.EnemyHulls) ? "none" : mission.EnemyHulls)} (year {mission.EnemyYear})\n" +
+            $"Money limit: {(mission.MoneyLimit > 0 ? $"${mission.MoneyLimit:N0}" : "none")}, ship limit: {(mission.ShipLimit > 0 ? mission.ShipLimit : "none")}\n" +
             $"Distance {mission.Distance:N0} m, spread {mission.Spread:N0} m, time limit {mission.TimeLimitMinutes:N0} min\n" +
             $"Custom rules: {(string.IsNullOrWhiteSpace(mission.CustomParams) ? "none" : mission.CustomParams)}";
         string choices = mission.Choices.Count == 0 ? "" :
@@ -162,12 +216,100 @@ public partial class MissionsScreen : Control
             cycle.Pressed += () =>
             {
                 _choice = (_choice + 1) % mission.Choices.Count;
+                _choices = null;
                 RefreshDetail();
             };
             _choiceRow.AddChild(cycle);
         }
         var start = new Button { Text = "Start mission", SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        start.Pressed += () => { if (_selected is { } m) MissionChosen?.Invoke(m, _choice); };
+        start.Pressed += RaiseMissionChosen;
         _choiceRow.AddChild(start);
+        RefreshLoadout();
+    }
+
+    private void RefreshLoadout()
+    {
+        if (_loadoutBox is null || _loadoutStatus is null) return;
+        foreach (Node child in _loadoutBox.GetChildren()) child.QueueFree();
+        if (_selected is not { } mission)
+        {
+            _loadoutStatus.Text = "Select a mission to build its fleet.";
+            return;
+        }
+        if (_data is null || _catalog is null)
+        {
+            _loadoutStatus.Text = "Game data is not loaded; the mission uses its default fleet.";
+            return;
+        }
+        string nation = MissionBuilder.PlayerNationFor(mission);
+        int year = mission.PlayerYear > 0 ? mission.PlayerYear : 1900;
+        ulong seed = MissionSeed(mission);
+        var options = MissionBuilder.PlayerShipOptions(_data, _catalog, mission, nation, year, _choice, seed);
+        if (options.Count == 0)
+        {
+            _loadoutStatus.Text = "This mission allows no player shipbuilding; its default fleet is used.";
+            return;
+        }
+        var auto = MissionBuilder.AutoPlayerChoices(_data, _catalog, mission, nation, year, _choice, seed);
+        var chosen = (_choices ?? auto.ToList()).ToList();
+        bool valid = MissionBuilder.ValidatePlayerSelection(_data, _catalog, mission, chosen, out double cost, out string? problem,
+            nation, year, _choice, seed);
+        string limit = mission.MoneyLimit > 0 ? $" / ${mission.MoneyLimit:N0}" : "";
+        string count = mission.ShipLimit > 0 ? $"{chosen.Count}/{mission.ShipLimit}" : chosen.Count.ToString();
+        _loadoutStatus.Text = valid
+            ? $"Fleet: {count} ships, ${cost:N0}{limit} - {(_choices is null ? "default fleet" : "custom fleet")}"
+            : $"Fleet: {count} ships, ${cost:N0}{limit} - {problem}";
+
+        // Chosen ships with a remove button each.
+        for (int i = 0; i < chosen.Count; i++)
+        {
+            int index = i;
+            var option = options.FirstOrDefault(o => string.Equals(o.HullToken, chosen[index].HullToken, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(o.HullPartName, chosen[index].HullToken, StringComparison.OrdinalIgnoreCase));
+            var row = new HBoxContainer();
+            row.AddThemeConstantOverride("separation", 6);
+            string label = option is null ? chosen[index].HullToken : $"{option.DisplayName} ({option.ShipClass.ToUpperInvariant()}, ${option.Cost:N0})";
+            var name = Ui.Label(label, 12, UiTheme.TextPrimary);
+            name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            row.AddChild(name);
+            var remove = new Button { Text = "Remove" };
+            remove.Pressed += () =>
+            {
+                _choices = chosen.ToList();
+                _choices.RemoveAt(index);
+                RefreshLoadout();
+            };
+            row.AddChild(remove);
+            _loadoutBox.AddChild(row);
+        }
+        if (chosen.Count == 0)
+            _loadoutBox.AddChild(Ui.Label("No ships chosen. Add allowed hulls below or rebuild the default fleet.", 12, UiTheme.TextSecondary));
+        _loadoutBox.AddChild(new HSeparator());
+        _loadoutBox.AddChild(Ui.Label("Allowed hulls", 13, UiTheme.Accent));
+        foreach (var option in options)
+        {
+            var row = new HBoxContainer();
+            row.AddThemeConstantOverride("separation", 6);
+            string detail = option.Available
+                ? $"{option.DisplayName} ({option.ShipClass.ToUpperInvariant()}) - ${option.Cost:N0}, {option.Tonnage:N0} t"
+                : $"{option.DisplayName} ({option.ShipClass.ToUpperInvariant()}) - {option.Reason}";
+            var label = Ui.Label(detail, 12, option.Available ? UiTheme.TextPrimary : UiTheme.TextSecondary);
+            label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            row.AddChild(label);
+            bool overLimit = mission.ShipLimit > 0 && chosen.Count >= mission.ShipLimit;
+            bool overMoney = mission.MoneyLimit > 0 && valid && cost + option.Cost > mission.MoneyLimit + 0.01;
+            var add = new Button { Text = "Add", Disabled = !option.Available || overLimit || overMoney };
+            if (overLimit) add.TooltipText = "Ship limit reached.";
+            else if (overMoney) add.TooltipText = "Money limit would be exceeded.";
+            else if (!option.Available) add.TooltipText = option.Reason;
+            add.Pressed += () =>
+            {
+                _choices = chosen.ToList();
+                _choices.Add(new MissionShipChoice(option.HullToken));
+                RefreshLoadout();
+            };
+            row.AddChild(add);
+            _loadoutBox.AddChild(row);
+        }
     }
 }

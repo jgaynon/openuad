@@ -25,12 +25,14 @@ internal static class P1Tests
         yield return ("Battle shell, fire discipline, guard, spread and meet-objectives orders work", BattleOrders);
         yield return ("Mission catalog, objectives and progress store parse and persist", MissionCatalogAndProgress);
         yield return ("Skirmish and mission fleets are built from the game catalog", MissionAndSkirmishBuilders);
+        yield return ("Mission pre-battle shipbuilding enforces hull availability, money and ship limits; skirmishes use shared designs", MissionPreBattleAndSharedSkirmish);
         yield return ("Battle saves round-trip ships, divisions, orders, timer, shells and continue identically", BattleSaveRoundTrip);
         yield return ("Campaign save version 11 keeps submarines, task forces, minefields, blockades and canals", CampaignSaveRoundTrip);
         yield return ("Campaign mid-battle saves restore the pending encounter, battle and in-progress turn", CampaignMidBattleSave);
         yield return ("Tactical submarine actions resolve rounds and AI navies build unlocked submarines", SubmarineTacticalAndAi);
         yield return ("Detached task forces meet enemies at sea and can blockade on their own", DetachedTaskForces);
         yield return ("Minefields checked along route legs and within radius sweep and hit task forces", MinefieldRouteAndRadius);
+        yield return ("Imported task forces split, merge, transfer ships, respect port tonnage, set roles/favourites and show region VP flags", ImportedFleetOps);
     }
 
     private static void Assert(bool cond, string msg)
@@ -404,6 +406,60 @@ internal static class P1Tests
         finally { Directory.Delete(folder, true); }
     }
 
+    private static void MissionPreBattleAndSharedSkirmish()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var hull = MissionBuilder.ResolveHull(catalog, "b_2", "britain");
+        Assert(hull is not null, "test hull b_2 resolves");
+        MissionSpec MakeMission(float moneyLimit, int shipLimit) => new("prebattle", "Pre-battle test", true, true, "Sink the enemy", "",
+            60f, moneyLimit, "sink", "b_2", shipLimit, "", 1900, "b_2", 1900, 4000f, 500f, "country_player(britain), country_enemy(germany)",
+            Array.Empty<string>())
+        {
+            PlayerHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            EnemyHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+        };
+        var mission = MakeMission(0f, 2);
+        var options = MissionBuilder.PlayerShipOptions(data, catalog, mission, "britain", 1900, 0, 77UL);
+        Assert(options.Count == 1 && options[0].Available && options[0].Cost > 0f && options[0].Tonnage > 0f,
+            "allowed hull option lists availability, cost and tonnage");
+        Assert(!MissionBuilder.IsHullAvailable(data, catalog, hull!, "britain", 1800), "hull generation availability respects the year");
+        Assert(MissionBuilder.PlayerNationFor(mission) == "britain" && MissionBuilder.EnemyNationFor(mission) == "germany",
+            "mission nations parse from custom params");
+        var oneShip = new[] { new MissionShipChoice("b_2") };
+        var twoShips = new[] { new MissionShipChoice("b_2"), new MissionShipChoice("b_2") };
+        Assert(!MissionBuilder.ValidatePlayerSelection(data, catalog, MakeMission(0f, 1), twoShips, out _, out string? limitProblem, "britain", 1900, 0, 77UL) &&
+            limitProblem?.Contains("at most", StringComparison.OrdinalIgnoreCase) == true, "ship count limit refuses too many ships");
+        var poor = MakeMission(1f, 2);
+        Assert(!MissionBuilder.ValidatePlayerSelection(data, catalog, poor, oneShip, out _, out string? moneyProblem, "britain", 1900, 0, 77UL) &&
+            moneyProblem?.Contains("limit", StringComparison.OrdinalIgnoreCase) == true, "money limit refuses an unaffordable fleet");
+        Assert(MissionBuilder.BuildWithPlayerChoices(data, catalog, poor, oneShip, out _, out string? buildProblem, 0, seed: 77UL) is null &&
+            buildProblem is not null, "mission build refuses a fleet over the money limit");
+        var affordable = MakeMission(options[0].Cost * 2f + 1000f, 2);
+        var setup = MissionBuilder.BuildWithPlayerChoices(data, catalog, affordable, oneShip, out double cost, out string? problem, 0, seed: 77UL);
+        Assert(setup is not null && setup.PlayerFleet.Count == 1 && setup.EnemyFleet.Count >= 1 &&
+            Math.Abs(cost - options[0].Cost) < options[0].Cost * 0.01 && Math.Abs(setup.PlayerConstructionCost - cost) < 0.01,
+            $"pre-battle selection builds the mission fleet within the money limit: {problem}");
+        var auto = MissionBuilder.AutoPlayerChoices(data, catalog, affordable, "britain", 1900, 0, 77UL);
+        Assert(auto.Count > 0 && auto.Count <= 2 && MissionBuilder.AutoPlayerChoices(data, catalog, affordable, "britain", 1900, 0, 77UL).SequenceEqual(auto),
+            "default mission fleet builds deterministically within limits");
+
+        // Shared designs: a blueprint in the pool builds a matching class ship for the skirmish.
+        string cls = hull!.Params.ShipType;
+        var blueprint = new ShipBlueprint("Shared Test", hull.Name, MathF.Max(1000f, hull.TonnageMin), 20f,
+            new ArmorScheme(BeltInches: 8f), Array.Empty<string>(), Array.Empty<PlacedPart>());
+        var setupShared = new SkirmishSetup
+        {
+            PlayerNation = "britain", EnemyNation = "germany", PlayerYear = 1900, EnemyYear = 1900,
+            PlayerShips = new Dictionary<string, int> { [cls] = 1 }, EnemyShips = new Dictionary<string, int> { [cls] = 1 },
+            UseSharedDesigns = true, Seed = 42UL,
+        };
+        var sharedBuilt = SkirmishBuilder.Build(data, catalog, setupShared, out string? sharedError, new[] { blueprint });
+        Assert(sharedBuilt is not null && sharedBuilt.Value.Player.Any(s => s.Name.Contains("Shared Test", StringComparison.Ordinal)) &&
+            sharedBuilt.Value.Enemy.Count >= 1 && sharedBuilt.Value.Player.All(s => s.Blueprint is not null),
+            $"shared-design skirmish builds matching class ships: {sharedError}");
+    }
+
     private static void MissionAndSkirmishBuilders()
     {
         var data = BattleFixtures.LoadVanillaTables();
@@ -559,7 +615,10 @@ internal static class P1Tests
     private static LoadedGameData SubmarineData() => Data(
         ("submarines", "@name,nameUi,enabled,type,displacement,cost,crew,attack,stealth,raiding_power,hull_strength,speed,range,mines,countries,param\n" +
             "sub_tac,Tactical boat,,sub_hull,500,100000,20,4,3,50000000,50,12,10000,20,,type(ss)\n"),
-        ("technologies", "@name,type,year,effect\nsub_tac_tech,subs,1890,unlock(sub_tac)\n"));
+        ("technologies", "@name,type,year,effect\nsub_tac_tech,subs,1890,unlock(sub_tac)\n"),
+        ("battleTypeEx", "@name,BattleType,ProbabilityWeight,ShipTypesAttacker,ShipTypesDefender,MinShipsAttacker,MaxShipsAttacker,MinShipsDefender,MaxShipsDefender,EngageDistanceMin,EngageDistanceMax,NeedSwap,ObjectivesAttacker,ObjectivesDefender,Disabled,AttackerTitle,AttackerText\n" +
+            "sub_raid,SubmarineRaid,10,ss,\"dd, cl\",1,3,0,2,30000,45000,1,sink,sink,,AttackTitle,AttackText\n" +
+            "sub_attack,SubmarineAttack,5,ss,\"bb, ca\",1,1,0,1,30000,45000,1,sink,sink,,AttackTitle2,AttackText2\n"));
 
     private static void SubmarineTacticalAndAi()
     {
@@ -571,16 +630,63 @@ internal static class P1Tests
         var rival = sim.Nations[1];
         sim.Relations[0].AtWar = true;
         sim.Relations[0].Tension = -100f;
+        var parsedTypes = CampaignBattleType.FromGameData(data);
+        Assert(parsedTypes.Count == 2 && parsedTypes.Any(t => t.Kind == CampaignBattleKind.SubmarineRaid && t.IsSubmarine) &&
+            parsedTypes.Any(t => t.Kind == CampaignBattleKind.SubmarineAttack && t.IsSubmarine),
+            "submarine raid and attack battleTypeEx rows are staged");
+        sim.BattleTypes = parsedTypes;
         player.Submarines.Add(new SubmarineState("Boat", "Boat", "sub_tac", (int)SubmarineRole.Unrestricted));
         rival.Fleet.AddRange(new[] { Ship("Escort 1"), Ship("Escort 2") });
         Assert(sim.TryStartSubmarineBattle(player, "Boat", rival, out string? problem), $"start tactical submarine battle: {problem}");
         var battle = sim.ActiveSubmarineBattle(player);
-        Assert(battle is not null && battle.Active && battle.Transports > 0 && battle.EscortNames.Count == 2,
+        Assert(battle is not null && battle.Active && battle.Transports > 0 && battle.EscortNames.Count is >= 1 and <= 2,
             "tactical submarine battle created with escorts and transports");
+        Assert(battle!.BattleTypeId is "sub_raid" or "sub_attack" && battle.MissionTitle.Length > 0 && battle.MissionText.Length > 0,
+            "submarine action uses the staged battle type title/text");
         for (int i = 0; i < 12 && battle!.Active; i++) sim.ResolveSubmarineBattleAction(battle.Id, SubmarineBattleAction.Attack);
         Assert(!battle!.Active && battle.Result != "Active" && battle.TransportsSunk > 0 && battle.VictoryPointsGained > 0f,
             "tactical submarine attack resolves with transports sunk and war score");
         Assert(battle.Log.Count >= 2, "tactical battle keeps a round log");
+
+        // Submarines have a map layer: patrol orders move them to a sea area and area summaries list them.
+        var mapSim = Sim();
+        mapSim.ConfigureDesignUnlocks(data);
+        mapSim.ConfigureGameData(data);
+        var mapPlayer = mapSim.Nations[0];
+        var mapRival = mapSim.Nations[1];
+        mapPlayer.Submarines.Add(new SubmarineState("Patrol boat", "Patrol boat", "sub_tac", (int)SubmarineRole.Unrestricted));
+        mapSim.ConfigureFleetTheatre("Test sea", new[]
+        {
+            new FleetStation(mapPlayer.Id, "West harbour"), new FleetStation(mapRival.Id, "East harbour"),
+        });
+        mapSim.EnsureTaskForces();
+        mapSim.EnsureSubmarineLocations();
+        string seaId = mapSim.FleetTheatre!.Map.Places.First(p => p.Kind == CampaignPlaceKind.SeaArea).Id;
+        Assert(mapSim.TryOrderSubmarinePatrol(mapPlayer, "Patrol boat", seaId, out string? patrolProblem), $"order submarine patrol: {patrolProblem}");
+        Assert(mapPlayer.Submarines[0].InTransit && mapPlayer.Submarines[0].Route is { Count: > 0 }, "submarine route planned");
+        mapSim.NextTurn();
+        Assert(mapPlayer.Submarines[0].LocationId == seaId && !mapPlayer.Submarines[0].InTransit &&
+            mapPlayer.Submarines[0].PatrolAreaId == seaId, "submarine arrives at its patrol area");
+        Assert(mapSim.AreaSummaries().Any(a => a.Submarines.Any(s => s.Name == "Patrol boat")) &&
+            mapSim.SubmarineAreaRaidingPower(mapPlayer.Id, seaId) > 0f, "area summary and raiding power include submarines");
+
+        // Surface encounters ignore submarine battle types.
+        var surfaceSim = Sim();
+        surfaceSim.BattleTypes = parsedTypes;
+        var sp = surfaceSim.Nations[0];
+        var sr = surfaceSim.Nations[1];
+        sp.Fleet.Add(Ship("Surface A"));
+        sr.Fleet.Add(Ship("Surface B"));
+        surfaceSim.Relations[0].AtWar = true;
+        surfaceSim.Relations[0].Tension = -100f;
+        surfaceSim.ConfigureFleetTheatre("Test sea", new[]
+        {
+            new FleetStation(sp.Id, "West harbour"), new FleetStation(sr.Id, "East harbour"),
+        });
+        Assert(surfaceSim.TrySetFleetOrder(sp.Id, FleetOrder.Patrol), "surface patrol order");
+        var surfaceSummary = surfaceSim.BeginInteractiveTurn();
+        Assert(surfaceSummary is not null && surfaceSim.PendingWartimeEncounter is null && surfaceSim.IsAtTurnBoundary,
+            "surface meetings do not draw submarine-only battle types");
 
         // AI navies build unlocked submarines when at war.
         var aiSim = Sim();
@@ -640,6 +746,53 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void ImportedFleetOps()
+    {
+        var sim = Sim();
+        var player = sim.Nations[0];
+        sim.ImportedSeaAreas = new[] { new SavedSeaArea("sea", new CampaignWorldPoint(1, 2, 3), new[] { "prov" }) };
+        sim.ImportedPorts = new[]
+        {
+            new SavedPort("port1", "prov", 0, 0, 0, 1, false, 0) { EffectiveCapacity = 5_000, SeaAreaId = "sea" },
+            new SavedPort("port2", "prov", 0, 0, 0, 1, false, 0) { EffectiveCapacity = 100_000, SeaAreaId = "sea" },
+        };
+        FleetShip Vessel(string name, string id) => Ship(name, 10_000f) with
+        {
+            ImportedState = new SavedVesselState(SavedVesselStatus.AtSea, "tf1", "sea", null, null, null, null) { VesselId = id },
+        };
+        player.Fleet.Add(Vessel("Ship one", "v1"));
+        player.Fleet.Add(Vessel("Ship two", "v2"));
+        sim.ImportedTaskForces = new[]
+        {
+            new SavedTaskForce("tf1", player.Id, new[] { "v1", "v2" }, "sea", null, "port1", 0,
+                new CampaignWorldPoint(1, 2, 3), Array.Empty<CampaignWorldPoint>(), Array.Empty<CampaignWorldPoint>()),
+        };
+        Assert(sim.TrySetImportedTaskForceRole("tf1", 3, out string? roleProblem), $"set imported role: {roleProblem}");
+        Assert(player.Fleet.All(s => s.ImportedState?.Role == 3), "imported task-force role reaches its ships");
+        Assert(sim.TrySetImportedTaskForceRepairPriority("tf1", 2, out _) &&
+            sim.ImportedTaskForces.Single(f => f.Id == "tf1").RepairPriority == 2, "imported repair priority stored");
+        Assert(sim.TrySplitImportedTaskForce("tf1", new[] { "v2" }, out string? newForce, out string? splitProblem) &&
+            newForce is not null && sim.ImportedTaskForces.Count == 2 &&
+            sim.ImportedTaskForces.Single(f => f.Id == "tf1").VesselIds.SequenceEqual(new[] { "v1" }),
+            $"imported task force split: {splitProblem}");
+        Assert(sim.TryMoveImportedShipsToPort("tf1", "port1", new[] { "v1" }, out string? capacityProblem) == false &&
+            capacityProblem?.Contains("capacity", StringComparison.OrdinalIgnoreCase) == true,
+            "port tonnage capacity refuses an over-limit move");
+        Assert(sim.TryMoveImportedShipsToPort("tf1", "port2", new[] { "v1" }, out string? moveProblem), $"move ship to port: {moveProblem}");
+        Assert(sim.ImportedTaskForces.All(f => f.Id != "tf1") &&
+            player.Fleet.Single(s => s.ImportedState?.VesselId == "v1").ImportedState?.Port == "port2", "ship moved into port and emptied force removed");
+        Assert(sim.TryCreateImportedTaskForceFromPort("port2", new[] { "v1" }, out var formed, out string? formProblem) &&
+            formed is not null && formed.VesselIds.SequenceEqual(new[] { "v1" }), $"form force from port: {formProblem}");
+        Assert(sim.TryMergeImportedTaskForces(newForce!, formed!.Id, out string? mergeProblem), $"merge imported forces: {mergeProblem}");
+        Assert(sim.ImportedTaskForces.Single(f => f.Id == formed.Id).VesselIds.Count == 2, "merge combines imported vessels");
+        Assert(sim.SetImportedPortFavorite("port1", true, out _) && sim.ImportedPorts.Single(p => p.Id == "port1").IsFavorite,
+            "port favourite saved");
+        var region = sim.ImportedRegion("sea");
+        Assert(region.Ports >= 1 && region.Forces.Any(f => f.NationId == player.Id && f.Ships >= 2) &&
+            region.Flags.Any(flag => flag.Contains(player.DisplayName, StringComparison.Ordinal)),
+            "region summary shows ports, forces and VP flags");
     }
 
     private static void MinefieldRouteAndRadius()

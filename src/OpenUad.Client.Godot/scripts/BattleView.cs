@@ -35,7 +35,7 @@ public sealed partial class BattleView : Control
     private SpinBox _range = null!, _seed = null!;
     private Control _skirmishSetup = null!;
     private Button _start = null!, _pause = null!, _resolve = null!, _leave = null!, _returnToFleet = null!, _saveBattle = null!;
-    private CheckBox _fleetSkirmishToggle = null!;
+    private CheckBox _fleetSkirmishToggle = null!, _sharedDesignsToggle = null!;
     private OptionButton _playerNationPicker = null!, _enemyNationPicker = null!;
     private SpinBox _playerYearBox = null!, _enemyYearBox = null!, _playerSpread = null!, _enemySpread = null!;
     private readonly Dictionary<string, SpinBox> _playerClassBoxes = new(StringComparer.OrdinalIgnoreCase);
@@ -330,6 +330,8 @@ public sealed partial class BattleView : Control
         _waves = ConditionPicker(seaRow, "Sea", BattleConditionOptions.Waves, null);
         _start = new Button { Text = "Start battle", TooltipText = "Start a new skirmish with the chosen ships and conditions." };
         _start.Pressed += () => { UiSfx.Click(this); Restart(); };
+        _sharedDesignsToggle = new CheckBox { Text = "Use shared designs", TooltipText = "Build matching classes from the shared design pool (user://shared-designs.json) before generating ships." };
+        skirmish.AddChild(_sharedDesignsToggle);
         skirmish.AddChild(_start);
 
         var (infoCard, infoBox) = Ui.Panel("Shoot Info");
@@ -797,7 +799,11 @@ public sealed partial class BattleView : Control
             };
             foreach (var (cls, spin) in _playerClassBoxes) setup.PlayerShips[cls] = (int)spin.Value;
             foreach (var (cls, spin) in _enemyClassBoxes) setup.EnemyShips[cls] = (int)spin.Value;
-            if (SkirmishBuilder.Build(_data, _catalog, setup, out string? error) is not { } fleets)
+            setup.UseSharedDesigns = _sharedDesignsToggle?.ButtonPressed == true;
+            IReadOnlyList<ShipBlueprint>? sharedDesigns = setup.UseSharedDesigns
+                ? DesignPoolStore.Load(ProjectSettings.GlobalizePath("user://shared-designs.json"))
+                : null;
+            if (SkirmishBuilder.Build(_data, _catalog, setup, out string? error, sharedDesigns) is not { } fleets)
             {
                 Log($"Cannot start skirmish: {error}");
                 return;

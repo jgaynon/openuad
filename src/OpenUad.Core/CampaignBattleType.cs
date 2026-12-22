@@ -62,12 +62,14 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
 
     /// <summary>The ship class of transports.</summary>
     public const string TransportClass = "tr";
+    /// <summary>True for submarine raid/attack battle types, which stage submarine actions rather than surface fights.</summary>
+    public bool IsSubmarine => Kind is CampaignBattleKind.SubmarineRaid or CampaignBattleKind.SubmarineAttack;
 
     /// <summary>
     /// The types a campaign battle may be drawn from: weight at least 1, not disabled, and not a meeting, straggler or
-    /// custom battle (as in the original). OpenUAD also leaves out the kinds it cannot stage yet: port strikes and
-    /// submarine battles. Convoys and other fights over transports need a transport factory
-    /// (<see cref="CampaignSimulation.TransportFactory"/>).
+    /// custom battle (as in the original). Submarine raid/attack rows are staged by the submarine action layer, while
+    /// port strikes and other unstageable kinds remain left out. Convoys and other fights over transports need a
+    /// transport factory (<see cref="CampaignSimulation.TransportFactory"/>).
     /// </summary>
     public static IReadOnlyList<CampaignBattleType> FromGameData(LoadedGameData data)
     {
@@ -83,7 +85,8 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
                 float.TryParse(Cell(column), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && float.IsFinite(v) ? v : fallback;
             if (!Enum.TryParse<CampaignBattleKind>(Cell("BattleType"), ignoreCase: true, out var kind)) continue;
             if (kind is CampaignBattleKind.Meeting or CampaignBattleKind.Straggle or CampaignBattleKind.Custom) continue;
-            if (kind is not (CampaignBattleKind.Battle or CampaignBattleKind.Ambush or CampaignBattleKind.Convoy or CampaignBattleKind.TaskForce)) continue;
+            if (kind is not (CampaignBattleKind.Battle or CampaignBattleKind.Ambush or CampaignBattleKind.Convoy or
+                CampaignBattleKind.TaskForce or CampaignBattleKind.SubmarineRaid or CampaignBattleKind.SubmarineAttack)) continue;
             if (IsTrue(Cell("Disabled"))) continue;
             int weight = Int("ProbabilityWeight", 0);
             if (weight < 1) continue;

@@ -222,13 +222,14 @@ public partial class MainShell
         {
             box.AddChild(new HSeparator());
             box.AddChild(Ui.Label("Areas", 13, UiTheme.TextPrimary));
-            var areaTable = new SimpleTable("Area", "Fleets", "Tonnage", "Power", "Minefields");
+            var areaTable = new SimpleTable("Area", "Fleets", "Subs", "Tonnage", "Power", "Minefields");
             foreach (var area in areas)
             {
                 string fleets = string.Join(", ", area.TaskForces.Select(t => t.Name));
+                string subs = area.Submarines.Count == 0 ? "-" : string.Join(", ", area.Submarines.Select(s => s.Name));
                 string mines = area.Minefields.Count == 0 ? "-" : string.Join(", ", area.Minefields.Select(m =>
                     $"{_sim.Nation(m.OwnerId)?.DisplayName ?? m.OwnerId} {(m.SubmarineLaid ? "sub" : "naval")} {m.Strength:F0}"));
-                areaTable.AddRow(area.PlaceName, fleets, $"{area.Tonnage:N0}", $"{area.Power:N0}", mines);
+                areaTable.AddRow(area.PlaceName, fleets, subs, $"{area.Tonnage:N0}", $"{area.Power:N0}", mines);
             }
             box.AddChild(areaTable);
         }

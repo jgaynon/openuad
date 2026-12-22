@@ -32,7 +32,16 @@ public sealed record MissionSetup(
     public DesignTech? PlayerTech { get; init; }
     /// <summary>Resolved technology ids for the selected mission choice branch.</summary>
     public IReadOnlyList<string> ChoiceTechnologies { get; init; } = Array.Empty<string>();
+    /// <summary>Total construction cost of the player's mission fleet.</summary>
+    public double PlayerConstructionCost { get; init; }
 }
+
+/// <summary>One allowed hull the player can add to a mission fleet before it starts.</summary>
+public sealed record MissionShipOption(string HullToken, string HullPartName, string DisplayName, string ShipClass,
+    float Cost, float Tonnage, int Year, bool Available, string Reason, float SizeRatio);
+
+/// <summary>One ship chosen in the mission pre-battle shipbuilding panel.</summary>
+public sealed record MissionShipChoice(string HullToken);
 
 /// <summary>Builds scripted mission and skirmish fleets from the shipped game data.</summary>
 public static class MissionBuilder
@@ -40,9 +49,22 @@ public static class MissionBuilder
     private static readonly Regex CallRegex = new(@"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)", RegexOptions.Compiled);
 
     public static MissionSetup? Build(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission, int choiceIndex = 0,
-        string? playerNation = null, string? enemyNation = null, ulong seed = 1)
+        string? playerNation = null, string? enemyNation = null, ulong seed = 1) =>
+        BuildCore(data, catalog, mission, choiceIndex, playerNation, enemyNation, seed, null, out _, out _);
+
+    /// <summary>Builds a mission with a pre-battle player shipbuilding selection, enforcing hull, count and money limits.</summary>
+    public static MissionSetup? BuildWithPlayerChoices(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
+        IReadOnlyList<MissionShipChoice> playerChoices, out double playerCost, out string? problem, int choiceIndex = 0,
+        string? playerNation = null, string? enemyNation = null, ulong seed = 1) =>
+        BuildCore(data, catalog, mission, choiceIndex, playerNation, enemyNation, seed, playerChoices, out playerCost, out problem);
+
+    private static MissionSetup? BuildCore(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission, int choiceIndex,
+        string? playerNation, string? enemyNation, ulong seed, IReadOnlyList<MissionShipChoice>? playerChoices,
+        out double playerCost, out string? problem)
     {
-        if (data is null || catalog is null) return null;
+        playerCost = 0;
+        problem = null;
+        if (data is null || catalog is null) { problem = "Game data is not loaded."; return null; }
         int playerYear = mission.PlayerYear > 0 ? mission.PlayerYear : 1900;
         int enemyYear = mission.EnemyYear > 0 ? mission.EnemyYear : playerYear;
         playerNation ??= "britain";
@@ -78,10 +100,28 @@ public static class MissionBuilder
         string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
         var choiceTechIds = ResolveChoiceTechnologies(data, selectedChoice);
         var playerTech = DesignTech.ForYearWithTechnologies(data, playerYear, choiceTechIds);
-        var player = BuildSide(data, catalog, mission.PlayerHullEntries, playerNation, playerYear, 0, "Player", mission.ShipLimit, random,
-            addDefault: true, techOverride: playerTech);
+        List<FleetShip> player;
+        if (playerChoices is not null)
+        {
+            if (!TryBuildPlayerSelection(data, catalog, mission, playerChoices, playerNation, playerYear, playerTech, seed,
+                out player, out playerCost, out problem)) return null;
+        }
+        else
+        {
+            var auto = AutoFillPlayerChoices(data, catalog, mission, playerNation, playerTech, playerYear, seed);
+            if (auto.Count > 0 && TryBuildPlayerSelection(data, catalog, mission, auto, playerNation, playerYear, playerTech, seed,
+                out player, out playerCost, out _))
+            {
+            }
+            else
+            {
+                player = BuildSide(data, catalog, mission.PlayerHullEntries, playerNation, playerYear, 0, "Player", mission.ShipLimit, random,
+                    addDefault: true, techOverride: playerTech);
+                playerCost = player.Sum(s => (double)(s.DesignCost ?? s.Spec.Price));
+            }
+        }
         var enemy = BuildSide(data, catalog, mission.EnemyHullEntries, enemyNation, enemyYear, 1, "Enemy", 0, random, addDefault: false);
-        if (enemy.Count == 0) return null;
+        if (enemy.Count == 0) { problem = "The mission has no stageable enemy ships."; return null; }
         // Apply the custom enemy armor and speed overrides.
         float? armorMm = null, speed = null;
         foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
@@ -107,7 +147,7 @@ public static class MissionBuilder
             objectives is null ? null : new BattleObjectiveSet(0, 0, objectives, Array.Empty<BattleObjective>()),
             moneyBonus, enemyHolds, playerHolds, noRetreat, runsAway, weather, daytime)
         {
-            PlayerTech = playerTech, ChoiceTechnologies = choiceTechIds,
+            PlayerTech = playerTech, ChoiceTechnologies = choiceTechIds, PlayerConstructionCost = playerCost,
         };
     }
 
@@ -163,6 +203,217 @@ public static class MissionBuilder
             }
         }
         return ships;
+    }
+
+    /// <summary>Whether a hull is available for a nation and mission/skirmish year (country and generation rules).</summary>
+    public static bool IsHullAvailable(LoadedGameData? data, ShipCatalog catalog, PartSpec hull, string nation, int year)
+    {
+        if (hull.Countries.Count > 0 && !hull.Countries.Contains(nation)) return false;
+        int generationYear = hull.Params.Generation switch
+        {
+            <= 1 => 1880,
+            2 => 1900,
+            3 => 1905,
+            4 => 1915,
+            5 => 1925,
+            _ => 1935,
+        };
+        return year <= 0 || generationYear <= year;
+    }
+
+    /// <summary>Lists the mission's allowed hulls with availability, cost and tonnage for the pre-battle shipbuilding panel.</summary>
+    public static IReadOnlyList<MissionShipOption> PlayerShipOptions(LoadedGameData? data, ShipCatalog? catalog,
+        MissionSpec mission, string nation = "britain", int? yearOverride = null, int choiceIndex = 0, ulong seed = 1)
+    {
+        if (data is null || catalog is null) return Array.Empty<MissionShipOption>();
+        int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
+        string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
+        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
+        var options = new List<MissionShipOption>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in mission.PlayerHullEntries)
+        {
+            var hull = ResolveHull(catalog, entry.Hull, nation);
+            if (hull is null) continue;
+            string key = hull.Name;
+            if (!seen.Add(key)) continue;
+            bool available = IsHullAvailable(data, catalog, hull, nation, year);
+            string reason = available ? "" : "Not available for this nation/year";
+            float cost = 0f, tonnage = MathF.Max(100f, (hull.TonnageMin + hull.TonnageMax) * 0.5f);
+            if (available)
+            {
+                var rnd = new BattleRandom(AiPersonality.Mix($"missionoption/{mission.Id}/{hull.Name}/{seed}", unchecked((int)seed)));
+                if (AiShipDesigner.DesignShipOnHull(data, catalog, hull, nation, year, $"Option {hull.DisplayName}", rnd, tech) is { } design)
+                {
+                    cost = design.Ship.DesignCost ?? 0f;
+                    tonnage = design.Ship.Spec.Tonnage;
+                }
+            }
+            options.Add(new MissionShipOption(entry.Hull, hull.Name, hull.DisplayName.Length > 0 ? hull.DisplayName : hull.Name,
+                hull.Params.ShipType, cost, tonnage, year, available, reason, entry.SizeRatio > 0f ? entry.SizeRatio : 1f));
+        }
+        return options;
+    }
+
+    /// <summary>Validates a mission fleet selection against allowed hulls, ship limit and shipbuilding money limit.</summary>
+    public static bool ValidatePlayerSelection(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
+        IReadOnlyList<MissionShipChoice> choices, out double totalCost, out string? problem,
+        string nation = "britain", int? yearOverride = null, int choiceIndex = 0, ulong seed = 1)
+    {
+        totalCost = 0;
+        problem = null;
+        if (data is null || catalog is null) { problem = "Game data is not loaded."; return false; }
+        int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
+        string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
+        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
+        return TryValidateSelection(data, catalog, mission, choices, nation, year, tech, seed, out _, out totalCost, out problem);
+    }
+
+    private static bool TryValidateSelection(LoadedGameData data, ShipCatalog catalog, MissionSpec mission,
+        IReadOnlyList<MissionShipChoice> choices, string nation, int year, DesignTech tech, ulong seed,
+        out List<(MissionHullEntry Entry, PartSpec Hull, MissionShipOption Option)> resolved, out double totalCost, out string? problem)
+    {
+        resolved = new List<(MissionHullEntry, PartSpec, MissionShipOption)>();
+        totalCost = 0;
+        problem = null;
+        if (choices.Count == 0) { problem = "Choose at least one ship."; return false; }
+        if (mission.ShipLimit > 0 && choices.Count > mission.ShipLimit)
+        {
+            problem = $"This mission allows at most {mission.ShipLimit} ship{(mission.ShipLimit == 1 ? "" : "s")}.";
+            return false;
+        }
+        foreach (var choice in choices)
+        {
+            var hull = ResolveHull(catalog, choice.HullToken, nation);
+            if (hull is null) { problem = $"Unknown hull '{choice.HullToken}'."; return false; }
+            if (!IsHullAvailable(data, catalog, hull, nation, year))
+            {
+                problem = $"{hull.DisplayName} is not available in {year}.";
+                return false;
+            }
+            MissionHullEntry? entry = null;
+            if (mission.PlayerHullEntries.Count > 0)
+            {
+                foreach (var candidate in mission.PlayerHullEntries)
+                {
+                    var allowed = ResolveHull(catalog, candidate.Hull, nation);
+                    if (allowed is null) continue;
+                    if (string.Equals(allowed.Name, hull.Name, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(candidate.Hull, choice.HullToken, StringComparison.OrdinalIgnoreCase))
+                    {
+                        entry = candidate;
+                        break;
+                    }
+                }
+                if (entry is null) { problem = $"{hull.DisplayName} is not allowed in this mission."; return false; }
+            }
+            var chosenEntry = entry ?? new MissionHullEntry(choice.HullToken, 1, 1f);
+            var rnd = new BattleRandom(AiPersonality.Mix($"missionoption/{mission.Id}/{hull.Name}/{seed}", unchecked((int)seed)));
+            if (AiShipDesigner.DesignShipOnHull(data, catalog, hull, nation, year, $"Option {hull.DisplayName}", rnd, tech) is not { } design)
+            {
+                problem = $"Cannot build {hull.DisplayName}.";
+                return false;
+            }
+            double cost = design.Ship.DesignCost ?? design.Cost;
+            var option = new MissionShipOption(chosenEntry.Hull, hull.Name, hull.DisplayName.Length > 0 ? hull.DisplayName : hull.Name,
+                hull.Params.ShipType, (float)cost, design.Ship.Spec.Tonnage, year, true, "", chosenEntry.SizeRatio > 0f ? chosenEntry.SizeRatio : 1f);
+            resolved.Add((chosenEntry, hull, option));
+            totalCost += cost;
+        }
+        if (mission.MoneyLimit > 0 && totalCost > mission.MoneyLimit + 0.01)
+        {
+            problem = $"The fleet costs ${totalCost:N0}, over the ${mission.MoneyLimit:N0} shipbuilding limit.";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryBuildPlayerSelection(LoadedGameData data, ShipCatalog catalog, MissionSpec mission,
+        IReadOnlyList<MissionShipChoice> choices, string nation, int year, DesignTech tech, ulong seed,
+        out List<FleetShip> ships, out double totalCost, out string? problem)
+    {
+        ships = new List<FleetShip>();
+        if (!TryValidateSelection(data, catalog, mission, choices, nation, year, tech, seed, out var resolved, out totalCost, out problem))
+            return false;
+        var counts = resolved.GroupBy(r => r.Hull.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (entry, hull, option) in resolved)
+        {
+            int occurrence = seen.GetValueOrDefault(hull.Name) + 1;
+            seen[hull.Name] = occurrence;
+            string name = $"Player {hull.DisplayName}" + (counts[hull.Name] > 1 ? $" {occurrence}" : "");
+            var rnd = new BattleRandom(AiPersonality.Mix($"missionoption/{mission.Id}/{hull.Name}/{seed}", unchecked((int)seed)));
+            if (AiShipDesigner.DesignShipOnHull(data, catalog, hull, nation, year, name, rnd, tech) is not { } design) continue;
+            var spec = design.Ship.Spec with { Side = 0, Name = name };
+            if (entry.SizeRatio > 0f && MathF.Abs(entry.SizeRatio - 1f) > 1e-4f)
+            {
+                float ratio = entry.SizeRatio;
+                spec = spec with
+                {
+                    Tonnage = spec.Tonnage * ratio, Length = spec.Length * MathF.Sqrt(ratio), Beam = spec.Beam * MathF.Sqrt(ratio),
+                };
+            }
+            ships.Add(design.Ship with { Name = name, Spec = spec, DesignCost = option.Cost });
+        }
+        return ships.Count > 0;
+    }
+
+    /// <summary>The player's nation from the mission's custom params (<c>country_player</c>), or britain.</summary>
+    public static string PlayerNationFor(MissionSpec mission) => MissionCountry(mission, "country_player", "britain");
+
+    /// <summary>The enemy nation from the mission's custom params (<c>country_enemy</c>), or germany.</summary>
+    public static string EnemyNationFor(MissionSpec mission) => MissionCountry(mission, "country_enemy", "germany");
+
+    private static string MissionCountry(MissionSpec mission, string call, string fallback)
+    {
+        foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
+            if (match.Groups[1].Value.Equals(call, StringComparison.OrdinalIgnoreCase) && match.Groups[2].Value.Trim().Length > 0)
+                return match.Groups[2].Value.Trim().ToLowerInvariant();
+        return fallback;
+    }
+
+    /// <summary>Builds the mission's default (auto) player ship selection, enforcing hull availability, count and money limits.</summary>
+    public static IReadOnlyList<MissionShipChoice> AutoPlayerChoices(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
+        string? nation = null, int? yearOverride = null, int choiceIndex = 0, ulong seed = 1)
+    {
+        if (data is null || catalog is null) return Array.Empty<MissionShipChoice>();
+        int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
+        nation ??= PlayerNationFor(mission);
+        string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
+        var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
+        return AutoFillPlayerChoices(data, catalog, mission, nation, tech, year, seed).ToArray();
+    }
+
+    private static List<MissionShipChoice> AutoFillPlayerChoices(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
+        string nation, DesignTech tech, int year, ulong seed)
+    {
+        var choices = new List<MissionShipChoice>();
+        if (data is null || catalog is null) return choices;
+        var options = PlayerShipOptions(data, catalog, mission, nation, year, 0, seed).Where(o => o.Available).ToList();
+        if (options.Count == 0) return choices;
+        double budget = 0;
+        foreach (var entry in mission.PlayerHullEntries)
+        {
+            var option = options.FirstOrDefault(o => string.Equals(o.HullToken, entry.Hull, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(o.HullPartName, entry.Hull, StringComparison.OrdinalIgnoreCase));
+            if (option is null) continue;
+            int count = Math.Max(1, entry.Amount);
+            for (int i = 0; i < count; i++)
+            {
+                if (mission.ShipLimit > 0 && choices.Count >= mission.ShipLimit) break;
+                if (mission.MoneyLimit > 0 && budget + option.Cost > mission.MoneyLimit + 0.01) break;
+                choices.Add(new MissionShipChoice(option.HullToken));
+                budget += option.Cost;
+            }
+            if (mission.ShipLimit > 0 && choices.Count >= mission.ShipLimit) break;
+        }
+        if (choices.Count == 0)
+        {
+            var cheapest = options.OrderBy(o => o.Cost).First();
+            if (mission.MoneyLimit <= 0 || cheapest.Cost <= mission.MoneyLimit + 0.01)
+                choices.Add(new MissionShipChoice(cheapest.HullToken));
+        }
+        return choices;
     }
 
     /// <summary>
@@ -246,27 +497,42 @@ public static class MissionBuilder
 public static class SkirmishBuilder
 {
     public static (IReadOnlyList<FleetShip> Player, IReadOnlyList<FleetShip> Enemy)? Build(LoadedGameData? data, ShipCatalog? catalog,
-        SkirmishSetup setup, out string? error)
+        SkirmishSetup setup, out string? error, IReadOnlyList<ShipBlueprint>? sharedDesigns = null)
     {
         error = null;
         if (data is null || catalog is null) { error = "Game data is not loaded."; return null; }
         var random = new BattleRandom(setup.Seed == 0 ? 1UL : setup.Seed);
-        var player = BuildSide(data, catalog, setup.PlayerNation, setup.PlayerYear, setup.PlayerShips, 0, "Player", random);
-        var enemy = BuildSide(data, catalog, setup.EnemyNation, setup.EnemyYear, setup.EnemyShips, 1, "Enemy", random);
+        var player = BuildSide(data, catalog, setup.PlayerNation, setup.PlayerYear, setup.PlayerShips, 0, "Player", random,
+            setup.UseSharedDesigns ? sharedDesigns : null);
+        var enemy = BuildSide(data, catalog, setup.EnemyNation, setup.EnemyYear, setup.EnemyShips, 1, "Enemy", random,
+            setup.UseSharedDesigns ? sharedDesigns : null);
         if (player.Count == 0 || enemy.Count == 0) { error = "Choose at least one ship for each side."; return null; }
         return (player, enemy);
     }
 
     private static List<FleetShip> BuildSide(LoadedGameData data, ShipCatalog catalog, string nation, int year,
-        Dictionary<string, int> classes, int side, string prefix, BattleRandom random)
+        Dictionary<string, int> classes, int side, string prefix, BattleRandom random, IReadOnlyList<ShipBlueprint>? sharedDesigns = null)
     {
         var ships = new List<FleetShip>();
         foreach (var (cls, rawCount) in classes.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             int count = Math.Clamp(rawCount, 0, 16);
+            var matching = sharedDesigns?.Where(d => catalog.Parts.TryGetValue(d.HullPartName, out var h) &&
+                h.Params.ShipType.Equals(cls, StringComparison.OrdinalIgnoreCase) &&
+                MissionBuilder.IsHullAvailable(data, catalog, h, nation, year)).ToArray() ?? Array.Empty<ShipBlueprint>();
             for (int i = 0; i < count; i++)
             {
                 string name = $"{prefix} {cls.ToUpperInvariant()}" + (count > 1 ? $" {i + 1}" : "");
+                if (matching.Length > 0)
+                {
+                    var blueprint = matching[i % matching.Length];
+                    string sharedName = $"{prefix} {blueprint.Name}" + (count > 1 ? $" {i + 1}" : "");
+                    if (BlueprintFleetBuilder.Build(data, catalog, blueprint, nation, year, side, sharedName, random) is { } shared)
+                    {
+                        ships.Add(shared);
+                        continue;
+                    }
+                }
                 if (AiShipDesigner.DesignShip(data, catalog, nation, cls, year, name, random) is not { } design) continue;
                 ships.Add(design.Ship with { Name = name, Spec = design.Ship.Spec with { Side = side } });
             }

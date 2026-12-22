@@ -127,6 +127,8 @@ public sealed record SavedTaskForce(string Id, string Nation, IReadOnlyList<stri
 {
     public int PendingBattleTurn { get; init; }
     public bool PathInvalid { get; init; }
+    /// <summary>Task-force repair priority (0 low to 3 very high); saved for new imported order edits.</summary>
+    public int RepairPriority { get; init; } = 1;
 }
 
 /// <summary>One warship as stored in a campaign save.</summary>

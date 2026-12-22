@@ -242,6 +242,7 @@ public sealed partial class CampaignSimulation
         AdvanceImportedTaskForcePaths();
         AdvanceFleetOrders(byId);
         AdvanceTaskForces(byId);
+        AdvanceSubmarineRoutes();
         AdvanceMineWarfare();
         _turn = new TurnProgress(interactive, byId, nationSnapshots);
         try
@@ -289,7 +290,7 @@ public sealed partial class CampaignSimulation
             string? attackerId = null;
             if (BattleTypes is { } types)
             {
-                var stageable = TransportFactory is null ? types.Where(t => !t.NeedsTransports).ToArray() : types;
+                var stageable = types.Where(t => !t.IsSubmarine && (TransportFactory is not null || !t.NeedsTransports)).ToArray();
                 if (CampaignBattleType.Plan(stageable, a, b, seed) is not { } plan) continue;
                 bool firstAttacks = !plan.Swapped;
                 a = WithReinforcements(na, plan.First, firstAttacks ? plan.Type.AttackerReinforcements : plan.Type.DefenderReinforcements,

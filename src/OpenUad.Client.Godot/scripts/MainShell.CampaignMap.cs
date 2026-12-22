@@ -29,6 +29,12 @@ public partial class MainShell
     private Label _importedDetails = null!;
     private OptionButton _importedDestPicker = null!;
     private Button _importedMoveButton = null!;
+    private VBoxContainer _importedShipList = null!;
+    private OptionButton _importedTargetPicker = null!, _importedPortPicker = null!, _importedRolePicker = null!, _importedPriorityPicker = null!;
+    private Button _importedSplitButton = null!, _importedMoveShipButton = null!, _importedMovePortButton = null!;
+    private Button _importedRoleButton = null!, _importedPriorityButton = null!, _importedFavButton = null!;
+    private string _importedShipSignature = "";
+    private string _importedFavoriteSignature = "";
     private OptionButton _importedOpponentPicker = null!;
     private OptionButton _importedCapPicker = null!;
     private Button _importedBattleButton = null!;
@@ -171,6 +177,40 @@ public partial class MainShell
         };
         _importedMoveButton.Pressed += OrderImportedMovement;
         _importedPanel.AddChild(_importedMoveButton);
+        _importedPanel.AddChild(new HSeparator());
+        _importedPanel.AddChild(Ui.Label("Task force ships (tick to split or move):", 12, UiTheme.TextSecondary));
+        var shipScroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, 82), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        _importedShipList = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        shipScroll.AddChild(_importedShipList);
+        _importedPanel.AddChild(shipScroll);
+        _importedSplitButton = new Button { Text = "Split selected into new task force" };
+        _importedSplitButton.Pressed += SplitImportedSelection;
+        _importedPanel.AddChild(_importedSplitButton);
+        _importedTargetPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Other task force of the same nation" };
+        _importedPanel.AddChild(_importedTargetPicker);
+        _importedMoveShipButton = new Button { Text = "Move selected ships to task force" };
+        _importedMoveShipButton.Pressed += MoveImportedSelectionToTaskForce;
+        _importedPanel.AddChild(_importedMoveShipButton);
+        _importedPortPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Destination port (hot favourite ports are marked with a star)" };
+        _importedPanel.AddChild(_importedPortPicker);
+        _importedMovePortButton = new Button { Text = "Move selected ships to port (tonnage limit)" };
+        _importedMovePortButton.Pressed += MoveImportedSelectionToPort;
+        _importedPanel.AddChild(_importedMovePortButton);
+        _importedRolePicker = new OptionButton { FitToLongestItem = false, ClipText = true };
+        for (int role = 0; role <= 5; role++) _importedRolePicker.AddItem(CampaignSimulation.RoleName(role));
+        _importedPanel.AddChild(_importedRolePicker);
+        _importedRoleButton = new Button { Text = "Set task force role" };
+        _importedRoleButton.Pressed += SetImportedSelectionRole;
+        _importedPanel.AddChild(_importedRoleButton);
+        _importedPriorityPicker = new OptionButton { FitToLongestItem = false, ClipText = true };
+        for (int priority = 0; priority <= 3; priority++) _importedPriorityPicker.AddItem(CampaignSimulation.RepairPriorityName(priority));
+        _importedPanel.AddChild(_importedPriorityPicker);
+        _importedPriorityButton = new Button { Text = "Set task force repair priority" };
+        _importedPriorityButton.Pressed += SetImportedSelectionPriority;
+        _importedPanel.AddChild(_importedPriorityButton);
+        _importedFavButton = new Button { Text = "Favourite / unfavourite port", Visible = false };
+        _importedFavButton.Pressed += ToggleImportedPortFavorite;
+        _importedPanel.AddChild(_importedFavButton);
         _importedPanel.AddChild(new HSeparator());
         _importedOpponentPicker = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Opponent nation" };
         _importedOpponentPicker.ItemSelected += _ => RefreshImportedBattleButton();
@@ -772,14 +812,17 @@ public partial class MainShell
         _mapBlockades.Hide();
         _importedPanel.Show();
 
-        if (_importedTaskForceCount != taskForces.Count || _importedTurn != _sim.CurrentTurn)
+        string favSignature = string.Join(",", portsById.Values.Where(p => p.IsFavorite).Select(p => p.Id).OrderBy(id => id, StringComparer.Ordinal));
+        if (_importedTaskForceCount != taskForces.Count || _importedTurn != _sim.CurrentTurn || _importedFavoriteSignature != favSignature)
         {
             _importedTaskForceCount = taskForces.Count;
             _importedTurn = _sim.CurrentTurn;
+            _importedFavoriteSignature = favSignature;
             _importedPlacePicker.Clear();
             foreach (var p in places.OrderBy(p => p.Name, StringComparer.Ordinal))
             {
-                _importedPlacePicker.AddItem($"{(p.Kind == CampaignPlaceKind.Port ? "[Port] " : "[Sea] ")}{p.Name}");
+                string star = p.Kind == CampaignPlaceKind.Port && portsById.TryGetValue(p.Id, out var favPort) && favPort.IsFavorite ? " *" : "";
+                _importedPlacePicker.AddItem($"{(p.Kind == CampaignPlaceKind.Port ? "[Port] " : "[Sea] ")}{p.Name}{star}");
                 _importedPlacePicker.SetItemMetadata(_importedPlacePicker.ItemCount - 1, p.Id);
             }
             _importedTfPicker.Clear();
@@ -856,15 +899,164 @@ public partial class MainShell
             }
         }
         if (taskForces.Count == 0) lines.Add("No task forces at sea in this save.");
+        // Region forces and VP flags for the selected place (or the selected force's destination).
+        string? regionPlace = _selectedPlace;
+        if (regionPlace is null && _selectedImportedTf is not null &&
+            _sim.ImportedTaskForces.FirstOrDefault(t => t.Id == _selectedImportedTf) is { } regionTf)
+            regionPlace = regionTf.Destination ?? regionTf.Origin ?? regionTf.OriginPort;
+        if (regionPlace is not null && names.ContainsKey(regionPlace))
+        {
+            var region = _sim.ImportedRegion(regionPlace);
+            lines.Add($"Region: {region.Ports} ports, {region.Provinces} provinces");
+            foreach (string flag in region.Flags) lines.Add(flag);
+        }
         if (!string.IsNullOrEmpty(_importedOrderNote)) lines.Add(_importedOrderNote);
         _importedDetails.Text = string.Join("\n", lines);
         bool canOrder = _sim.IsAtTurnBoundary && !_sim.HasPendingFleetBattle && _selectedImportedTf is not null &&
             _sim.ImportedTaskForces.Any(f => f.Id == _selectedImportedTf) && _importedDestPicker.ItemCount > 0;
         _importedDestPicker.Disabled = !canOrder;
         _importedMoveButton.Disabled = !canOrder;
+        RefreshImportedFleetControls(places, portsById, lines.Count > 0 && _sim.Nations.FirstOrDefault(n => n.IsHuman) is not null);
         RefreshImportedBattleButton();
         _campaignChart.SetTerritories(Territories());
         _campaignChart.SetImportedState(places, taskForces, _selectedPlace, _selectedImportedTf);
+    }
+
+    private IReadOnlyList<string> CheckedImportedShipIds()
+    {
+        if (_importedShipList is null) return Array.Empty<string>();
+        return _importedShipList.GetChildren().OfType<CheckBox>()
+            .Where(cb => cb.ButtonPressed && cb.HasMeta("vessel"))
+            .Select(cb => cb.GetMeta("vessel").AsString()).Where(id => id.Length > 0).ToArray();
+    }
+
+    private void RefreshImportedFleetControls(List<CampaignChart.ImportedPlace> places,
+        Dictionary<string, SavedPort> portsById, bool hasPlayer)
+    {
+        if (_importedShipList is null) return;
+        var selectedForce = _selectedImportedTf is null ? null : _sim.ImportedTaskForces.FirstOrDefault(t => t.Id == _selectedImportedTf);
+        string shipSignature = selectedForce is null ? "" : $"{selectedForce.Id}:{string.Join(",", selectedForce.VesselIds)}";
+        if (shipSignature != _importedShipSignature)
+        {
+            _importedShipSignature = shipSignature;
+            foreach (Node child in _importedShipList.GetChildren()) child.QueueFree();
+            if (selectedForce is not null)
+            {
+                var nation = _sim.Nations.FirstOrDefault(n => n.Id == selectedForce.Nation);
+                foreach (string vesselId in selectedForce.VesselIds)
+                {
+                    var ship = nation?.Fleet.FirstOrDefault(s => s.ImportedState?.VesselId == vesselId);
+                    string label = ship is null ? vesselId : $"{ship.Name} ({ship.ShipClass.ToUpperInvariant()}, {ship.Spec.Tonnage:N0} t)";
+                    var check = new CheckBox { Text = label, ButtonPressed = false };
+                    check.SetMeta("vessel", vesselId);
+                    _importedShipList.AddChild(check);
+                }
+                if (selectedForce.VesselIds.Count == 0)
+                    _importedShipList.AddChild(Ui.Label("No ships in this task force.", 11, UiTheme.TextSecondary));
+            }
+        }
+        // Other task forces of the same nation as the selected force.
+        string? previousTarget = _importedTargetPicker.ItemCount > 0 ? _importedTargetPicker.GetItemMetadata(_importedTargetPicker.Selected).AsString() : null;
+        _importedTargetPicker.Clear();
+        if (selectedForce is not null)
+            foreach (var target in _sim.ImportedTaskForces.Where(f => f.Id != selectedForce.Id && f.Nation == selectedForce.Nation))
+            {
+                _importedTargetPicker.AddItem($"{target.Id} ({target.VesselIds.Count})");
+                _importedTargetPicker.SetItemMetadata(_importedTargetPicker.ItemCount - 1, target.Id);
+                if (target.Id == previousTarget) _importedTargetPicker.Select(_importedTargetPicker.ItemCount - 1);
+            }
+        if (_importedTargetPicker.ItemCount > 0 && _importedTargetPicker.Selected < 0) _importedTargetPicker.Select(0);
+        // Ports list with favourites marked; only ports owned by the selected nation are dockable targets.
+        string? previousPort = _importedPortPicker.ItemCount > 0 ? _importedPortPicker.GetItemMetadata(_importedPortPicker.Selected).AsString() : null;
+        _importedPortPicker.Clear();
+        var placeNames = places.ToDictionary(p => p.Id, p => p.Name, StringComparer.Ordinal);
+        foreach (var port in portsById.Values.OrderBy(p => placeNames.GetValueOrDefault(p.Id, p.Id), StringComparer.Ordinal))
+        {
+            _importedPortPicker.AddItem($"{(port.IsFavorite ? "* " : "")}{placeNames.GetValueOrDefault(port.Id, port.Id)}" +
+                (port.EffectiveCapacity is int cap ? $" ({_sim.ImportedPortOccupancy(port.Id):N0}/{cap:N0} t)" : ""));
+            _importedPortPicker.SetItemMetadata(_importedPortPicker.ItemCount - 1, port.Id);
+            if (port.Id == previousPort) _importedPortPicker.Select(_importedPortPicker.ItemCount - 1);
+        }
+        if (_importedPortPicker.ItemCount > 0 && _importedPortPicker.Selected < 0) _importedPortPicker.Select(0);
+        bool canEdit = _sim.IsAtTurnBoundary && !_sim.HasPendingFleetBattle && hasPlayer && selectedForce is not null &&
+            selectedForce.Nation == _sim.Nations.FirstOrDefault(n => n.IsHuman)?.Id;
+        bool hasChecked = CheckedImportedShipIds().Count > 0 && canEdit;
+        foreach (var control in new[] { _importedSplitButton, _importedMoveShipButton, _importedMovePortButton, _importedRoleButton, _importedPriorityButton })
+            control.Disabled = !canEdit;
+        _importedSplitButton.Disabled = !hasChecked || selectedForce is null || selectedForce.VesselIds.Count < 2;
+        _importedMoveShipButton.Disabled = !hasChecked || _importedTargetPicker.ItemCount == 0;
+        _importedMovePortButton.Disabled = !hasChecked || _importedPortPicker.ItemCount == 0;
+        _importedRolePicker.Disabled = !canEdit;
+        _importedPriorityPicker.Disabled = !canEdit;
+        if (selectedForce is not null)
+        {
+            _importedPriorityPicker.Select(Math.Clamp(selectedForce.RepairPriority, 0, 3));
+            var nation = _sim.Nations.FirstOrDefault(n => n.Id == selectedForce.Nation);
+            var firstShip = nation?.Fleet.FirstOrDefault(s => selectedForce.VesselIds.Contains(s.ImportedState?.VesselId ?? ""));
+            _importedRolePicker.Select(Math.Clamp(firstShip?.ImportedState?.Role ?? 0, 0, 5));
+        }
+        var selectedPort = _selectedPlace is not null && portsById.TryGetValue(_selectedPlace, out var p) ? p : null;
+        _importedFavButton.Visible = selectedPort is not null;
+        _importedFavButton.Text = selectedPort is { IsFavorite: true } ? "Remove port favourite" : "Mark port as favourite";
+    }
+
+    private void ApplyImportedFleetEdit(bool ok, string? problem, string successNote)
+    {
+        _importedOrderNote = ok ? successNote : problem ?? "Operation refused.";
+        RefreshAllViews();
+    }
+
+    private void SplitImportedSelection()
+    {
+        if (_selectedImportedTf is not { } forceId) return;
+        bool ok = _sim.TrySplitImportedTaskForce(forceId, CheckedImportedShipIds(), out string? newId, out string? problem);
+        if (ok) _selectedImportedTf = newId;
+        _importedShipSignature = "";
+        ApplyImportedFleetEdit(ok, problem, $"Split into {newId}.");
+    }
+
+    private void MoveImportedSelectionToTaskForce()
+    {
+        if (_selectedImportedTf is not { } forceId || _importedTargetPicker.ItemCount == 0) return;
+        string targetId = _importedTargetPicker.GetItemMetadata(_importedTargetPicker.Selected).AsString();
+        bool ok = _sim.TryMoveImportedShips(forceId, targetId, CheckedImportedShipIds(), out string? problem);
+        _importedShipSignature = "";
+        ApplyImportedFleetEdit(ok, problem, $"Moved ships to {targetId}.");
+    }
+
+    private void MoveImportedSelectionToPort()
+    {
+        if (_selectedImportedTf is not { } forceId || _importedPortPicker.ItemCount == 0) return;
+        string portId = _importedPortPicker.GetItemMetadata(_importedPortPicker.Selected).AsString();
+        bool ok = _sim.TryMoveImportedShipsToPort(forceId, portId, CheckedImportedShipIds(), out string? problem);
+        _importedShipSignature = "";
+        ApplyImportedFleetEdit(ok, problem, $"Moved ships to port {portId}.");
+    }
+
+    private void SetImportedSelectionRole()
+    {
+        if (_selectedImportedTf is not { } forceId) return;
+        int role = _importedRolePicker.Selected;
+        bool ok = _sim.TrySetImportedTaskForceRole(forceId, role, out string? problem);
+        ApplyImportedFleetEdit(ok, problem, $"Task force role set to {CampaignSimulation.RoleName(role)}.");
+    }
+
+    private void SetImportedSelectionPriority()
+    {
+        if (_selectedImportedTf is not { } forceId) return;
+        int priority = _importedPriorityPicker.Selected;
+        bool ok = _sim.TrySetImportedTaskForceRepairPriority(forceId, priority, out string? problem);
+        ApplyImportedFleetEdit(ok, problem, $"Task force repair priority set to {CampaignSimulation.RepairPriorityName(priority)}.");
+    }
+
+    private void ToggleImportedPortFavorite()
+    {
+        if (_selectedPlace is not { } placeId) return;
+        var port = _sim.ImportedPorts.FirstOrDefault(p => p.Id == placeId);
+        if (port is null) return;
+        bool favorite = !port.IsFavorite;
+        bool ok = _sim.SetImportedPortFavorite(placeId, favorite, out string? problem);
+        ApplyImportedFleetEdit(ok, problem, favorite ? $"Marked {placeId} as favourite." : $"Removed {placeId} from favourites.");
     }
 
     private void RefreshImportedBattleButton()

@@ -38,6 +38,16 @@ public sealed record SubmarineState(
     double Upkeep = 0)
 {
     public SubmarineRole SubRole => (SubmarineRole)Math.Clamp(Role, 0, 2);
+    /// <summary>Map place (port or sea area) the boat is currently at.</summary>
+    public string? LocationId { get; init; }
+    public string? HomePortId { get; init; }
+    /// <summary>The sea area this boat is ordered to patrol.</summary>
+    public string? PatrolAreaId { get; init; }
+    /// <summary>Remaining map place ids on the boat's route; empty when it holds its location.</summary>
+    public IReadOnlyList<string>? Route { get; init; }
+    public int LegMonthsRemaining { get; init; }
+    public bool InTransit { get; init; }
+    public IReadOnlyList<string>? BattleHistory { get; init; }
 }
 
 /// <summary>An unfinished submarine in a nation's submarine construction queue.</summary>
@@ -65,6 +75,9 @@ public sealed class SubmarineBattleState
     /// <summary>None, Active, Victory, Defeat or Withdrawn.</summary>
     public string Result { get; set; } = "Active";
     public List<string> Log { get; set; } = new();
+    public string? BattleTypeId { get; set; }
+    public string MissionTitle { get; set; } = "";
+    public string MissionText { get; set; } = "";
 }
 
 public enum SubmarineBattleAction { Attack = 0, Evade = 1, Withdraw = 2 }
@@ -203,6 +216,8 @@ public sealed class SkirmishSetup
     public string Weather { get; set; } = "";
     public int DaytimeIndex { get; set; } = -1;
     public ulong Seed { get; set; } = 42UL;
+    /// <summary>Build fleets from the shared constructible design pool where matching designs exist.</summary>
+    public bool UseSharedDesigns { get; set; }
 }
 
 /// <summary>The ship shell preference in a tactical battle.</summary>
