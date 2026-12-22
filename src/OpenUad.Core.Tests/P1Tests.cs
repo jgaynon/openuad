@@ -50,6 +50,7 @@ internal static class P1Tests
         yield return ("Mission acc weather, flags and Hard/Legendary limits parse and apply", MissionAccFlagsAndHigherDifficultyLimits);
         yield return ("Full preparation months simulate economy, research, AI fleets, minor progression and events before turn 0", FullPreparationMonthsSimulation);
         yield return ("Medium/minor nations can be invaded and invade or defend in naval and land province operations", MinorNationProvinceInvasionsAndLandBattles);
+        yield return ("Major nations can propose/cancel minor alliances, declare war and make peace with minors", MajorMinorBilateralDiplomacy);
     }
 
     private static void Assert(bool cond, string msg)
@@ -766,6 +767,40 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MajorMinorBilateralDiplomacy()
+    {
+        var sim = Sim(Params(("minor_alliance_proposal_chance", "1"), ("minor_diplomacy_event_chance", "0"),
+            ("minor_peace_chance", "0")));
+        var human = sim.Nations[0];
+        sim.MinorNations.Add(new MinorNation("m", "Minorland", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        sim.Provinces.Add(new ProvinceState("pm", "m", 100_000, 2f)
+        {
+            AnnualIncome = 5_000, HasPort = true,
+        });
+        double budget = human.StateBudget;
+        Assert(sim.TryProposeMinorAlliance(human, "m", out string? problem1),
+            $"major proposes a minor alliance: {problem1}");
+        var alliance = sim.MinorAlliances.SingleOrDefault(a => a.Major == human.Id && a.Minor == "m");
+        Assert(alliance is not null && Math.Abs(human.StateBudget - (budget + alliance.BudgetShare)) < 0.01 &&
+            Math.Abs(alliance.BudgetShare - 500) < 0.01, "minor alliance adds its sphere budget share");
+        Assert(!sim.TryProposeMinorAlliance(human, "m", out _), "duplicate minor alliance is refused");
+        Assert(!sim.TryDeclareWarOnMinor(human, "m", out _), "an allied minor cannot be attacked before cancelling the alliance");
+        Assert(sim.TryCancelMinorAlliance(human, "m", out string? problem2) &&
+            sim.MinorAlliances.All(a => a.Minor != "m") && Math.Abs(human.StateBudget - budget) < 0.01,
+            $"cancelling the minor alliance removes the budget share: {problem2}");
+        Assert(sim.TryDeclareWarOnMinor(human, "m", out string? problem3) &&
+            sim.IsMinorAtWarWith("m", human.Id) && sim.IsMinorHostileTo("m", human.Id),
+            $"major declares war on a minor: {problem3}");
+        Assert(!sim.TryProposeMinorAlliance(human, "m", out _), "a hostile minor cannot be allied while at war");
+        Assert(sim.TryOfferMinorPeace(human, "m", out string? problem4) &&
+            !sim.IsMinorAtWarWith("m", human.Id) && !sim.IsMinorHostileTo("m", human.Id),
+            $"major makes peace with a minor: {problem4}");
+        Assert(!sim.TryOfferMinorPeace(human, "m", out _), "peace with a minor already at peace is refused");
     }
 
     private static void MinorNationProvinceInvasionsAndLandBattles()

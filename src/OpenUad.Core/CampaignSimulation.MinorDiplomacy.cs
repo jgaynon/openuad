@@ -191,4 +191,138 @@ public sealed partial class CampaignSimulation
             BattlesFought = minor.BattlesFought + 1,
         };
     }
+
+    /// <summary>Proposes a major-minor sphere alliance to a simulated minor nation; the roll is deterministic per turn.</summary>
+    public bool TryProposeMinorAlliance(NationState major, string minorId, out string? problem)
+    {
+        problem = null;
+        if (!IsAtTurnBoundary || !Nations.Contains(major) || major.IsDisabled)
+        {
+            problem = "Wait for the turn boundary.";
+            return false;
+        }
+        var minor = MinorNationById(minorId);
+        if (minor is null || minor.IsDissolved)
+        {
+            problem = "That minor nation is no longer active.";
+            return false;
+        }
+        if (minor.ProvinceCount <= 0)
+        {
+            problem = "That minor nation has no home provinces.";
+            return false;
+        }
+        if (MinorAlliances.Any(a => string.Equals(a.Minor, minorId, StringComparison.Ordinal)))
+        {
+            problem = "An alliance with that minor nation is already in force.";
+            return false;
+        }
+        if (IsMinorHostileTo(minorId, major.Id) || IsMinorAtWarWith(minorId, major.Id))
+        {
+            problem = "Make peace before proposing an alliance.";
+            return false;
+        }
+        float chance = Params.GetFloat("minor_alliance_proposal_chance", 0.5f) +
+            (major.LikedNations.Contains(minorId, StringComparer.Ordinal) ? 0.25f : 0f);
+        var random = new BattleRandom(AiPersonality.Mix(
+            $"minor-alliance-proposal/{major.Id}/{minorId}/{CurrentTurn}", RandomSeed));
+        if (random.NextFloat() > Math.Clamp(chance, 0f, 1f))
+        {
+            problem = $"{minor.DisplayName} declined an alliance for now.";
+            return false;
+        }
+        double share = Params.GetFloat("medium_nation_province_income_percent", 0.1f) * minor.ProvinceIncome;
+        MinorAlliances.Add(new MinorAllianceState(major.Id, minor.Id, Math.Max(0, CurrentTurn), share));
+        major.StateBudget += share;
+        Report("Diplomacy", $"{minor.DisplayName} joined {major.DisplayName}'s sphere of influence.");
+        return true;
+    }
+
+    /// <summary>Ends a major-minor sphere alliance and removes its budget share.</summary>
+    public bool TryCancelMinorAlliance(NationState major, string minorId, out string? problem)
+    {
+        problem = null;
+        if (!IsAtTurnBoundary || !Nations.Contains(major) || major.IsDisabled)
+        {
+            problem = "Wait for the turn boundary.";
+            return false;
+        }
+        int index = MinorAlliances.FindIndex(a => string.Equals(a.Minor, minorId, StringComparison.Ordinal) &&
+            string.Equals(a.Major, major.Id, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            problem = "No alliance with that minor nation is in force.";
+            return false;
+        }
+        var alliance = MinorAlliances[index];
+        MinorAlliances.RemoveAt(index);
+        major.StateBudget = Math.Max(0, major.StateBudget - alliance.BudgetShare);
+        Report("Diplomacy", $"{OwnerDisplayName(minorId)} left {major.DisplayName}'s sphere of influence.");
+        return true;
+    }
+
+    /// <summary>Starts a direct war between a major nation and a simulated minor nation.</summary>
+    public bool TryDeclareWarOnMinor(NationState attacker, string minorId, out string? problem)
+    {
+        problem = null;
+        if (!IsAtTurnBoundary || !Nations.Contains(attacker) || attacker.IsDisabled)
+        {
+            problem = "Wait for the turn boundary.";
+            return false;
+        }
+        int index = MinorNations.FindIndex(m => string.Equals(m.Id, minorId, StringComparison.Ordinal));
+        if (index < 0 || MinorNations[index].IsDissolved)
+        {
+            problem = "That minor nation is no longer active.";
+            return false;
+        }
+        var minor = MinorNations[index];
+        if (MinorAlliances.Any(a => string.Equals(a.Minor, minorId, StringComparison.Ordinal) &&
+            string.Equals(a.Major, attacker.Id, StringComparison.Ordinal)))
+        {
+            problem = "Cancel the alliance before declaring war.";
+            return false;
+        }
+        if (IsMinorAtWarWith(minorId, attacker.Id))
+        {
+            problem = "You are already at war with that minor nation.";
+            return false;
+        }
+        MinorNations[index] = minor with
+        {
+            WarTargetId = attacker.Id, WarStartTurn = Math.Max(0, CurrentTurn),
+            RivalId = attacker.Id, Tension = 100f,
+        };
+        Report("Diplomacy", $"{attacker.DisplayName} declared war on {minor.DisplayName}.");
+        return true;
+    }
+
+    /// <summary>Makes direct peace between a major nation and a simulated minor nation.</summary>
+    public bool TryOfferMinorPeace(NationState major, string minorId, out string? problem)
+    {
+        problem = null;
+        if (!IsAtTurnBoundary || !Nations.Contains(major) || major.IsDisabled)
+        {
+            problem = "Wait for the turn boundary.";
+            return false;
+        }
+        int index = MinorNations.FindIndex(m => string.Equals(m.Id, minorId, StringComparison.Ordinal));
+        if (index < 0 || MinorNations[index].IsDissolved)
+        {
+            problem = "That minor nation is no longer active.";
+            return false;
+        }
+        var minor = MinorNations[index];
+        if (!string.Equals(minor.WarTargetId, major.Id, StringComparison.Ordinal))
+        {
+            problem = "You are not directly at war with that minor nation.";
+            return false;
+        }
+        MinorNations[index] = minor with
+        {
+            WarTargetId = null, WarStartTurn = 0, Tension = -20f, RivalId = major.Id,
+        };
+        Report("Diplomacy", $"{major.DisplayName} made peace with {minor.DisplayName}.");
+        return true;
+    }
 }

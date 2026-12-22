@@ -170,15 +170,70 @@ public partial class MainShell
             content.AddChild(Ui.Label(_diplomacyMessage, 12, UiTheme.Accent));
         list.AddChild(card);
 
-        var minorWars = _sim.MinorNations.Where(m => !m.IsDissolved && _sim.IsMinorHostileTo(m.Id, human.Id))
-            .OrderBy(m => m.DisplayName, StringComparer.Ordinal).Take(4).ToList();
-        foreach (var minor in minorWars)
+        var minorPowers = _sim.MinorNations.Where(m => !m.IsDissolved && m.ProvinceCount > 0 &&
+                (m.HasPorts || m.WarTargetId is { Length: > 0 } ||
+                 _sim.MinorAlliances.Any(a => a.Minor == m.Id && a.Major == human.Id)))
+            .OrderByDescending(m => m.ProvinceCount).ThenByDescending(m => m.ProvinceIncome)
+            .ThenBy(m => m.DisplayName, StringComparer.Ordinal).Take(6).ToList();
+        foreach (var minor in minorPowers)
         {
-            var (minorCard, minorBox) = Ui.Panel(Loc.Format("politics.minorWar", $"Minor war: {minor.DisplayName}", minor.DisplayName));
-            string cause = minor.WarTargetId is { Length: > 0 } war
-                ? _sim.OwnerDisplayName(war) : "its major ally's war";
-            minorBox.AddChild(Ui.Label(Loc.Format("politics.hostileVia", $"{minor.DisplayName} is hostile to {human.DisplayName} via {cause}.", minor.DisplayName, human.DisplayName, cause), 12, UiTheme.Danger));
-            BuildInvasionControls(minorBox, human, minor.Id);
+            bool allied = _sim.MinorAlliances.Any(a => a.Minor == minor.Id && a.Major == human.Id);
+            bool directWar = _sim.IsMinorAtWarWith(minor.Id, human.Id);
+            bool hostile = _sim.IsMinorHostileTo(minor.Id, human.Id);
+            var (minorCard, minorBox) = Ui.Panel(Loc.Format("politics.minorDiplomacy", $"Minor diplomacy: {minor.DisplayName}", minor.DisplayName));
+            string status = allied ? Loc.T("politics.minorAlly", "Allied sphere")
+                : directWar ? Loc.T("politics.minorWarStatus", "At war")
+                : hostile ? Loc.T("politics.minorHostileStatus", "Hostile via its ally's war")
+                : Loc.T("politics.minorPeaceStatus", "Peace");
+            minorBox.AddChild(Ui.Label($"{minor.DisplayName}: {status}", 12,
+                hostile ? UiTheme.Danger : allied ? UiTheme.Accent : UiTheme.TextPrimary));
+            var row = new HBoxContainer();
+            row.AddThemeConstantOverride("separation", 6);
+            Button MinorButton(string label)
+            {
+                var button = new Button { Text = label, SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
+                row.AddChild(button);
+                return button;
+            }
+            if (allied)
+            {
+                var cancel = MinorButton(Loc.T("politics.cancelMinorAlliance", "Cancel alliance"));
+                cancel.Pressed += () =>
+                {
+                    _diplomacyMessage = _sim.TryCancelMinorAlliance(human, minor.Id, out string? problem)
+                        ? $"Alliance with {minor.DisplayName} cancelled." : problem ?? "Cannot cancel the alliance.";
+                    RefreshAllViews();
+                };
+            }
+            else if (directWar)
+            {
+                var peace = MinorButton(Loc.T("politics.offerMinorPeace", "Offer peace"));
+                peace.Pressed += () =>
+                {
+                    _diplomacyMessage = _sim.TryOfferMinorPeace(human, minor.Id, out string? problem)
+                        ? $"Peace made with {minor.DisplayName}." : problem ?? "Peace cannot be made now.";
+                    RefreshAllViews();
+                };
+            }
+            else if (!hostile)
+            {
+                var propose = MinorButton(Loc.T("politics.proposeMinorAlliance", "Propose alliance"));
+                propose.Pressed += () =>
+                {
+                    _diplomacyMessage = _sim.TryProposeMinorAlliance(human, minor.Id, out string? problem)
+                        ? $"{minor.DisplayName} joined your sphere of influence." : problem ?? "Alliance declined.";
+                    RefreshAllViews();
+                };
+                var declare = MinorButton(Loc.T("politics.declareWarMinor", "Declare war"));
+                declare.Pressed += () =>
+                {
+                    _diplomacyMessage = _sim.TryDeclareWarOnMinor(human, minor.Id, out string? problem)
+                        ? $"War declared on {minor.DisplayName}." : problem ?? "War cannot be declared now.";
+                    RefreshAllViews();
+                };
+            }
+            if (row.GetChildCount() > 0) minorBox.AddChild(row);
+            if (hostile) BuildInvasionControls(minorBox, human, minor.Id);
             list.AddChild(minorCard);
         }
     }

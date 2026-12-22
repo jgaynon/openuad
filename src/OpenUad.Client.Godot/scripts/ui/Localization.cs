@@ -381,6 +381,15 @@ public static class Loc
         ["battle.battleLine"] = new() { ["de"] = "Schlachtlinie", ["fr"] = "Ligne de bataille", ["es"] = "Línea de batalla" },
         ["battle.objectiveDefault"] = new() { ["de"] = "Ziel: feindliche Flotte zerstören oder in die Flucht schlagen", ["fr"] = "Objectif : détruire ou mettre en fuite la flotte ennemie", ["es"] = "Objetivo: destruir o poner en fuga la flota enemiga" },
         ["battle.pickShips"] = new() { ["de"] = "Wähle zwei Schiffe und starte die Schlacht.", ["fr"] = "Choisissez deux navires et démarrez la bataille.", ["es"] = "Elige dos buques e inicia la batalla." },
+        ["politics.minorDiplomacy"] = new() { ["de"] = "Diplomatie mit {0}", ["fr"] = "Diplomatie avec {0}", ["es"] = "Diplomacia con {0}" },
+        ["politics.minorAlly"] = new() { ["de"] = "Verbündete Sphäre", ["fr"] = "Sphère alliée", ["es"] = "Esfera aliada" },
+        ["politics.minorWarStatus"] = new() { ["de"] = "Im Krieg", ["fr"] = "En guerre", ["es"] = "En guerra" },
+        ["politics.minorHostileStatus"] = new() { ["de"] = "Feindlich durch den Krieg seines Verbündeten", ["fr"] = "Hostile via la guerre de son allié", ["es"] = "Hostil por la guerra de su aliado" },
+        ["politics.minorPeaceStatus"] = new() { ["de"] = "Frieden", ["fr"] = "Paix", ["es"] = "Paz" },
+        ["politics.proposeMinorAlliance"] = new() { ["de"] = "Bündnis vorschlagen", ["fr"] = "Proposer une alliance", ["es"] = "Proponer alianza" },
+        ["politics.cancelMinorAlliance"] = new() { ["de"] = "Bündnis kündigen", ["fr"] = "Annuler l'alliance", ["es"] = "Cancelar alianza" },
+        ["politics.declareWarMinor"] = new() { ["de"] = "Krieg erklären", ["fr"] = "Déclarer la guerre", ["es"] = "Declarar guerra" },
+        ["politics.offerMinorPeace"] = new() { ["de"] = "Frieden anbieten", ["fr"] = "Proposer la paix", ["es"] = "Ofrecer paz" },
     };
 
     public static string T(string key, string fallback)
