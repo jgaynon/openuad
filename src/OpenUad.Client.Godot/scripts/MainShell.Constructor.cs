@@ -26,6 +26,7 @@ public partial class MainShell
     private Label? _poolStatus;
     private bool _updatingPartTransform;
     private bool _updatingGunFields;
+    private GunFittingDialog? _gunFittingDialog;
     private string? _selectedMountKey;
 
     private static readonly (string Key, string Label)[] ArmorZoneList =
@@ -227,6 +228,15 @@ public partial class MainShell
         };
         applyGun.Pressed += ApplySelectedGunFittingToSameType;
         constructorTools.AddChild(applyGun);
+        var gunDialogButton = new Button
+        {
+            Text = Loc.T("constructor.gunDialog", "Gun fitting..."),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = Loc.T("constructor.gunDialogTip",
+                "Open a dialog to edit calibre, barrels, bore and barrel length for the selected gun."),
+        };
+        gunDialogButton.Pressed += OpenSelectedGunFittingDialog;
+        constructorTools.AddChild(gunDialogButton);
         var poolRow = new HBoxContainer();
         poolRow.AddThemeConstantOverride("separation", 6);
         box.AddChild(poolRow);
@@ -493,6 +503,59 @@ public partial class MainShell
         Rebuild3DShipPreview();
         RefreshDesignerStats();
         UpdatePartsSummaryOnly();
+    }
+
+    private void OpenSelectedGunFittingDialog()
+    {
+        if (!SelectedMountedGun(out string mount, out var placed)) return;
+        if (_gunFittingDialog is not null)
+        {
+            _gunFittingDialog.QueueFree();
+            _gunFittingDialog = null;
+        }
+        _shipCatalog.Parts.TryGetValue(placed.PartName, out var spec);
+        var dialog = new GunFittingDialog(placed, spec);
+        _gunFittingDialog = dialog;
+        dialog.Applied += (caliber, barrels, bore, length) =>
+            ApplyGunFittingFromDialog(mount, caliber, barrels, bore, length);
+        dialog.Confirmed += () =>
+        {
+            if (ReferenceEquals(_gunFittingDialog, dialog)) _gunFittingDialog = null;
+            dialog.QueueFree();
+        };
+        dialog.Canceled += () =>
+        {
+            if (ReferenceEquals(_gunFittingDialog, dialog)) _gunFittingDialog = null;
+            dialog.QueueFree();
+        };
+        AddChild(dialog);
+        dialog.PopupCentered();
+    }
+
+    private void ApplyGunFittingFromDialog(string mount, float caliber, int barrels, float bore, float length)
+    {
+        if (_ship is null || !_customParts.TryGetValue(mount, out var placed)) return;
+        if (!_shipCatalog.Parts.TryGetValue(placed.PartName, out var spec) || spec.Type != "gun") return;
+        _customParts[mount] = placed with
+        {
+            CaliberOverride = caliber > 0f ? caliber : null,
+            BarrelsOverride = barrels > 0 ? barrels : null,
+            BoreInches = bore,
+            Length = length,
+        };
+        _updatingGunFields = true;
+        try
+        {
+            _partCaliber?.SetValueNoSignal(caliber);
+            _partBarrels?.SetValueNoSignal(barrels);
+            _partBore?.SetValueNoSignal(bore);
+            _partLength?.SetValueNoSignal(length);
+        }
+        finally { _updatingGunFields = false; }
+        Rebuild3DShipPreview();
+        RefreshDesignerStats();
+        UpdatePartsSummaryOnly();
+        CommitDesignerState();
     }
 
     private void ResetSelectedPartPlacement()

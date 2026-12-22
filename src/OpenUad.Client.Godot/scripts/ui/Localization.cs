@@ -635,6 +635,15 @@ public static class Loc
         ["constructor.resetPlacement"] = new() { ["de"] = "Platzierung zurücksetzen", ["fr"] = "Réinitialiser le placement", ["es"] = "Restablecer colocación" },
         ["constructor.resetGun"] = new() { ["de"] = "Waffe zurücksetzen", ["fr"] = "Réinitialiser l'arme", ["es"] = "Restablecer cañón" },
         ["constructor.applyGun"] = new() { ["de"] = "Waffe auf gleichen Typ anwenden", ["fr"] = "Appliquer l'arme au même type", ["es"] = "Aplicar cañón al mismo tipo" },
+        ["constructor.gunDialog"] = new() { ["de"] = "Waffenabstimmung...", ["fr"] = "Réglage d'arme...", ["es"] = "Ajuste de cañón..." },
+        ["constructor.gunDialogTip"] = new() { ["de"] = "Dialog zum Bearbeiten von Kaliber, Rohren, Bohrung und Rohrlänge der gewählten Waffe öffnen.", ["fr"] = "Ouvrir une boîte pour modifier calibre, tubes, alésage et longueur de l'arme sélectionnée.", ["es"] = "Abrir un diálogo para editar calibre, tubos, ánima y longitud del cañón seleccionado." },
+        ["constructor.gunDialogTitle"] = new() { ["de"] = "Waffenabstimmung - {0}", ["fr"] = "Réglage d'arme - {0}", ["es"] = "Ajuste de cañón - {0}" },
+        ["constructor.gunDialogHint"] = new() { ["de"] = "Kaliberüberschreibung, Rohranzahl, Bohrungsanpassung und Rohrlängenschritt für diese montierte Waffe setzen.", ["fr"] = "Définir le calibre, le nombre de tubes, l'alésage et la longueur des tubes pour cette arme montée.", ["es"] = "Definir calibre, número de tubos, ánima y longitud de tubos para este cañón montado." },
+        ["constructor.gunApply"] = new() { ["de"] = "Abstimmung anwenden", ["fr"] = "Appliquer le réglage", ["es"] = "Aplicar ajuste" },
+        ["constructor.gunCaliber"] = new() { ["de"] = "Kaliber (Zoll)", ["fr"] = "Calibre (po)", ["es"] = "Calibre (pulg)" },
+        ["constructor.gunBarrels"] = new() { ["de"] = "Rohre", ["fr"] = "Tubes", ["es"] = "Tubos" },
+        ["constructor.gunBore"] = new() { ["de"] = "Bohrung (Zoll)", ["fr"] = "Alésage (po)", ["es"] = "Ánima (pulg)" },
+        ["constructor.gunLength"] = new() { ["de"] = "Längenschritt", ["fr"] = "Pas de longueur", ["es"] = "Paso de longitud" },
     };
 
     public static string T(string key, string fallback)

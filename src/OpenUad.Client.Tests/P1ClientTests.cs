@@ -509,6 +509,38 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void GunFittingDialogEditsValuesAndLocalizes()
+    {
+        var gun = new OpenUad.Core.ShipDesign.PlacedPart("m1", "gun_a", 8f, 2)
+        {
+            BoreInches = 0.2f, Length = -3f,
+        };
+        var dialog = new GunFittingDialog(gun, null);
+        Check.That(MathF.Abs(dialog.Caliber - 8f) < 0.001f && dialog.Barrels == 2 &&
+            MathF.Abs(dialog.Bore - 0.2f) < 0.001f && MathF.Abs(dialog.Length + 3f) < 0.001f,
+            "gun fitting dialog initializes from mounted gun overrides");
+        dialog.Caliber = 12.5f;
+        dialog.Barrels = 3;
+        dialog.Bore = 0.5f;
+        dialog.Length = 4f;
+        Check.That(MathF.Abs(dialog.Caliber - 12.5f) < 0.001f && dialog.Barrels == 3 &&
+            MathF.Abs(dialog.Bore - 0.5f) < 0.001f && MathF.Abs(dialog.Length - 4f) < 0.001f,
+            "gun fitting dialog exposes edited values");
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "de";
+            var localized = new GunFittingDialog(gun, null);
+            Check.That(localized.Title.Contains("Waffenabstimmung") && localized.OkButtonText != "Apply fitting",
+                "gun fitting dialog title and apply button localize");
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");
