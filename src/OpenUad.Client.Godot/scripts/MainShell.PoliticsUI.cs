@@ -192,6 +192,16 @@ public partial class MainShell
             if (pactPartners.Count > 0)
                 minorBox.AddChild(Ui.Label(Loc.Format("politics.minorPacts", "Defensive pacts: {0}",
                     string.Join(", ", pactPartners)), 11, UiTheme.TextPrimary));
+            var napPartners = _sim.MinorNonAggressionPartners(minor.Id)
+                .Select(id => _sim.MinorNationById(id)?.DisplayName ?? id).Where(name => name.Length > 0).ToList();
+            if (napPartners.Count > 0)
+                minorBox.AddChild(Ui.Label(Loc.Format("politics.minorNonAggression", "Non-aggression: {0}",
+                    string.Join(", ", napPartners)), 11, UiTheme.TextPrimary));
+            var tradePartners = _sim.MinorTradePartners(minor.Id)
+                .Select(id => _sim.MinorNationById(id)?.DisplayName ?? id).Where(name => name.Length > 0).ToList();
+            if (tradePartners.Count > 0)
+                minorBox.AddChild(Ui.Label(Loc.Format("politics.minorTrade", "Trade agreement: {0}",
+                    string.Join(", ", tradePartners)), 11, UiTheme.TextSecondary));
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 6);
             Button MinorButton(string label)

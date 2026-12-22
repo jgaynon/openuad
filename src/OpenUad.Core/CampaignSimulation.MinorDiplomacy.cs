@@ -39,6 +39,9 @@ public sealed partial class CampaignSimulation
         int minMonths = Math.Max(1, Params.GetInt("minor_war_min_months", 12));
         float pactChance = Math.Clamp(Params.GetFloat("minor_pact_chance", 0.08f), 0f, 1f);
         int maxPacts = Math.Max(1, Params.GetInt("minor_max_pacts", 2));
+        float nonAggressionChance = Math.Clamp(Params.GetFloat("minor_non_aggression_chance", 0.12f), 0f, 1f);
+        float tradeChance = Math.Clamp(Params.GetFloat("minor_trade_agreement_chance", 0.10f), 0f, 1f);
+        int maxTreaties = Math.Max(1, Params.GetInt("minor_max_treaties", 3));
         for (int i = 0; i < MinorNations.Count; i++)
         {
             var minor = MinorNations[i];
@@ -73,11 +76,11 @@ public sealed partial class CampaignSimulation
             string? rival = minor.RivalId;
             bool rivalValid = !string.IsNullOrEmpty(rival) && !string.Equals(rival, minor.Id, StringComparison.Ordinal) &&
                 (Nation(rival) is { IsDisabled: false } || MinorNationById(rival) is { IsDissolved: false }) &&
-                !AlliedPatron(rival!) && !HasMinorPact(minor.Id, rival!);
+                !AlliedPatron(rival!) && !HasMinorTreatyBetween(minor.Id, rival!);
             if (!rivalValid)
             {
                 var candidates = MinorNations.Where(m => !m.IsDissolved && !string.Equals(m.Id, minor.Id, StringComparison.Ordinal) &&
-                        !AlliedPatron(m.Id) && !HasMinorPact(minor.Id, m.Id))
+                        !AlliedPatron(m.Id) && !HasMinorTreatyBetween(minor.Id, m.Id))
                     .Select(m => m.Id)
                     .Concat(Nations.Where(n => !n.IsDisabled && !AlliedPatron(n.Id)).Select(n => n.Id))
                     .Distinct(StringComparer.Ordinal)
@@ -106,32 +109,62 @@ public sealed partial class CampaignSimulation
             }
             MinorNations[i] = minor;
             TryAutoMinorPact(i, pactChance, maxPacts);
+            TryAutoMinorTreaty(i, nonAggressionChance, maxTreaties, MinorPactState.NonAggressionKind);
+            TryAutoMinorTreaty(i, tradeChance, maxTreaties, MinorPactState.TradeKind);
         }
     }
 
     /// <summary>True when two active minor nations share a defensive pact (either argument order).</summary>
-    public bool HasMinorPact(string firstId, string secondId)
-    {
-        if (string.Equals(firstId, secondId, StringComparison.Ordinal)) return false;
-        return MinorPacts.Any(p => PactMatches(p, firstId, secondId));
-    }
+    public bool HasMinorPact(string firstId, string secondId) =>
+        HasMinorTreaty(firstId, secondId, MinorPactState.DefensiveKind);
+
+    /// <summary>True when two active minor nations share a non-aggression pact.</summary>
+    public bool HasMinorNonAggressionPact(string firstId, string secondId) =>
+        HasMinorTreaty(firstId, secondId, MinorPactState.NonAggressionKind);
+
+    /// <summary>True when two active minor nations share a trade agreement.</summary>
+    public bool HasMinorTradeAgreement(string firstId, string secondId) =>
+        HasMinorTreaty(firstId, secondId, MinorPactState.TradeKind);
+
+    private bool HasMinorTreaty(string firstId, string secondId, string kind) =>
+        !string.Equals(firstId, secondId, StringComparison.Ordinal) &&
+        MinorPacts.Any(p => string.Equals(p.Kind, kind, StringComparison.Ordinal) && PactMatches(p, firstId, secondId));
+
+    private bool HasMinorTreatyBetween(string firstId, string secondId) =>
+        !string.Equals(firstId, secondId, StringComparison.Ordinal) &&
+        MinorPacts.Any(p => PactMatches(p, firstId, secondId));
 
     /// <summary>Active minor nations that signed a defensive pact with the given minor.</summary>
     public IReadOnlyList<string> MinorPactPartners(string minorId) =>
-        MinorPacts.Where(p => string.Equals(p.First, minorId, StringComparison.Ordinal) ||
-                string.Equals(p.Second, minorId, StringComparison.Ordinal))
+        MinorTreatyPartners(minorId, MinorPactState.DefensiveKind);
+
+    /// <summary>Active minor nations that signed a non-aggression pact with the given minor.</summary>
+    public IReadOnlyList<string> MinorNonAggressionPartners(string minorId) =>
+        MinorTreatyPartners(minorId, MinorPactState.NonAggressionKind);
+
+    /// <summary>Active minor nations that signed a trade agreement with the given minor.</summary>
+    public IReadOnlyList<string> MinorTradePartners(string minorId) =>
+        MinorTreatyPartners(minorId, MinorPactState.TradeKind);
+
+    private IReadOnlyList<string> MinorTreatyPartners(string minorId, string kind) =>
+        MinorPacts.Where(p => string.Equals(p.Kind, kind, StringComparison.Ordinal) &&
+                (string.Equals(p.First, minorId, StringComparison.Ordinal) ||
+                 string.Equals(p.Second, minorId, StringComparison.Ordinal)))
             .Select(p => string.Equals(p.First, minorId, StringComparison.Ordinal) ? p.Second : p.First)
             .Where(id => MinorNationById(id) is { IsDissolved: false })
             .Distinct(StringComparer.Ordinal)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToList();
 
+    private int MinorTreatyCount(string minorId) =>
+        MinorPacts.Count(p => string.Equals(p.First, minorId, StringComparison.Ordinal) ||
+            string.Equals(p.Second, minorId, StringComparison.Ordinal));
+
     private static bool PactMatches(MinorPactState pact, string firstId, string secondId) =>
         (string.Equals(pact.First, firstId, StringComparison.Ordinal) && string.Equals(pact.Second, secondId, StringComparison.Ordinal)) ||
         (string.Equals(pact.First, secondId, StringComparison.Ordinal) && string.Equals(pact.Second, firstId, StringComparison.Ordinal));
 
-    /// <summary>Forms a defensive pact between two active minors that are not hostile to each other.</summary>
-    public bool TryFormMinorPact(string firstId, string secondId, out string? problem)
+    private bool ValidateMinorTreatyPair(string firstId, string secondId, string kind, string label, out string? problem)
     {
         problem = null;
         if (!IsAtTurnBoundary)
@@ -141,7 +174,7 @@ public sealed partial class CampaignSimulation
         }
         if (string.Equals(firstId, secondId, StringComparison.Ordinal))
         {
-            problem = "A nation cannot sign a pact with itself.";
+            problem = "A nation cannot sign a treaty with itself.";
             return false;
         }
         var first = MinorNationById(firstId);
@@ -151,25 +184,71 @@ public sealed partial class CampaignSimulation
             problem = "That minor nation is no longer active.";
             return false;
         }
-        if (HasMinorPact(firstId, secondId))
+        if (HasMinorTreaty(firstId, secondId, kind))
         {
-            problem = "A defensive pact is already in force.";
+            problem = $"A {label} is already in force.";
             return false;
         }
         if (first.WarTargetId is { Length: > 0 } || second.WarTargetId is { Length: > 0 })
         {
-            problem = "A minor nation at war cannot sign a defensive pact.";
+            problem = $"A minor nation at war cannot sign a {label}.";
             return false;
         }
         if (IsMinorAtWarWith(firstId, secondId) || IsMinorAtWarWith(secondId, firstId) ||
             IsMinorHostileTo(firstId, secondId) || IsMinorHostileTo(secondId, firstId))
         {
-            problem = "Make peace before signing a defensive pact.";
+            problem = $"Make peace before signing a {label}.";
             return false;
         }
-        MinorPacts.Add(new MinorPactState(firstId, secondId, Math.Max(0, CurrentTurn)));
+        return true;
+    }
+
+    private void AddMinorTreaty(string firstId, string secondId, string kind)
+    {
+        MinorPacts.Add(new MinorPactState(firstId, secondId, Math.Max(0, CurrentTurn)) { Kind = kind });
         ClearRivalryBetween(firstId, secondId);
         ClearRivalryBetween(secondId, firstId);
+    }
+
+    /// <summary>Forms a defensive pact between two active minors that are not hostile to each other.</summary>
+    public bool TryFormMinorPact(string firstId, string secondId, out string? problem)
+    {
+        if (!ValidateMinorTreatyPair(firstId, secondId, MinorPactState.DefensiveKind, "defensive pact", out problem))
+            return false;
+        AddMinorTreaty(firstId, secondId, MinorPactState.DefensiveKind);
+        return true;
+    }
+
+    /// <summary>Forms a non-aggression pact between two active minors that are not at war.</summary>
+    public bool TryFormMinorNonAggressionPact(string firstId, string secondId, out string? problem)
+    {
+        if (!ValidateMinorTreatyPair(firstId, secondId, MinorPactState.NonAggressionKind, "non-aggression pact", out problem))
+            return false;
+        if (HasMinorPact(firstId, secondId))
+        {
+            problem = "A defensive pact already guarantees non-aggression.";
+            return false;
+        }
+        AddMinorTreaty(firstId, secondId, MinorPactState.NonAggressionKind);
+        return true;
+    }
+
+    /// <summary>Forms a trade agreement between two active minors that are not at war.</summary>
+    public bool TryFormMinorTradeAgreement(string firstId, string secondId, out string? problem)
+    {
+        if (!ValidateMinorTreatyPair(firstId, secondId, MinorPactState.TradeKind, "trade agreement", out problem))
+            return false;
+        AddMinorTreaty(firstId, secondId, MinorPactState.TradeKind);
+        return true;
+    }
+
+    /// <summary>Cancels one treaty tier between two minors (defensive, non_aggression or trade).</summary>
+    public bool CancelMinorTreaty(string firstId, string secondId, string kind)
+    {
+        int index = MinorPacts.FindIndex(p => string.Equals(p.Kind, kind, StringComparison.Ordinal) &&
+            PactMatches(p, firstId, secondId));
+        if (index < 0) return false;
+        MinorPacts.RemoveAt(index);
         return true;
     }
 
@@ -201,10 +280,33 @@ public sealed partial class CampaignSimulation
         var partner = candidates[random.Index(candidates.Count)];
         int partnerIndex = MinorNations.FindIndex(m => string.Equals(m.Id, partner.Id, StringComparison.Ordinal));
         if (partnerIndex == minorIndex) return;
-        MinorPacts.Add(new MinorPactState(minor.Id, partner.Id, Math.Max(0, CurrentTurn)));
-        ClearRivalryBetween(minor.Id, partner.Id);
-        ClearRivalryBetween(partner.Id, minor.Id);
+        AddMinorTreaty(minor.Id, partner.Id, MinorPactState.DefensiveKind);
         Report("Diplomacy", $"{minor.DisplayName} and {partner.DisplayName} signed a defensive pact.");
+    }
+
+    private void TryAutoMinorTreaty(int minorIndex, float chance, int maxTreaties, string kind)
+    {
+        if (chance <= 0f) return;
+        var minor = MinorNations[minorIndex];
+        if (minor.IsDissolved || minor.WarTargetId is { Length: > 0 }) return;
+        if (MinorTreatyCount(minor.Id) >= maxTreaties) return;
+        var random = new BattleRandom(AiPersonality.Mix($"minor-treaty/{kind}/{minor.Id}/{CurrentTurn}", RandomSeed));
+        if (random.NextFloat() >= chance) return;
+        var candidates = MinorNations.Where(m => !m.IsDissolved &&
+                !string.Equals(m.Id, minor.Id, StringComparison.Ordinal) &&
+                !HasMinorTreaty(minor.Id, m.Id, kind) &&
+                (kind != MinorPactState.NonAggressionKind || !HasMinorPact(minor.Id, m.Id)) &&
+                !IsMinorAtWarWith(minor.Id, m.Id) && !IsMinorAtWarWith(m.Id, minor.Id) &&
+                !IsMinorHostileTo(minor.Id, m.Id) && !IsMinorHostileTo(m.Id, minor.Id) &&
+                MinorTreatyCount(m.Id) < maxTreaties &&
+                !MinorPatronsAtWar(minor.Id, m.Id))
+            .OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
+        if (candidates.Count == 0) return;
+        var partner = candidates[random.Index(candidates.Count)];
+        AddMinorTreaty(minor.Id, partner.Id, kind);
+        string label = string.Equals(kind, MinorPactState.TradeKind, StringComparison.Ordinal)
+            ? "trade agreement" : "non-aggression pact";
+        Report("Diplomacy", $"{minor.DisplayName} and {partner.DisplayName} signed a {label}.");
     }
 
     private bool MinorPatronsAtWar(string firstMinorId, string secondMinorId)
@@ -229,8 +331,7 @@ public sealed partial class CampaignSimulation
                 string.Equals(a.Major, aggressorId, StringComparison.Ordinal));
             if (alliedToAggressor)
             {
-                int pactIndex = MinorPacts.FindIndex(p => PactMatches(p, partnerId, attackedMinorId));
-                if (pactIndex >= 0) MinorPacts.RemoveAt(pactIndex);
+                MinorPacts.RemoveAll(p => PactMatches(p, partnerId, attackedMinorId));
                 Report("Diplomacy", $"{partner.DisplayName} broke its defensive pact with {OwnerDisplayName(attackedMinorId)} rather than fight {OwnerDisplayName(aggressorId)}.");
                 continue;
             }

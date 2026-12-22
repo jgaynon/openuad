@@ -53,6 +53,7 @@ internal static class P1Tests
         yield return ("Major nations can propose/cancel minor alliances, declare war and make peace with minors", MajorMinorBilateralDiplomacy);
         yield return ("Minor nations form defensive pacts that block war, call allies to arms and persist in saves", MinorDefensivePacts);
         yield return ("Land battles model entrenchment, supply, deterministic monthly rolls, casualties and stalled offensives", RicherLandBattleResolution);
+        yield return ("Minor non-aggression and trade treaty tiers block war, add trade income and persist in saves", MinorNonAggressionAndTradeTreaties);
     }
 
     private static void Assert(bool cond, string msg)
@@ -769,6 +770,113 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MinorNonAggressionAndTradeTreaties()
+    {
+        var p = Params(("minor_diplomacy_event_chance", "0"), ("minor_pact_chance", "0"),
+            ("minor_non_aggression_chance", "0"), ("minor_trade_agreement_chance", "0"),
+            ("minor_peace_chance", "0"), ("minor_trade_income_share", "0.05"),
+            ("minor_nation_income_growth", "0"), ("minor_nation_research_rate", "0"));
+        var sim = Sim(p);
+        var human = sim.Nations[0];
+        sim.MinorNations.Add(new MinorNation("m1", "Minor One", 10_000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        sim.MinorNations.Add(new MinorNation("m2", "Minor Two", 10_000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        sim.Provinces.Add(new ProvinceState("pm1", "m1", 100_000, 2f) { AnnualIncome = 10_000, HasPort = true });
+        sim.Provinces.Add(new ProvinceState("pm2", "m2", 100_000, 2f) { AnnualIncome = 10_000, HasPort = true });
+        Assert(!sim.HasMinorNonAggressionPact("m1", "m2") && !sim.HasMinorTradeAgreement("m1", "m2") &&
+            !sim.HasMinorPact("m1", "m2"), "minors start without treaties");
+        Assert(sim.TryFormMinorNonAggressionPact("m1", "m2", out string? problem1) &&
+            sim.HasMinorNonAggressionPact("m1", "m2") && sim.HasMinorNonAggressionPact("m2", "m1") &&
+            sim.MinorNonAggressionPartners("m1").SequenceEqual(new[] { "m2" }) &&
+            !sim.HasMinorPact("m1", "m2"),
+            $"non-aggression pact forms independently: {problem1}");
+        Assert(!sim.TryFormMinorNonAggressionPact("m1", "m2", out _),
+            "duplicate non-aggression pact is refused");
+        Assert(sim.TryFormMinorTradeAgreement("m1", "m2", out string? problem2) &&
+            sim.HasMinorTradeAgreement("m1", "m2") && sim.HasMinorTradeAgreement("m2", "m1") &&
+            sim.MinorTradePartners("m1").SequenceEqual(new[] { "m2" }) &&
+            Math.Abs(sim.MinorTradeIncomeBonus("m1") - 500d) < 0.01,
+            $"trade agreement forms and grants a 5% partner-income share: {problem2}");
+        Assert(!sim.TryFormMinorTradeAgreement("m1", "m2", out _),
+            "duplicate trade agreement is refused");
+        Assert(sim.TryFormMinorPact("m1", "m2", out string? problem3) &&
+            sim.HasMinorPact("m1", "m2") && sim.MinorPactPartners("m1").Contains("m2") &&
+            sim.HasMinorNonAggressionPact("m1", "m2") && sim.HasMinorTradeAgreement("m1", "m2"),
+            $"defensive pact stacks with existing treaty tiers: {problem3}");
+        Assert(sim.CancelMinorTreaty("m1", "m2", MinorPactState.DefensiveKind) &&
+            !sim.HasMinorPact("m1", "m2") && sim.HasMinorNonAggressionPact("m1", "m2") &&
+            sim.HasMinorTradeAgreement("m1", "m2"),
+            "one treaty tier can be cancelled without removing the others");
+        Assert(sim.TryFormMinorPact("m1", "m2", out _), "defensive pact can be re-signed after cancellation");
+        double before = sim.MinorNationById("m1")!.ProvinceIncome;
+        sim.NextTurn();
+        double after = sim.MinorNationById("m1")!.ProvinceIncome;
+        Assert(after > before + 400 && after < before + 600,
+            $"monthly minor progression adds trade-partner income ({before} -> {after})");
+        Assert(!sim.IsMinorAtWarWith("m1", "m2") && !sim.IsMinorAtWarWith("m2", "m1") &&
+            !sim.IsMinorHostileTo("m1", "m2") && !sim.IsMinorHostileTo("m2", "m1"),
+            "treaty partners remain at peace and trade income stays available");
+        string folder = Path.Combine(Path.GetTempPath(), $"openuad-minor-treaties-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string path = Path.Combine(folder, "minor-treaties.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            Assert(reloaded.MinorPacts.Count == 3 && reloaded.HasMinorNonAggressionPact("m1", "m2") &&
+                reloaded.HasMinorTradeAgreement("m1", "m2") && reloaded.HasMinorPact("m1", "m2") &&
+                Math.Abs(reloaded.MinorTradeIncomeBonus("m1") -
+                    reloaded.MinorNationById("m2")!.ProvinceIncome * 0.05) < 0.01,
+                "all minor treaty tiers and trade income survive a save round trip");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        var autoSim = Sim(Params(("minor_diplomacy_event_chance", "0"), ("minor_pact_chance", "0"),
+            ("minor_non_aggression_chance", "1"), ("minor_trade_agreement_chance", "1"),
+            ("minor_max_treaties", "3"), ("minor_peace_chance", "0")));
+        autoSim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        autoSim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        autoSim.Provinces.Add(new ProvinceState("pm1", "m1", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        autoSim.Provinces.Add(new ProvinceState("pm2", "m2", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        autoSim.NextTurn();
+        Assert(autoSim.HasMinorNonAggressionPact("m1", "m2") && autoSim.HasMinorTradeAgreement("m1", "m2") &&
+            !autoSim.HasMinorPact("m1", "m2"),
+            "minors auto-form non-aggression and trade treaties through deterministic monthly diplomacy");
+
+        var warSim = Sim(Params(("minor_diplomacy_event_chance", "1"), ("minor_pact_chance", "0"),
+            ("minor_non_aggression_chance", "0"), ("minor_trade_agreement_chance", "0"),
+            ("minor_tension_gain", "100"), ("minor_war_tension_threshold", "1"), ("minor_peace_chance", "0")));
+        warSim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        warSim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        warSim.Provinces.Add(new ProvinceState("pm1", "m1", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        warSim.Provinces.Add(new ProvinceState("pm2", "m2", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        Assert(warSim.TryFormMinorNonAggressionPact("m1", "m2", out _) &&
+            warSim.TryFormMinorTradeAgreement("m1", "m2", out _), "NAP and trade form before tension test");
+        warSim.NextTurn();
+        Assert(warSim.MinorNationById("m1")!.WarTargetId != "m2" && warSim.MinorNationById("m2")!.WarTargetId != "m1",
+            "non-aggression/trade partners never choose each other as rivals or go to war");
     }
 
     private static void RicherLandBattleResolution()

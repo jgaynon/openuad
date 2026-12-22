@@ -132,8 +132,15 @@ public sealed record MinorNation(string Id, string DisplayName, double ProvinceI
 /// <summary>A major's alliance with a minor nation and the yearly income it added to the major's state budget.</summary>
 public sealed record MinorAllianceState(string Major, string Minor, int FormedTurn, double BudgetShare);
 
-/// <summary>A defensive pact between two medium/minor nations; either side joins the other's defensive war.</summary>
-public sealed record MinorPactState(string First, string Second, int FormedTurn);
+/// <summary>A treaty between two medium/minor nations: defensive pact, non-aggression pact or trade agreement.</summary>
+public sealed record MinorPactState(string First, string Second, int FormedTurn)
+{
+    public const string DefensiveKind = "defensive";
+    public const string NonAggressionKind = "non_aggression";
+    public const string TradeKind = "trade";
+    /// <summary>Treaty tier kind; older saves without a kind load as defensive pacts.</summary>
+    public string Kind { get; init; } = DefensiveKind;
+}
 
 public sealed class NationState
 {

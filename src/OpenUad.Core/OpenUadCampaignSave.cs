@@ -292,14 +292,16 @@ public static class OpenUadCampaignSave
         if (snapshot.MinorPacts is { Length: > 0 })
         {
             bool invalidPact = snapshot.MinorPacts.Any(p => p is null || p.First is null || p.Second is null ||
+                string.IsNullOrWhiteSpace(p.Kind) ||
+                p.Kind is not ("defensive" or "non_aggression" or "trade") ||
                 string.Equals(p.First, p.Second, StringComparison.Ordinal) ||
                 minorIds.Contains(p.First) == false || minorIds.Contains(p.Second) == false ||
                 p.FormedTurn < 0 || p.FormedTurn > snapshot.Turn);
             int distinctPairs = snapshot.MinorPacts
-                .Select(p => string.CompareOrdinal(p.First, p.Second) < 0 ? $"{p.First}|{p.Second}" : $"{p.Second}|{p.First}")
+                .Select(p => (string.CompareOrdinal(p.First, p.Second) < 0 ? $"{p.First}|{p.Second}" : $"{p.Second}|{p.First}") + "|" + p.Kind)
                 .Distinct(StringComparer.Ordinal).Count();
             if (invalidPact || distinctPairs != snapshot.MinorPacts.Length)
-                throw new InvalidDataException("A campaign minor defensive pact is invalid.");
+                throw new InvalidDataException("A campaign minor treaty is invalid.");
         }
         if (snapshot.Nations.Any(n => n.LikedNations?.Any(name => name is null) == true ||
                 n.Submarines?.Any(sub => sub is null || sub.Id is null || sub.Name is null || sub.ClassId is null) == true ||

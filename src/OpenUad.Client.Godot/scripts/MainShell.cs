@@ -1745,6 +1745,12 @@ public partial class MainShell : Control
                     var pactPartners = _sim.MinorPactPartners(minor.Id);
                     if (pactPartners.Count > 0)
                         diplomacy += $"; Pacts: {string.Join(", ", pactPartners.Select(NationName))}";
+                    var napPartners = _sim.MinorNonAggressionPartners(minor.Id);
+                    if (napPartners.Count > 0)
+                        diplomacy += $"; NAP: {string.Join(", ", napPartners.Select(NationName))}";
+                    var tradePartners = _sim.MinorTradePartners(minor.Id);
+                    if (tradePartners.Count > 0)
+                        diplomacy += $"; Trade: {string.Join(", ", tradePartners.Select(NationName))}";
                     if (minor.BattlesFought > 0)
                         diplomacy += $"; {minor.BattlesFought} battle(s), {minor.ShipsLost} ship(s) lost";
                     minors.AddRow(minor.DisplayName, $"${Ui.Money(minor.ProvinceIncome)}", minor.ProvinceCount.ToString(),

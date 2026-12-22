@@ -29,7 +29,8 @@ public sealed partial class CampaignSimulation
                 DissolveMinorNationCore(i, provinceCount <= 0 ? "lost all home provinces" : "collapsed in unrest");
                 continue;
             }
-            double income = Math.Max(0, minor.ProvinceIncome) * (1 + growth + minor.ResearchLevel * 0.0005);
+            double tradeBonus = MinorTradeIncomeBonus(minor.Id);
+            double income = Math.Max(0, minor.ProvinceIncome + tradeBonus) * (1 + growth + minor.ResearchLevel * 0.0005);
             int level = minor.ResearchLevel;
             float progress = minor.ResearchProgress + (float)Math.Max(0, researchRate);
             while (progress >= 1f)
@@ -59,6 +60,23 @@ public sealed partial class CampaignSimulation
                 LastProgressTurn = Math.Max(0, CurrentTurn),
             };
         }
+    }
+
+    /// <summary>Monthly extra income a minor receives from its minor trade agreements (share of partners' income).</summary>
+    public double MinorTradeIncomeBonus(string minorId)
+    {
+        if (MinorNationById(minorId) is not { IsDissolved: false }) return 0d;
+        double share = Math.Max(0f, Params.GetFloat("minor_trade_income_share", 0.02f));
+        if (share <= 0d) return 0d;
+        double bonus = 0d;
+        foreach (string partnerId in MinorTradePartners(minorId))
+        {
+            if (IsMinorAtWarWith(minorId, partnerId) || IsMinorAtWarWith(partnerId, minorId) ||
+                IsMinorHostileTo(minorId, partnerId) || IsMinorHostileTo(partnerId, minorId)) continue;
+            var partner = MinorNationById(partnerId);
+            if (partner is { IsDissolved: false }) bonus += Math.Max(0d, partner.ProvinceIncome) * share;
+        }
+        return bonus;
     }
 
     /// <summary>Fleet power of the minor allies attached to a major nation, included in blockade strength.</summary>
