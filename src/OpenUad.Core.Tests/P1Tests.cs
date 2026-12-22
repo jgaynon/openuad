@@ -52,6 +52,7 @@ internal static class P1Tests
         yield return ("Medium/minor nations can be invaded and invade or defend in naval and land province operations", MinorNationProvinceInvasionsAndLandBattles);
         yield return ("Major nations can propose/cancel minor alliances, declare war and make peace with minors", MajorMinorBilateralDiplomacy);
         yield return ("Minor nations form defensive pacts that block war, call allies to arms and persist in saves", MinorDefensivePacts);
+        yield return ("Land battles model entrenchment, supply, deterministic monthly rolls, casualties and stalled offensives", RicherLandBattleResolution);
     }
 
     private static void Assert(bool cond, string msg)
@@ -768,6 +769,81 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void RicherLandBattleResolution()
+    {
+        var p = Params(("minor_peace_chance", "0"), ("minor_diplomacy_event_chance", "0"),
+            ("minor_pact_chance", "0"), ("minor_invasion_chance", "0"), ("minor_war_min_months", "99"));
+        var sim = Sim(p);
+        var human = sim.Nations[0];
+        human.StateBudget = 10_000_000_000d;
+        sim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, false)
+        {
+            ProvinceCount = 1, Ships = 0, FleetPower = 0, WarTargetId = "a", RivalId = "a", Tension = 100f, WarStartTurn = 0,
+        });
+        sim.Provinces.Add(new ProvinceState("pm1", "m1", 1_000_000, 6f)
+        {
+            AnnualIncome = 5_000, HasPort = false, PreviousOwner = "m1",
+        });
+        Assert(sim.TryStartProvinceBattle(human, "m1", "pm1", out string? problem1),
+            $"land offensive starts: {problem1}");
+        var battle = sim.ProvinceBattles.Single(b => b.Active && b.ProvinceId == "pm1");
+        Assert(!battle.IsRebellion && MathF.Abs(battle.AttackerSupply - 1f) < 0.001f &&
+            battle.DefenderEntrenchment > 0.1f && battle.LastReport.Contains("entrenchment"),
+            "land battle starts with full attacker supply and development-based defender entrenchment");
+        float startEntrenchment = battle.DefenderEntrenchment;
+        sim.NextTurn();
+        Assert(battle.Active && battle.AttackerSupply < 1f && battle.AttackerSupply >= 0.25f &&
+            battle.DefenderEntrenchment >= startEntrenchment && battle.AttackerLosses >= 0 &&
+            battle.DefenderLosses >= 0 && battle.AttackerAdvance > 0f && battle.LastReport.Contains("month 1"),
+            $"first month advances with deterministic supply decay, entrenchment growth and casualty tracking " +
+            $"(active={battle.Active}, supply={battle.AttackerSupply}, entrench={battle.DefenderEntrenchment}, " +
+            $"losses={battle.AttackerLosses}/{battle.DefenderLosses}, advance={battle.AttackerAdvance}, report={battle.LastReport})");
+        string folder = Path.Combine(Path.GetTempPath(), $"openuad-land-battle-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string path = Path.Combine(folder, "land-battle.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            var loadedBattle = reloaded.ProvinceBattles.Single(b => b.ProvinceId == "pm1");
+            Assert(MathF.Abs(loadedBattle.AttackerSupply - battle.AttackerSupply) < 0.001f &&
+                MathF.Abs(loadedBattle.DefenderEntrenchment - battle.DefenderEntrenchment) < 0.001f &&
+                loadedBattle.AttackerLosses == battle.AttackerLosses && loadedBattle.LastReport == battle.LastReport,
+                "land battle entrenchment, supply, losses and report survive a save round trip");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+        for (int i = 0; i < 12 && !sim.MinorNationById("m1")!.IsDissolved; i++) sim.NextTurn();
+        var finished = sim.ProvinceBattles.Single(b => b.ProvinceId == "pm1");
+        Assert(!finished.Active && sim.Provinces.Single(prov => prov.Id == "pm1").ControllerId == human.Id &&
+            sim.MinorNationById("m1")!.IsDissolved && finished.LastReport.Contains("captured") &&
+            finished.AttackerLosses > 0 && finished.DefenderLosses > 0,
+            "a strong offensive captures the province and records the final month/casualties");
+
+        var stallParams = Params(("minor_peace_chance", "0"), ("minor_diplomacy_event_chance", "0"),
+            ("minor_pact_chance", "0"));
+        var stallSim = Sim(stallParams);
+        var weak = stallSim.Nations[0];
+        var strong = stallSim.Nations[1];
+        weak.StateBudget = 1d;
+        strong.StateBudget = 10_000_000_000d;
+        stallSim.Relations[0].AtWar = true;
+        stallSim.Relations[0].Tension = -100f;
+        var target = stallSim.Provinces.Single(prov => prov.Id == "pb");
+        target.Development = 10f;
+        target.Population = 10_000_000d;
+        target.PreviousOwner = "b";
+        Assert(stallSim.TryStartProvinceBattle(weak, strong, "pb", out string? problem2),
+            $"weak offensive starts: {problem2}");
+        var stalled = stallSim.ProvinceBattles.Single(b => b.Active && b.ProvinceId == "pb");
+        for (int i = 0; i < 12 && stalled.Active; i++) stallSim.NextTurn();
+        Assert(!stalled.Active && target.ControllerId == strong.Id && stalled.AttackerAdvance < 100f &&
+            stalled.DefenderEntrenchment > 0.3f && stalled.LastReport.Contains("failed"),
+            "a weak offensive stalls against a strong entrenched defender instead of capturing the province");
     }
 
     private static void MinorDefensivePacts()

@@ -258,10 +258,13 @@ public sealed partial class CampaignSimulation
         }
         float attackerStrength = OwnerArmy(attackerId);
         float defenderStrength = OwnerArmy(defenderId) * (province.PreviousOwner == defenderId ? 1.15f : 1f);
+        float initialEntrenchment = Math.Clamp(province.Development * 0.03f, 0.1f, 0.4f);
         var battle = new ProvinceBattle
         {
             ProvinceId = province.Id, AttackerId = attackerId, DefenderId = defenderId,
-            StartedTurn = CurrentTurn, AttackerStrength = attackerStrength, DefenderStrength = defenderStrength, Active = true,
+            StartedTurn = CurrentTurn, AttackerStrength = attackerStrength, DefenderStrength = defenderStrength,
+            Active = true, AttackerSupply = 1f, DefenderEntrenchment = initialEntrenchment,
+            LastReport = $"Offensive opened with entrenchment {initialEntrenchment:P0}.",
         };
         ProvinceBattles.Add(battle);
         Report("Provinces", $"{OwnerDisplayName(attackerId)} launched a land offensive into {province.Id}.");
@@ -305,6 +308,16 @@ public sealed partial class CampaignSimulation
         ConquestEvents.RemoveAll(c => !c.Active && CurrentTurn - c.StartedTurn > 60);
     }
 
+    /// <summary>Terrain and population defense multiplier for a province.</summary>
+    private float ProvinceDefenseFactor(ProvinceState province)
+    {
+        float devFactor = Math.Clamp(Params.GetFloat("land_battle_defense_development_factor", 0.03f), 0f, 0.5f);
+        float popFactor = Math.Clamp(Params.GetFloat("land_battle_defense_population_factor", 0.1f), 0f, 0.5f);
+        float development = Math.Clamp(devFactor * Math.Max(0f, province.Development - 1f), 0f, 0.35f);
+        float population = Math.Clamp(popFactor * (float)Math.Clamp(province.Population / 10_000_000d, 0d, 1d), 0f, 0.1f);
+        return 1f + development + population;
+    }
+
     private void AdvanceProvinceBattles()
     {
         foreach (var battle in ProvinceBattles.Where(b => b.Active).ToArray())
@@ -317,23 +330,57 @@ public sealed partial class CampaignSimulation
                 battle.Active = false;
                 continue;
             }
-            float total = battle.AttackerStrength + battle.DefenderStrength;
-            float ratio = total > 0f ? battle.AttackerStrength / total : 0f;
-            battle.AttackerAdvance = Math.Min(100f, battle.AttackerAdvance + 8f + 35f * ratio);
-            battle.AttackerLosses += (int)MathF.Round(100f * (1f - ratio));
-            battle.DefenderLosses += (int)MathF.Round(100f * ratio);
-            battle.AttackerStrength *= 0.93f;
-            battle.DefenderStrength *= 0.93f;
+            if (battle.AttackerSupply <= 0f) battle.AttackerSupply = 0.25f;
+            float supply = Math.Clamp(battle.AttackerSupply, 0.25f, 1f);
+            float entrenchment = Math.Clamp(battle.DefenderEntrenchment, 0f, 1f);
+            float defenseFactor = ProvinceDefenseFactor(province) * (1f + 0.25f * entrenchment);
+            float attackerPower = battle.AttackerStrength * (0.6f + 0.4f * supply);
+            float defenderPower = battle.DefenderStrength * defenseFactor;
+            float total = attackerPower + defenderPower;
+            float ratio = total > 0f ? attackerPower / total : 0f;
+            float baseAdvance = MathF.Max(0f, Params.GetFloat("land_battle_base_advance", 2f));
+            float ratioAdvance = MathF.Max(0f, Params.GetFloat("land_battle_ratio_advance", 48f));
+            float variance = Math.Clamp(Params.GetFloat("land_battle_roll_variance", 0.15f), 0f, 0.5f);
+            var random = new BattleRandom(AiPersonality.Mix(
+                $"land-battle/{province.Id}/{battle.StartedTurn}/{CurrentTurn}", RandomSeed));
+            float roll = 1f + (random.NextFloat() * 2f - 1f) * variance;
+            float gain = (baseAdvance + ratioAdvance * ratio) * (0.75f + 0.25f * supply) * roll;
+            battle.AttackerAdvance = Math.Min(100f, battle.AttackerAdvance + MathF.Max(0f, gain));
+            float lossBase = MathF.Max(0f, Params.GetFloat("land_battle_monthly_losses", 100f));
+            float efficiency = 0.75f + 0.25f * supply;
+            battle.AttackerLosses += (int)MathF.Round(lossBase * (1f - ratio) * (2f - efficiency));
+            battle.DefenderLosses += (int)MathF.Round(lossBase * ratio * efficiency);
+            float attrition = Math.Clamp(Params.GetFloat("land_battle_monthly_attrition", 0.93f), 0.5f, 1f);
+            battle.AttackerStrength *= attrition;
+            battle.DefenderStrength *= attrition;
+            float supplyDecay = Math.Clamp(Params.GetFloat("land_battle_supply_decay", 0.06f), 0f, 0.25f);
+            battle.AttackerSupply = Math.Max(0.25f, supply - supplyDecay);
+            float stallThreshold = MathF.Max(0f, Params.GetFloat("land_battle_stall_threshold", 20f));
+            float entrenchGain = Math.Clamp(Params.GetFloat("land_battle_entrenchment_gain", 0.12f), 0f, 0.5f);
+            float entrenchmentDelta = gain < stallThreshold ? entrenchGain : entrenchGain * 0.25f;
+            battle.DefenderEntrenchment = Math.Clamp(entrenchment + entrenchmentDelta, 0f, 1f);
+            string monthSummary = $"month {Math.Max(1, CurrentTurn - battle.StartedTurn)}: advance {battle.AttackerAdvance:F0}%, " +
+                $"losses {battle.AttackerLosses}/{battle.DefenderLosses}, supply {battle.AttackerSupply:P0}, " +
+                $"entrenchment {battle.DefenderEntrenchment:P0}";
+            battle.LastReport = monthSummary;
+            int maxMonths = Math.Max(1, Params.GetInt("land_battle_max_months", 12));
             if (battle.AttackerAdvance >= 100f)
             {
-                TransferProvinceToOwner(province, battle.AttackerId, battle.DefenderId,
-                    battle.AttackerId == province.Claimant ? "rebellion" : "land offensive");
                 battle.Active = false;
+                battle.LastReport = $"{province.Id} captured after {Math.Max(1, CurrentTurn - battle.StartedTurn)} month(s): " +
+                    $"losses {battle.AttackerLosses}/{battle.DefenderLosses}.";
+                Report("Provinces", $"{OwnerDisplayName(battle.AttackerId)} captured {province.Id} " +
+                    $"after {Math.Max(1, CurrentTurn - battle.StartedTurn)} month(s) (losses {battle.AttackerLosses}/{battle.DefenderLosses}).");
+                TransferProvinceToOwner(province, battle.AttackerId, battle.DefenderId,
+                    battle.IsRebellion || battle.AttackerId == province.Claimant ? "rebellion" : "land offensive");
             }
-            else if (CurrentTurn - battle.StartedTurn >= 12 || battle.AttackerStrength <= 0.05f)
+            else if (CurrentTurn - battle.StartedTurn >= maxMonths || battle.AttackerStrength <= 0.05f)
             {
                 battle.Active = false;
-                Report("Provinces", $"{OwnerDisplayName(battle.AttackerId)}'s offensive into {province.Id} failed.");
+                battle.LastReport = $"{province.Id} offensive failed after {Math.Max(1, CurrentTurn - battle.StartedTurn)} month(s): " +
+                    $"advance {battle.AttackerAdvance:F0}%, losses {battle.AttackerLosses}/{battle.DefenderLosses}.";
+                Report("Provinces", $"{OwnerDisplayName(battle.AttackerId)}'s offensive into {province.Id} failed " +
+                    $"after {Math.Max(1, CurrentTurn - battle.StartedTurn)} month(s) (advance {battle.AttackerAdvance:F0}%).");
             }
         }
         ProvinceBattles.RemoveAll(b => !b.Active && CurrentTurn - b.StartedTurn > 60);
@@ -357,6 +404,9 @@ public sealed partial class CampaignSimulation
             {
                 ProvinceId = province.Id, AttackerId = claimantId, DefenderId = ownerId, StartedTurn = CurrentTurn,
                 AttackerStrength = OwnerArmy(claimantId) * 0.8f, DefenderStrength = OwnerArmy(ownerId) * 1.1f, Active = true,
+                IsRebellion = true, AttackerSupply = 1f,
+                DefenderEntrenchment = Math.Clamp(province.Development * 0.02f, 0.05f, 0.3f),
+                LastReport = $"Rebellion opened with entrenchment {Math.Clamp(province.Development * 0.02f, 0.05f, 0.3f):P0}.",
             };
             ProvinceBattles.Add(battle);
             Report("Provinces", $"Rebellion in {province.Id}: {OwnerDisplayName(claimantId)} rises against {OwnerDisplayName(ownerId)}.");

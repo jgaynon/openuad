@@ -436,7 +436,10 @@ public partial class MainShell
         var conquest = _sim.ConquestEvents.FirstOrDefault(c => c.Active && c.ProvinceId == prov.Id);
         if (conquest is not null) ops += $"\nOperation: {(conquest.IsRebellion ? "rebellion" : "naval invasion")} {conquest.DurationCurrent}/{conquest.DurationTotal} months";
         var landBattle = _sim.ProvinceBattles.FirstOrDefault(b => b.Active && b.ProvinceId == prov.Id);
-        if (landBattle is not null) ops += $"\nLand battle: advance {landBattle.AttackerAdvance:F0}%";
+        if (landBattle is not null)
+            ops += $"\n{(landBattle.IsRebellion ? "Rebellion" : "Land battle")}: advance {landBattle.AttackerAdvance:F0}%, " +
+                $"supply {landBattle.AttackerSupply:P0}, entrenchment {landBattle.DefenderEntrenchment:P0}, " +
+                $"losses {landBattle.AttackerLosses}/{landBattle.DefenderLosses}";
         string revolt = prov.RevoltChance > 0f ? $"{prov.RevoltChance:P0} (cooldown {prov.RevoltCooldown} mo)" : "-";
         string ownerOf = NationName(prov.ControllerId);
         string tag = prov.HasPort ? "coastal port" : "inland";

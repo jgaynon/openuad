@@ -1782,7 +1782,9 @@ public partial class MainShell : Control
                         $"{c.DurationCurrent}/{c.DurationTotal} months", 13, UiTheme.TextPrimary));
                 foreach (var b in _sim.ProvinceBattles.Where(b => b.Active))
                     list.AddChild(Ui.Label(
-                        $"Land battle: {NationName(b.AttackerId)} vs {NationName(b.DefenderId)} over {b.ProvinceId} — advance {b.AttackerAdvance:F0}%",
+                        $"{(b.IsRebellion ? "Rebellion" : "Land battle")}: {NationName(b.AttackerId)} vs {NationName(b.DefenderId)} over {b.ProvinceId} - " +
+                        $"advance {b.AttackerAdvance:F0}%, supply {b.AttackerSupply:P0}, entrenchment {b.DefenderEntrenchment:P0}, " +
+                        $"losses {b.AttackerLosses}/{b.DefenderLosses}",
                         13, UiTheme.Danger));
             }
             var aiFronts = _sim.Nations.Where(n => !n.IsHuman && n.IsMajorPower && !n.IsDisabled)

@@ -369,4 +369,12 @@ public sealed class ProvinceBattle
     public float AttackerStrength { get; set; } = 1f;
     public float DefenderStrength { get; set; } = 1f;
     public bool Active { get; set; } = true;
+    /// <summary>True when this battle is an internal rebellion rather than a cross-border offensive.</summary>
+    public bool IsRebellion { get; set; }
+    /// <summary>Attacker supply level 0.25 to 1, decaying over a long offensive.</summary>
+    public float AttackerSupply { get; set; } = 1f;
+    /// <summary>Defender entrenchment 0 to 1, growing while the attacker stalls.</summary>
+    public float DefenderEntrenchment { get; set; }
+    /// <summary>Short summary of the latest month or final outcome for reports and the overview.</summary>
+    public string LastReport { get; set; } = "";
 }
