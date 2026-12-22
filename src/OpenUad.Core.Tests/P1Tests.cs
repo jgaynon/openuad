@@ -2100,7 +2100,8 @@ internal static class P1Tests
     private static void PolygonAndTacticalMinefields()
     {
         var p = Params(("minefield_hit_spenting", "100"), ("minefield_tactical_hit_modifier", "1"),
-            ("minefield_dmg_factor_ships", "0.5"), ("minefield_tactical_damage_factor", "1"));
+            ("minefield_dmg_factor_ships", "0.5"), ("minefield_tactical_damage_factor", "1"),
+            ("minefield_tactical_flood_chance", "1"));
         var sim = Sim(p);
         var player = sim.Nations[0];
         var rival = sim.Nations[1];
@@ -2148,6 +2149,8 @@ internal static class P1Tests
         var engagement = sim.BeginFleetBattle(player, rival, sim.BattleRules!, 6000f, 123UL);
         Assert(engagement is not null && engagement.Simulation.Ships.Where(s => s.Spec.Side == 0).Any(s => s.StructureRatio < 1f),
             "tactical battle applies pre-battle mine damage to ships entering a mined sea area");
+        Assert(engagement!.Simulation.Ships.Where(s => s.Spec.Side == 0).Any(s => s.Sections.Any(sec => sec.Flooding)),
+            "tactical mine strikes can flood underwater sections before the fight starts");
     }
 
     private static void PreparationYearsControlStartingFleets()

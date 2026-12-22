@@ -435,6 +435,7 @@ public sealed partial class CampaignSimulation
         float spenting = Params.GetFloat("minefield_hit_spenting", 0.02f);
         float tacticalModifier = Params.GetFloat("minefield_tactical_hit_modifier", 0.5f);
         float damageFactor = Params.GetFloat("minefield_dmg_factor_ships", 0.06f) * Params.GetFloat("minefield_tactical_damage_factor", 1f);
+        float floodingChance = Math.Clamp(Params.GetFloat("minefield_tactical_flood_chance", 0.35f), 0f, 1f);
         for (int i = 0; i < engagement.Fleet.Count && i < engagement.Simulation.Ships.Count; i++)
         {
             var owner = engagement.Fleet[i].Spec.Side == 0 ? first : second;
@@ -446,7 +447,7 @@ public sealed partial class CampaignSimulation
             var random = new BattleRandom(AiPersonality.Mix($"battle-mine/{owner.Id}/{engagement.Fleet[i].Name}/{CurrentTurn}/{seed}", RandomSeed));
             if (random.NextFloat() >= chance) continue;
             float fraction = Math.Clamp(damageFactor, 0.01f, 0.35f);
-            engagement.Simulation.ApplyMinePreBattleDamage(engagement.Simulation.Ships[i], fraction);
+            engagement.Simulation.ApplyMinePreBattleDamage(engagement.Simulation.Ships[i], fraction, floodingChance);
             Report("Mines", $"{owner.DisplayName}'s {engagement.Fleet[i].Name} struck a mine entering battle at {location}.");
         }
     }
