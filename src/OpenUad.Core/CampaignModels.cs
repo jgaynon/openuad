@@ -173,8 +173,14 @@ public sealed class NationState
     public float TransportIncomeLoss { get; set; }
     /// <summary>Accumulated convoy-loss GDP penalty; reduces wealth growth while transport capacity is below full.</summary>
     public float TransportGdpLoss { get; set; }
-    /// <summary>Merchant transports sunk in convoy battles during this campaign.</summary>
+    /// <summary>Merchant transports sunk in convoy battles and random convoy loss events during this campaign.</summary>
     public int TransportsLost { get; set; }
+    /// <summary>Number of random convoy/transport loss events that struck this nation.</summary>
+    public int ConvoyLossEvents { get; set; }
+    /// <summary>Merchant transports lost specifically to random convoy loss events.</summary>
+    public int ConvoyEventTransportsLost { get; set; }
+    /// <summary>Turn of the most recent random convoy loss event (-1 none).</summary>
+    public int LastConvoyLossTurn { get; set; } = -1;
     /// <summary>The transport investment slider, -1 to 1; 0 is neutral.</summary>
     public float TransportCapacityBudget { get; set; }
     public float Unrest { get; set; }

@@ -1643,6 +1643,7 @@ public partial class MainShell : Control
                 content.AddChild(Ui.KeyValueRow("Intel budget", $"{human.IntelBudgetPercent:F0}%"));
                 content.AddChild(Ui.KeyValueRow("Training budget", $"{human.TrainingBudgetPercent:F0}%"));
                 content.AddChild(Ui.KeyValueRow("Transport capacity", $"{human.TransportCapacity:F0}%"));
+                content.AddChild(Ui.KeyValueRow("Transports lost", $"{human.TransportsLost} ({human.ConvoyLossEvents} convoy loss event{(human.ConvoyLossEvents == 1 ? "" : "s")})"));
                 content.AddChild(Ui.KeyValueRow("Shipyard", $"{_sim.ShipyardSize(human):N0} t"));
                 if (human.PartyShares.Length == PartyNames.Length)
                     content.AddChild(Ui.Label("Parties: " + string.Join(", ", PartyNames.Select((name, i) => $"{name} {human.PartyShares[i]:P0}")),

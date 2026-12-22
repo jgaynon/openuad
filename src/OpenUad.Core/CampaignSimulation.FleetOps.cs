@@ -257,18 +257,29 @@ public sealed partial class CampaignSimulation
         return true;
     }
 
-    /// <summary>Applies an own-built ship's refit design once its refit completes.</summary>
-    private FleetShip ApplyRefit(FleetShip ship)
+    /// <summary>Applies an own-built ship's refit design once its refit completes, with a chance to correct a flaw.</summary>
+    private FleetShip ApplyRefit(FleetShip ship, NationState nation)
     {
         var spec = ship.RefitSpec ?? ship.Spec;
         var blueprint = ship.RefitBlueprint ?? ship.Blueprint;
         float? cost = ship.RefitDesignCost ?? ship.DesignCost;
+        string? flaw = ship.ConstructionFlaw;
+        if (flaw is not null)
+        {
+            float chance = Math.Clamp(Params.GetFloat("refit_flaws_repair_base", 0.25f), 0f, 1f);
+            var random = new BattleRandom(AiPersonality.Mix($"refit-flaw/{nation.Id}/{ship.Name}/{CurrentTurn}", RandomSeed));
+            if (chance > 0f && random.NextFloat() < chance)
+            {
+                flaw = null;
+                Report("Fleet", $"{ship.Name} had its {ship.ConstructionFlaw} flaw corrected during refit.");
+            }
+        }
         var updated = ship with
         {
             Spec = spec, Blueprint = blueprint, HullPartName = ship.RefitHullPartName ?? ship.HullPartName,
             DesignCost = cost, Refitting = false, RefitProgress = 0f, RefitPaused = false, RefitMonths = 0,
             RefitSpec = null, RefitBlueprint = null, RefitHullPartName = null, RefitDesignCost = null,
-            Condition = 1f,
+            Condition = 1f, ConstructionFlaw = flaw,
         };
         if (updated.ImportedState is { } state)
             updated = updated with
@@ -310,7 +321,7 @@ public sealed partial class CampaignSimulation
                     float progress = MathF.Min(100f, (state.RefitProgress ?? ship.RefitProgress) + 100f / months * priority);
                     if (progress >= 100f - 0.0001f)
                     {
-                        nation.Fleet[i] = ApplyRefit(ship with { RefitProgress = progress });
+                        nation.Fleet[i] = ApplyRefit(ship with { RefitProgress = progress }, nation);
                         Report("Fleet", $"{ship.Name} finished its refit.");
                     }
                     else
@@ -326,7 +337,7 @@ public sealed partial class CampaignSimulation
                 float progress = MathF.Min(100f, ship.RefitProgress + 100f / months * priority);
                 if (progress >= 100f - 0.0001f)
                 {
-                    nation.Fleet[i] = ApplyRefit(ship with { RefitProgress = progress });
+                    nation.Fleet[i] = ApplyRefit(ship with { RefitProgress = progress }, nation);
                     Report("Fleet", $"{ship.Name} finished its refit.");
                 }
                 else nation.Fleet[i] = ship with { RefitProgress = progress };

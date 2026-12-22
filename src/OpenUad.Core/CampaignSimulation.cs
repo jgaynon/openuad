@@ -339,6 +339,7 @@ public sealed partial class CampaignSimulation
         AdvanceProvinceChanges();
         AdvanceInternalPolitics();
         AdvanceSubmarineWarfare();
+        AdvanceRandomConvoyEvents();
 
         var dt = CurrentDate;
         var peace = new List<(string, string, PeaceTriggerReason)>();

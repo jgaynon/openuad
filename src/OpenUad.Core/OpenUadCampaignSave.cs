@@ -390,7 +390,8 @@ public static class OpenUadCampaignSave
         string[]? UsedEvents = null, int ShipsBuilt = 0, int ShipsLost = 0,
         SubmarineState[]? Submarines = null, SubmarineOrder[]? SubmarineOrders = null,
         float TransportIncomeLoss = 0, float TransportGdpLoss = 0, int TransportsLost = 0,
-        string[]? ObsoleteDesigns = null, string AdmiralName = "")
+        string[]? ObsoleteDesigns = null, string AdmiralName = "",
+        int ConvoyLossEvents = 0, int ConvoyEventTransportsLost = 0, int LastConvoyLossTurn = -1)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -412,7 +413,8 @@ public static class OpenUadCampaignSave
             nation.Submarines.Count > 0 ? nation.Submarines.ToArray() : null,
             nation.SubmarineQueue.Count > 0 ? nation.SubmarineQueue.ToArray() : null,
             nation.TransportIncomeLoss, nation.TransportGdpLoss, nation.TransportsLost,
-            nation.ObsoleteDesigns.Count > 0 ? nation.ObsoleteDesigns.ToArray() : null, nation.AdmiralName ?? "");
+            nation.ObsoleteDesigns.Count > 0 ? nation.ObsoleteDesigns.ToArray() : null, nation.AdmiralName ?? "",
+            nation.ConvoyLossEvents, nation.ConvoyEventTransportsLost, nation.LastConvoyLossTurn);
 
         internal NationState Restore()
         {
@@ -432,7 +434,8 @@ public static class OpenUadCampaignSave
                 TransportCapacity = TransportCapacity, Unrest = Unrest,
                 TransportIncomeLoss = TransportIncomeLoss != 0f ? TransportIncomeLoss : ImportedEconomy?.TransportIncomeLoss ?? 0f,
                 TransportGdpLoss = TransportGdpLoss != 0f ? TransportGdpLoss : ImportedEconomy?.TransportGdpLoss ?? 0f,
-                TransportsLost = TransportsLost,
+                TransportsLost = TransportsLost, ConvoyLossEvents = ConvoyLossEvents,
+                ConvoyEventTransportsLost = ConvoyEventTransportsLost, LastConvoyLossTurn = LastConvoyLossTurn,
                 ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,
                 ShipRepairExpense = ShipRepairExpense, ShipCommissioningExpense = ShipCommissioningExpense,
                 ShipRefitExpense = ShipRefitExpense, AmmunitionExpense = AmmunitionExpense, FuelExpense = FuelExpense,

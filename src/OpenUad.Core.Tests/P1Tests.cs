@@ -39,6 +39,7 @@ internal static class P1Tests
         yield return ("AI admiral names, personality fleet strategy and legacy save conversion work and persist", AiAdmiralsStrategyAndSaveMigration);
         yield return ("AI task forces deploy on the map and AI design libraries record/save plans", AiTaskForceDeploymentAndDesignLibrary);
         yield return ("Medium/minor squadrons deploy with allies and AI uses multi-front task forces and withdrawals", MinorTaskForcesAndMultiFrontAi);
+        yield return ("Refit flaw repair and random convoy loss events update economy and bookkeeping", RefitFlawRepairAndRandomConvoyEvents);
     }
 
     private static void Assert(bool cond, string msg)
@@ -752,6 +753,51 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void RefitFlawRepairAndRandomConvoyEvents()
+    {
+        var p = Params(("refit_cost_fraction", "0.1"), ("refit_flaws_repair_base", "1"),
+            ("tr_loss_event_chance", "100"), ("base_tr_loss", "1"), ("unrestricted_tr_losses_min", "2"),
+            ("tr_loss_development", "100000"), ("tr_loss_factor", "1"), ("tr_loss_income_modifier", "1e-7"),
+            ("tr_loss_gdp_modifier", "2e-7"), ("avoid_per_tr_vp", "25"), ("trLossesDissipateStep", "0.05"));
+        var sim = Sim(p);
+        var player = sim.Nations[0];
+        var source = Ship("Flawed refit") with { ConstructionFlaw = "overweight", Condition = 1f };
+        player.Fleet.Add(source);
+        var target = Ship("New target") with
+        {
+            Spec = Ship("New target").Spec with { MaxSpeedKnots = 30f },
+            Blueprint = Ship("New target").Blueprint! with { DesignSpeedKnots = 30f },
+        };
+        Assert(sim.BeginRefit(player, source, target, out float refitCost, out string? refitProblem),
+            $"refit starts for flaw repair: {refitProblem}");
+        for (int i = 0; i < 40 && player.Fleet[0].Refitting; i++) sim.NextTurn();
+        Assert(!player.Fleet[0].Refitting && player.Fleet[0].ConstructionFlaw is null,
+            "completed refit can repair a construction flaw");
+        Assert(player.Fleet[0].Spec.MaxSpeedKnots == 30f, "refit still applies the target design");
+
+        var sim2 = Sim(p);
+        var p2 = sim2.Nations[0];
+        var r2 = sim2.Nations[1];
+        p2.StateBudget = 100_000_000;
+        r2.StateBudget = 100_000_000;
+        sim2.Relations[0].AtWar = true;
+        sim2.Relations[0].Tension = -100f;
+        r2.Submarines.Add(new SubmarineState("Raider", "Raider", "sub_tac", (int)SubmarineRole.Unrestricted));
+        sim2.NextTurn();
+        Assert(p2.ConvoyLossEvents == 1 && p2.ConvoyEventTransportsLost >= 2 && p2.TransportsLost >= 2 &&
+            p2.LastConvoyLossTurn == 1 && p2.TransportCapacity < 100f && p2.TransportIncomeLoss > 0f,
+            "random convoy loss event degrades capacity, books losses and counts transports");
+        string folder = Directory.CreateTempSubdirectory("openuad-convoy-events-").FullName;
+        string path = Path.Combine(folder, "events.openuad");
+        OpenUadCampaignSave.Write(path, sim2);
+        var loaded = OpenUadCampaignSave.Read(path, sim2.Params, sim2.BattleRules);
+        var loadedPlayer = loaded.Nations[0];
+        Assert(loadedPlayer.ConvoyLossEvents == p2.ConvoyLossEvents &&
+            loadedPlayer.ConvoyEventTransportsLost == p2.ConvoyEventTransportsLost &&
+            loadedPlayer.LastConvoyLossTurn == p2.LastConvoyLossTurn && loadedPlayer.TransportsLost == p2.TransportsLost,
+            "convoy loss event counters survive save/load");
     }
 
     private static void MinorTaskForcesAndMultiFrontAi()
