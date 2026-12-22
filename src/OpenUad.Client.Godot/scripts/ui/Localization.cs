@@ -632,6 +632,9 @@ public static class Loc
         ["map.priority.medium"] = new() { ["de"] = "Mittel", ["fr"] = "Moyenne", ["es"] = "Media" },
         ["map.priority.high"] = new() { ["de"] = "Hoch", ["fr"] = "Haute", ["es"] = "Alta" },
         ["map.priority.veryHigh"] = new() { ["de"] = "Sehr hoch", ["fr"] = "Très haute", ["es"] = "Muy alta" },
+        ["constructor.resetPlacement"] = new() { ["de"] = "Platzierung zurücksetzen", ["fr"] = "Réinitialiser le placement", ["es"] = "Restablecer colocación" },
+        ["constructor.resetGun"] = new() { ["de"] = "Waffe zurücksetzen", ["fr"] = "Réinitialiser l'arme", ["es"] = "Restablecer cañón" },
+        ["constructor.applyGun"] = new() { ["de"] = "Waffe auf gleichen Typ anwenden", ["fr"] = "Appliquer l'arme au même type", ["es"] = "Aplicar cañón al mismo tipo" },
     };
 
     public static string T(string key, string fallback)

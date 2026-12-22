@@ -200,6 +200,33 @@ public partial class MainShell
         _partBarrels = GunBox("Barrels", 0f, 6f, 1f, "Barrel count override (0 uses the part's own barrel count).");
         _partBore = GunBox("Bore", -1f, 1f, 0.1f, "Bore widening/narrowing in inches toward the next/previous calibre.");
         _partLength = GunBox("Length", -20f, 20f, 1f, "Barrel length step (0 standard, positive longer, negative shorter).");
+        var constructorTools = new HBoxContainer();
+        constructorTools.AddThemeConstantOverride("separation", 4);
+        box.AddChild(constructorTools);
+        var resetPlacement = new Button
+        {
+            Text = Loc.T("constructor.resetPlacement", "Reset placement"),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = "Move the selected part back to its hull mount with zero rotation.",
+        };
+        resetPlacement.Pressed += ResetSelectedPartPlacement;
+        constructorTools.AddChild(resetPlacement);
+        var resetGun = new Button
+        {
+            Text = Loc.T("constructor.resetGun", "Reset gun"),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = "Clear the selected gun's calibre, barrel, bore and length overrides.",
+        };
+        resetGun.Pressed += ResetSelectedGunFitting;
+        constructorTools.AddChild(resetGun);
+        var applyGun = new Button
+        {
+            Text = Loc.T("constructor.applyGun", "Apply gun to same type"),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = "Copy the selected gun's fitting overrides to all mounted parts using the same part type.",
+        };
+        applyGun.Pressed += ApplySelectedGunFittingToSameType;
+        constructorTools.AddChild(applyGun);
         var poolRow = new HBoxContainer();
         poolRow.AddThemeConstantOverride("separation", 6);
         box.AddChild(poolRow);
@@ -410,6 +437,54 @@ public partial class MainShell
         Rebuild3DShipPreview();
         RefreshDesignerStats();
         UpdatePartsSummaryOnly();
+        CommitDesignerState();
+    }
+
+    private string? SelectedMountedPartKey()
+    {
+        if (_mountPicker is null || _mountPicker.ItemCount == 0) return null;
+        string mount = _mountPicker.GetItemMetadata(_mountPicker.Selected).AsString();
+        EnsureCustomPartsSeeded();
+        return _customParts.ContainsKey(mount) ? mount : null;
+    }
+
+    private bool SelectedMountedGun(out string mount, out PlacedPart placed)
+    {
+        mount = "";
+        placed = null!;
+        if (SelectedMountedPartKey() is not { } key) return false;
+        mount = key;
+        placed = _customParts[key];
+        return _shipCatalog.Parts.TryGetValue(placed.PartName, out var spec) && spec.Type == "gun";
+    }
+
+    private void ResetSelectedPartPlacement()
+    {
+        if (SelectedMountedPartKey() is not { } mount) return;
+        _customParts[mount] = ConstructorPlacementTools.ResetPlacement(_customParts[mount]);
+        Rebuild3DShipPreview();
+        RefreshDesignerStats();
+        RefreshPartsStatus();
+        CommitDesignerState();
+    }
+
+    private void ResetSelectedGunFitting()
+    {
+        if (!SelectedMountedGun(out string mount, out var placed)) return;
+        _customParts[mount] = ConstructorPlacementTools.ResetGunFitting(placed);
+        Rebuild3DShipPreview();
+        RefreshDesignerStats();
+        RefreshPartsStatus();
+        CommitDesignerState();
+    }
+
+    private void ApplySelectedGunFittingToSameType()
+    {
+        if (!SelectedMountedGun(out string mount, out _)) return;
+        if (ConstructorPlacementTools.ApplyGunFittingToSameType(_customParts, mount) == 0) return;
+        Rebuild3DShipPreview();
+        RefreshDesignerStats();
+        RefreshPartsStatus();
         CommitDesignerState();
     }
 

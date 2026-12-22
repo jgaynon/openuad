@@ -441,6 +441,53 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void ConstructorPlacementToolsResetAndCloneGunFittings()
+    {
+        var source = new OpenUad.Core.ShipDesign.PlacedPart("m1", "gun_a", 12f, 3)
+        {
+            Grade = 2, OffsetX = 5f, OffsetY = 1f, OffsetZ = -10f, YawOffset = 45f,
+            BoreInches = 0.5f, Length = 5f,
+        };
+        var reset = ConstructorPlacementTools.ResetPlacement(source);
+        Check.That(reset.OffsetX == 0f && reset.OffsetY == 0f && reset.OffsetZ == 0f && reset.YawOffset == 0f &&
+            reset.CaliberOverride == 12f && reset.BarrelsOverride == 3 && reset.BoreInches == 0.5f &&
+            reset.Length == 5f && reset.Grade == 2,
+            "reset placement clears only offsets/yaw and keeps gun fitting and grade");
+        var resetGun = ConstructorPlacementTools.ResetGunFitting(source);
+        Check.That(resetGun.CaliberOverride is null && resetGun.BarrelsOverride is null &&
+            resetGun.BoreInches == 0f && resetGun.Length is null &&
+            resetGun.OffsetX == 5f && resetGun.YawOffset == 45f && resetGun.Grade == 2,
+            "reset gun fitting clears only gun overrides and keeps placement and grade");
+        var parts = new Dictionary<string, OpenUad.Core.ShipDesign.PlacedPart>
+        {
+            ["m1"] = source,
+            ["m2"] = new("m2", "gun_a", 1f, 1) { BoreInches = 0.1f, Length = 2f, OffsetX = 3f },
+            ["m3"] = new("m3", "gun_b"),
+        };
+        int changed = ConstructorPlacementTools.ApplyGunFittingToSameType(parts, "m1");
+        Check.That(changed == 1 && parts["m2"].CaliberOverride == 12f && parts["m2"].BarrelsOverride == 3 &&
+            parts["m2"].BoreInches == 0.5f && parts["m2"].Length == 5f && parts["m2"].OffsetX == 3f &&
+            parts["m3"].CaliberOverride is null && ConstructorPlacementTools.ApplyGunFittingToSameType(parts, "missing") == 0,
+            "apply gun fitting clones overrides to same-part mounts only and ignores missing sources");
+        string previous = Loc.Language;
+        try
+        {
+            foreach (string lang in new[] { "de", "fr", "es" })
+            {
+                Loc.Language = lang;
+                Check.That(Loc.T("constructor.resetPlacement", "Reset placement") != "Reset placement" &&
+                    Loc.T("constructor.resetGun", "Reset gun") != "Reset gun" &&
+                    Loc.T("constructor.applyGun", "Apply gun to same type") != "Apply gun to same type",
+                    $"{lang} constructor placement/fitting tool labels are translated");
+            }
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");
