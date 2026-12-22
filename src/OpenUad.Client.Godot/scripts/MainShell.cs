@@ -1778,6 +1778,21 @@ public partial class MainShell : Control
                         $"Land battle: {NationName(b.AttackerId)} vs {NationName(b.DefenderId)} over {b.ProvinceId} — advance {b.AttackerAdvance:F0}%",
                         13, UiTheme.Danger));
             }
+            var aiFronts = _sim.Nations.Where(n => !n.IsHuman && n.IsMajorPower && !n.IsDisabled)
+                .SelectMany(n => _sim.AiFrontPlans(n).Select(p => (Nation: n, Plan: p)))
+                .OrderByDescending(x => x.Plan.IsInvasion).ThenByDescending(x => x.Plan.Deficit)
+                .ThenBy(x => x.Nation.DisplayName, StringComparer.Ordinal).Take(12).ToList();
+            if (aiFronts.Count > 0)
+            {
+                list.AddChild(Ui.SectionHeader(Loc.T("overview.aiFronts", "AI sea-control fronts")));
+                var fronts = new SimpleTable("Nation", "Area", "Enemy", "Needed t", "Assigned t", "Role");
+                foreach (var (n, plan) in aiFronts)
+                    fronts.AddRow(n.DisplayName, plan.AreaName,
+                        plan.EnemyId is null ? "-" : NationName(plan.EnemyId),
+                        $"{plan.NeededTonnage:N0}", $"{plan.AssignedTonnage:N0}",
+                        CampaignSimulation.RoleName(plan.RoleIndex));
+                list.AddChild(fronts);
+            }
         }
         finally
         {

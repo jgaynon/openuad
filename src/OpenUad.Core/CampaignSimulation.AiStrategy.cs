@@ -288,9 +288,9 @@ public sealed partial class CampaignSimulation
     }
 
     /// <summary>
-    /// AI map deployment: up to two detached squadrons are formed for separate sea-control/invasion fronts, with the
-    /// player's theatre prioritised as a counter target; main and detached forces patrol/deploy toward those fronts and
-    /// withdraw home when peace returns or no front remains.
+    /// AI map deployment: builds needed-tonnage fronts for each war enemy (prioritising an active invasion and the
+    /// player), forms detached squadrons sized to cover under-tonnage fronts up to the configured limit, sends the main
+    /// fleet to the largest remaining deficit and withdraws everything home when peace returns.
     /// </summary>
     private void DeployAiTaskForces(NationState nation, AiPersonality personality, bool atWar)
     {
@@ -299,41 +299,41 @@ public sealed partial class CampaignSimulation
         var forces = TaskForces.Where(t => t.NationId == nation.Id).ToList();
         var main = forces.FirstOrDefault(t => t.IsMain);
         if (main is null) return;
-        string? invasionArea = null;
-        var conquest = ConquestEvents.FirstOrDefault(c => c.Active && c.AttackerId == nation.Id);
-        if (conquest is not null)
-        {
-            var enemy = Nation(conquest.DefenderId);
-            invasionArea = FindAiTargetSeaArea(nation, enemy, conquest.ProvinceId, theatre);
-            if (invasionArea is null && enemy is not null) invasionArea = FindAiTargetSeaArea(nation, enemy, null, theatre);
-        }
-        var warEnemies = atWar ? Relations.Where(r => r.AtWar && (r.NationA == nation.Id || r.NationB == nation.Id))
-            .Select(r => Nation(r.NationA == nation.Id ? r.NationB : r.NationA))
-            .Where(n => n is not null && !n.IsDisabled)
-            .OrderByDescending(n => n!.IsHuman).ThenBy(n => n!.Id, StringComparer.Ordinal)
-            .Select(n => n!).ToList() : new List<NationState>();
-        var targets = new List<string>();
-        if (invasionArea is not null) targets.Add(invasionArea);
-        foreach (var enemy in warEnemies)
-        {
-            var area = FindAiTargetSeaArea(nation, enemy, null, theatre);
-            if (area is not null && !targets.Contains(area, StringComparer.Ordinal)) targets.Add(area);
-        }
-        if (atWar && targets.Count == 0)
-        {
-            var fallback = theatre.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.SeaArea)?.Id;
-            if (fallback is not null) targets.Add(fallback);
-        }
+        var plans = atWar ? BuildAiFrontPlans(nation, personality, theatre) : new List<AiFrontPlan>();
+        var targets = plans.Select(p => p.AreaId).ToList();
         var detachments = forces.Where(f => !f.IsMain && f.ShipNames.Count > 0).ToList();
-        int wantedDetached = atWar ? Math.Min(2, Math.Max(1, targets.Count)) : 0;
-        while (detachments.Count < wantedDetached && main.ShipNames.Count >= 4)
+        int maxDetached = Math.Max(1, Params.GetInt("ai_max_detached_squadrons", 3));
+        int maxShipsPerDetachment = Math.Max(1, Params.GetInt("ai_max_ships_per_detachment", 6));
+        int wantedDetached = atWar ? Math.Min(maxDetached, Math.Max(1, targets.Count)) : 0;
+        float reserveFraction = Math.Clamp(Params.GetFloat("ai_home_reserve_tonnage_fraction", 0.2f), 0f, 0.8f);
+        float ShipTonnage(string name) => nation.Fleet.FirstOrDefault(s => s.Name == name)?.Spec.Tonnage ?? 0f;
+        float MainTonnage() => main.ShipNames.Sum(ShipTonnage);
+        float reserveTonnage = MainTonnage() * reserveFraction;
+        while (detachments.Count < wantedDetached && main.ShipNames.Count > 2)
         {
-            int take = Math.Clamp((main.ShipNames.Count - 2) / 2, 1, 3);
-            if (take <= 0 || take >= main.ShipNames.Count) break;
-            var ships = main.ShipNames.OrderBy(n => n, StringComparer.Ordinal).Take(take).ToList();
-            main.ShipNames.RemoveAll(ships.Contains);
+            var plan = plans[detachments.Count % Math.Max(1, plans.Count)];
+            float assigned = detachments.Where(t => TaskForceCoversArea(t, plan.AreaId)).Sum(TaskForceTonnage);
+            float remaining = MathF.Max(0f, plan.NeededTonnage - assigned);
+            var available = main.ShipNames
+                .Select(name => (Name: name, Ship: nation.Fleet.FirstOrDefault(s => s.Name == name)))
+                .Where(x => x.Ship is not null && !x.Ship.IsSunk)
+                .OrderByDescending(x => x.Ship!.Spec.Tonnage)
+                .ThenBy(x => x.Name, StringComparer.Ordinal)
+                .ToList();
+            var take = new List<string>();
+            float keptTonnage = MainTonnage();
+            foreach (var (name, ship) in available)
+            {
+                if (main.ShipNames.Count - take.Count <= 2 || take.Count >= maxShipsPerDetachment) break;
+                float tonnage = ship!.Spec.Tonnage;
+                if (take.Count > 0 && (remaining <= 0f || keptTonnage - tonnage < reserveTonnage)) break;
+                take.Add(name);
+                keptTonnage -= tonnage;
+                remaining -= tonnage;
+            }
+            if (take.Count == 0) break;
+            main.ShipNames.RemoveAll(take.Contains);
             _taskForceCounter++;
-            string initialTarget = targets[detachments.Count % targets.Count];
             var detached = new TaskForceState
             {
                 Id = $"tf-{nation.Id}-ai-{CurrentTurn}-{_taskForceCounter}",
@@ -341,46 +341,51 @@ public sealed partial class CampaignSimulation
                 NationId = nation.Id,
                 HomePortId = main.HomePortId,
                 LocationId = main.LocationId,
-                PatrolAreaId = initialTarget,
-                RoleIndex = initialTarget == invasionArea ? 3 : 1,
+                PatrolAreaId = plan.AreaId,
+                RoleIndex = plan.RoleIndex,
                 RepairPriority = main.RepairPriority,
                 CreatedTurn = CurrentTurn,
             };
-            detached.ShipNames.AddRange(ships);
+            detached.ShipNames.AddRange(take);
             TaskForces.Add(detached);
             detachments.Add(detached);
         }
         if (main.IsMain)
         {
-            if (!atWar || targets.Count == 0)
+            if (!atWar || plans.Count == 0)
             {
                 if (main.LocationId != main.HomePortId && main.Route.Count == 0 && !main.InTransit)
                     QueueAiTaskForceMove(nation, main, main.HomePortId);
             }
             else
             {
-                string mainTarget = invasionArea ?? targets[0];
-                main.RoleIndex = mainTarget == invasionArea ? 3 : (personality.SeaControlProbability >= 0.5f ? 1 : 4);
+                float DeficitOf(AiFrontPlan plan) => MathF.Max(0f, plan.NeededTonnage -
+                    detachments.Where(t => TaskForceCoversArea(t, plan.AreaId)).Sum(TaskForceTonnage));
+                var mainPlan = plans.Where(p => p.IsInvasion).OrderByDescending(DeficitOf)
+                    .ThenBy(p => p.AreaId, StringComparer.Ordinal).FirstOrDefault()
+                    ?? plans.OrderByDescending(DeficitOf).ThenBy(p => p.AreaId, StringComparer.Ordinal).First();
+                string mainTarget = mainPlan.AreaId;
+                main.RoleIndex = mainPlan.RoleIndex;
+                main.PatrolAreaId = mainTarget;
                 if (main.LocationId != mainTarget && main.Route.Count == 0 && !main.InTransit)
                     QueueAiTaskForceMove(nation, main, mainTarget);
-                else if (main.PatrolAreaId is null) main.PatrolAreaId = mainTarget;
             }
         }
         for (int i = 0; i < detachments.Count; i++)
         {
             var force = detachments[i];
-            if (!atWar || targets.Count == 0)
+            if (!atWar || plans.Count == 0)
             {
                 force.RoleIndex = 0;
                 if (force.LocationId != force.HomePortId && force.Route.Count == 0 && !force.InTransit)
                     QueueAiTaskForceMove(nation, force, force.HomePortId);
                 continue;
             }
-            string target = targets[Math.Min(i, targets.Count - 1)];
-            force.RoleIndex = target == invasionArea ? 3 : 1;
-            force.PatrolAreaId = target;
-            if (force.LocationId != target && force.Route.Count == 0 && !force.InTransit)
-                QueueAiTaskForceMove(nation, force, target);
+            var plan = plans[Math.Min(i, plans.Count - 1)];
+            force.RoleIndex = plan.RoleIndex;
+            force.PatrolAreaId = plan.AreaId;
+            if (force.LocationId != plan.AreaId && force.Route.Count == 0 && !force.InTransit)
+                QueueAiTaskForceMove(nation, force, plan.AreaId);
         }
     }
 

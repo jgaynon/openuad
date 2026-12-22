@@ -127,6 +127,7 @@ public static class Loc
         ["overview.minorPowers"] = new() { ["de"] = "Kleinmächte", ["fr"] = "Petites puissances", ["es"] = "Potencias menores" },
         ["overview.diplomacy"] = new() { ["de"] = "Diplomatie", ["fr"] = "Diplomatie", ["es"] = "Diplomacia" },
         ["overview.activeOperations"] = new() { ["de"] = "Aktive Operationen", ["fr"] = "Opérations actives", ["es"] = "Operaciones activas" },
+        ["overview.aiFronts"] = new() { ["de"] = "KI-Seekontrollfronten", ["fr"] = "Fronts de contrôle maritime IA", ["es"] = "Frentes de control marítimo de la IA" },
         ["overview.noPlayer"] = new() { ["de"] = "Keine Spielernation.", ["fr"] = "Aucune nation joueur.", ["es"] = "No hay nación del jugador." },
         ["overview.finances"] = new() { ["de"] = "Finanzen", ["fr"] = "Finances", ["es"] = "Finanzas" },
         ["overview.budgetsShipyard"] = new() { ["de"] = "Budgets und Werft", ["fr"] = "Budgets et chantier naval", ["es"] = "Presupuestos y astillero" },
