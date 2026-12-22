@@ -43,6 +43,7 @@ internal static class P1Tests
         yield return ("Refit flaw repair and random convoy loss events update economy and bookkeeping", RefitFlawRepairAndRandomConvoyEvents);
         yield return ("Campaign preparation years control AI starting-fleet generation", PreparationYearsControlStartingFleets);
         yield return ("Polygon minefield areas and tactical pre-battle mine damage work", PolygonAndTacticalMinefields);
+        yield return ("Alliance blocs stack blockade power, ally lists and coalition blockade detection", BlockadeAllianceBlocs);
     }
 
     private static void Assert(bool cond, string msg)
@@ -759,6 +760,53 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void BlockadeAllianceBlocs()
+    {
+        var p = Params(("blockade_income_modifier", "0.5"), ("blockader_prestige_per_turn", "-3"));
+        var sim = new CampaignSimulation(1900, CampaignDifficulty.Normal, p, new OpenUadRuleset(FleetPositionBlockades: true))
+        {
+            BattleRules = FleetBattleTests.Rules(), BattleRangeMeters = 3000f,
+        };
+        var a = new NationState("a", "A", true, 1000, 1000);
+        var b = new NationState("b", "B", false, 1000, 1000);
+        var c = new NationState("c", "C", false, 1000, 1000);
+        var e = new NationState("e", "E", false, 1000, 1000);
+        sim.Nations.AddRange(new[] { a, b, c, e });
+        sim.Relations.Add(new DiplomaticRelation("a", "b") { IsAlliance = true, Tension = 60f });
+        sim.Relations.Add(new DiplomaticRelation("b", "c") { IsAlliance = true, Tension = 60f });
+        sim.Relations.Add(new DiplomaticRelation("a", "e") { AtWar = true, Tension = -100f });
+        sim.Relations.Add(new DiplomaticRelation("b", "e") { AtWar = true, Tension = -100f });
+        b.Fleet.Add(Ship("B fleet"));
+        var places = new List<CampaignPlace>();
+        var stations = new List<FleetStation>();
+        foreach (var nation in sim.Nations)
+        {
+            string home = $"home-{nation.Id}";
+            places.Add(new CampaignPlace(home, $"{nation.DisplayName} port", CampaignPlaceKind.Port, places.Count * 3, 50, nation.Id));
+        }
+        places.Add(new CampaignPlace("sea", "Bloc sea", CampaignPlaceKind.SeaArea, 20, 55));
+        var passages = sim.Nations.Select(n => new SeaPassage($"home-{n.Id}", "sea", 1)).ToArray();
+        foreach (var nation in sim.Nations)
+        {
+            string home = $"home-{nation.Id}";
+            bool atSea = nation.Id == b.Id;
+            stations.Add(new FleetStation(nation.Id, $"{nation.DisplayName} port")
+            {
+                HomePortId = home, PatrolAreaId = "sea", LocationId = atSea ? "sea" : home,
+                Position = atSea ? FleetPosition.PatrolArea : FleetPosition.HomePort,
+            });
+        }
+        sim.ConfigureFleetTheatre(new CampaignMap(places, passages), stations);
+        Assert(sim.AllianceBloc("a").OrderBy(id => id).SequenceEqual(new[] { "a", "b", "c" }),
+            "alliance bloc resolves transitive allies");
+        sim.NextTurn();
+        var relation = sim.Relations.Single(r => r.NationA == "a" && r.NationB == "e");
+        var state = sim.Blockades.FirstOrDefault(x => x.BlockaderId == "a" && x.BlockedId == "e");
+        Assert(relation.ABlockadesB && state is { Active: true }, "allied bloc fleet enables a coalition blockade");
+        Assert(state!.BlockaderAllies.OrderBy(id => id).SequenceEqual(new[] { "b", "c" }) &&
+            state.BlockaderPower > 0f, "blockade records the full transitively allied bloc and power");
     }
 
     private static void PolygonAndTacticalMinefields()

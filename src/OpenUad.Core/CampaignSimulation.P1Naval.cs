@@ -611,43 +611,63 @@ public sealed partial class CampaignSimulation
         nation.Fleet.Where(IsDeployable).Sum(ShipPower) +
         nation.Submarines.Where(s => !s.Mothballed).Sum(s => (SubmarineClass(s.ClassId)?.RaidingPower ?? 0f) / 1_000_000f);
 
+    /// <summary>All nations in a nation's transitively allied bloc (including the nation itself), skipping disabled and enemy members.</summary>
+    public IReadOnlyList<string> AllianceBloc(string nationId)
+    {
+        var nations = Nations.ToDictionary(n => n.Id, n => n, StringComparer.Ordinal);
+        return new[] { nationId }.Concat(AllianceBlocAllies(nationId, null, nations)).ToArray();
+    }
+
+    private List<string> AllianceBlocAllies(string sideId, string? enemyId, Dictionary<string, NationState> nations)
+    {
+        var bloc = new HashSet<string>(StringComparer.Ordinal) { sideId };
+        var allies = new List<string>();
+        if (!nations.TryGetValue(sideId, out var root) || root.IsDisabled) return allies;
+        var queue = new Queue<string>();
+        queue.Enqueue(sideId);
+        while (queue.Count > 0)
+        {
+            string current = queue.Dequeue();
+            foreach (var relation in Relations)
+            {
+                if (!relation.IsAlliance || relation.AtWar) continue;
+                string? neighbour = relation.NationA == current ? relation.NationB :
+                    relation.NationB == current ? relation.NationA : null;
+                if (neighbour is null || neighbour == sideId || neighbour == enemyId || bloc.Contains(neighbour)) continue;
+                if (!nations.TryGetValue(neighbour, out var ally) || ally.IsDisabled) continue;
+                if (FindRelation(neighbour, current) is { AtWar: true }) continue;
+                bloc.Add(neighbour);
+                allies.Add(neighbour);
+                queue.Enqueue(neighbour);
+            }
+        }
+        return allies;
+    }
+
     private float BlockadeSidePower(string sideId, string enemyId, Dictionary<string, NationState> nations)
     {
         if (!nations.TryGetValue(sideId, out var side)) return 0f;
         float total = NationNavalPower(side) + MinorAllianceFleetPower(sideId) * 0.5f;
-        var allies = new List<string>();
-        foreach (var relation in Relations)
+        foreach (string allyId in AllianceBlocAllies(sideId, enemyId, nations))
         {
-            if (!relation.IsAlliance || relation.AtWar) continue;
-            string? allyId = relation.NationA == sideId ? relation.NationB : relation.NationB == sideId ? relation.NationA : null;
-            if (allyId is null || allyId == enemyId || !nations.TryGetValue(allyId, out var ally) || ally.IsDisabled) continue;
-            if (FindRelation(allyId, sideId) is { AtWar: true }) continue;
-            allies.Add(allyId);
+            if (!nations.TryGetValue(allyId, out var ally)) continue;
             total += (NationNavalPower(ally) + MinorAllianceFleetPower(allyId) * 0.5f) * 0.75f;
         }
         return total;
     }
 
-    private List<string> SideAllies(string sideId, string enemyId, Dictionary<string, NationState> nations)
-    {
-        var allies = new List<string>();
-        foreach (var relation in Relations)
-        {
-            if (!relation.IsAlliance || relation.AtWar) continue;
-            string? allyId = relation.NationA == sideId ? relation.NationB : relation.NationB == sideId ? relation.NationA : null;
-            if (allyId is null || allyId == enemyId || allyId == sideId || allies.Contains(allyId) ||
-                !nations.TryGetValue(allyId, out var ally) || ally.IsDisabled) continue;
-            allies.Add(allyId);
-        }
-        return allies;
-    }
+    private List<string> SideAllies(string sideId, string enemyId, Dictionary<string, NationState> nations) =>
+        AllianceBlocAllies(sideId, enemyId, nations);
 
     private bool CanBlockadeNation(NationState blocker, NationState blocked, Dictionary<string, NationState> nations)
     {
         if (FleetTheatre is not { } theatre) return false;
-        var blockerForces = TaskForces.Where(t => t.NationId == blocker.Id).ToArray();
-        if (blockerForces.Length <= 1) return CanBlockade(theatre, blocker, blocked);
-        var seaForces = blockerForces.Where(IsTaskForceAtSea).ToArray();
+        var bloc = new List<string> { blocker.Id };
+        bloc.AddRange(AllianceBlocAllies(blocker.Id, blocked.Id, nations));
+        var coalitionForces = TaskForces.Where(t => bloc.Contains(t.NationId, StringComparer.Ordinal)).ToArray();
+        if (coalitionForces.Length <= 1)
+            return bloc.Any(id => Nation(id) is { IsDisabled: false } member && CanBlockade(theatre, member, blocked));
+        var seaForces = coalitionForces.Where(IsTaskForceAtSea).ToArray();
         if (seaForces.Length == 0) return false;
         float power = seaForces.Sum(TaskForcePower);
         if (power <= 0f) return false;

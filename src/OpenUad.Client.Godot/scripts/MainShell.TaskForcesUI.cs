@@ -281,7 +281,7 @@ public partial class MainShell
         {
             string state = blockade.Active ? "active" : blockade.Ending ? $"lifting ({blockade.EndingTurnsLeft} mo)" : "ended";
             string allies = blockade.BlockaderAllies.Count + blockade.BlockedAllies.Count > 0
-                ? $" (allies: {string.Join(", ", blockade.BlockaderAllies.Concat(blockade.BlockedAllies).Select(id => _sim.Nation(id)?.DisplayName ?? id))})" : "";
+                ? $" (alliance bloc: {string.Join(", ", blockade.BlockaderAllies.Concat(blockade.BlockedAllies).Select(id => _sim.Nation(id)?.DisplayName ?? id))})" : "";
             table.AddRow((_sim.Nation(blockade.BlockaderId)?.DisplayName ?? blockade.BlockaderId) + allies,
                 _sim.Nation(blockade.BlockedId)?.DisplayName ?? blockade.BlockedId, state, $"{blockade.Influence:P0}",
                 $"{blockade.BlockaderPower:N0} vs {blockade.BlockedPower:N0}");
