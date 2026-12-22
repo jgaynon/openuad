@@ -107,6 +107,7 @@ public sealed partial class FleetEngagement
     public BattleObjectiveSet? Objectives { get; internal set; }
     /// <summary>When true, met objectives wait for the player to claim them or fight on instead of ending at once.</summary>
     public bool OfferFightOn { get; set; }
+    private const float _closeThresholdMeters = 1500f;
 
     internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds, BattleObjectiveSet? objectives = null)
     {
@@ -152,6 +153,9 @@ public sealed partial class FleetEngagement
     public bool CanMeetObjectivesNow()
     {
         if (Result is not null || Objectives is not { } objectives || Simulation.Winner is not null) return false;
+        var own = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
+        if (own.Any(o => o.Kind == BattleObjectiveKind.Close) &&
+            Simulation.CloseObjectiveMet(objectives.MainSide, _closeThresholdMeters)) return true;
         return BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp: false) is not null;
     }
 
@@ -159,7 +163,11 @@ public sealed partial class FleetEngagement
     public bool MeetObjectivesNow()
     {
         if (!CanMeetObjectivesNow() || Objectives is not { } objectives) return false;
-        _forcedWinner = BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp: false);
+        var own = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
+        _forcedWinner = own.Any(o => o.Kind == BattleObjectiveKind.Close) &&
+            Simulation.CloseObjectiveMet(objectives.MainSide, _closeThresholdMeters)
+            ? objectives.MainSide
+            : BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp: false);
         FinishIfReady(force: true);
         return Result is not null;
     }
@@ -174,14 +182,24 @@ public sealed partial class FleetEngagement
         {
             float limit = Objectives is { TimeLimitSeconds: > 0f and var own } ? MathF.Min(_maxSeconds, own) : _maxSeconds;
             bool timeUp = winner is not null || Simulation.Time >= limit;
-            if (Objectives is { } objectives && BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp) is int decided)
+            int? decided = null;
+            if (Objectives is { } objectives)
+            {
+                var mainObjectives = objectives.MainSide == objectives.AttackerSide ? objectives.Attacker : objectives.Defender;
+                if (mainObjectives.Any(o => o.Kind == BattleObjectiveKind.Close) &&
+                    Simulation.CloseObjectiveMet(objectives.MainSide, _closeThresholdMeters))
+                    decided = objectives.MainSide;
+                else
+                    decided = BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp);
+            }
+            if (decided is int decidedWinner)
             {
                 if (OfferFightOn && !timeUp)
                 {
                     // The player may claim the objectives now or fight on; the result stays open until then.
                     if (winner is null) return;
                 }
-                else winner = decided;
+                else winner = decidedWinner;
             }
             else if (winner is null && !timeUp) return;
         }
@@ -224,16 +242,36 @@ public static class BattleResolver
 
     public static FleetEngagement Start(BattleRules rules, IReadOnlyList<FleetShip> first, IReadOnlyList<FleetShip> second,
         float rangeMeters, ulong seed, float maxSeconds = DefaultMaxSeconds, BattleConditions? conditions = null,
-        BattleObjectiveSet? objectives = null)
+        BattleObjectiveSet? objectives = null, float firstSpacing = 400f, float secondSpacing = 400f)
     {
         if (first.Count == 0 || second.Count == 0) throw new ArgumentException("Both fleets need at least one ship.");
         if (!float.IsFinite(maxSeconds) || maxSeconds < 0f) throw new ArgumentOutOfRangeException(nameof(maxSeconds));
+        if (!float.IsFinite(firstSpacing) || firstSpacing <= 0f) firstSpacing = 400f;
+        if (!float.IsFinite(secondSpacing) || secondSpacing <= 0f) secondSpacing = 400f;
         var sim = new BattleSimulation(rules, seed, conditions);
         // The fleets' centres lie on a diagonal, so each offset is the range over the square root of two.
         float offset = rangeMeters / MathF.Sqrt(2f);
         Add(sim, first, 0, 0f, offset);
         Add(sim, second, 1, offset, 0f);
+        // Set each side's starting spacing from the chosen division spread.
+        RearrangeSpacing(sim, 0, firstSpacing);
+        RearrangeSpacing(sim, 1, secondSpacing);
         return new FleetEngagement(sim, first.Concat(second).ToArray(), maxSeconds, objectives);
+    }
+
+    private static void RearrangeSpacing(BattleSimulation sim, int side, float spacing)
+    {
+        var ships = sim.Ships.Where(s => s.Spec.Side == side).ToArray();
+        if (ships.Length < 2) return;
+        var first = ships[0];
+        for (int i = 1; i < ships.Length; i++)
+        {
+            // Keep each line's order and centre but replace the 400 m gap with the requested one.
+            float delta = ships[i].Z - first.Z;
+            float proportion = delta / 400f;
+            ships[i].Z = first.Z + proportion * spacing;
+            ships[i].OrderedHeading = ships[i].Heading;
+        }
     }
 
     private static float? Known(float? price) => price is > 0f and var p && float.IsFinite(p) ? p : null;

@@ -66,6 +66,7 @@ public partial class CampaignChart : Control
     private Rect2 _chart;
     private IReadOnlyList<ImportedPlace> _importedPlaces = Array.Empty<ImportedPlace>();
     private IReadOnlyList<ImportedTaskForce> _importedTaskForces = Array.Empty<ImportedTaskForce>();
+    private IReadOnlyList<ImportedTaskForce> _taskForceMarkers = Array.Empty<ImportedTaskForce>();
     private string? _selectedTaskForce;
     private string? _selectedProvince;
 
@@ -137,9 +138,10 @@ public partial class CampaignChart : Control
     }
 
     public void SetState(FleetTheatre? theatre, string? playerId, string? selected, SeaRoute? route,
-        IReadOnlySet<string>? nationsWithShips = null)
+        IReadOnlySet<string>? nationsWithShips = null, IReadOnlyList<ImportedTaskForce>? taskForceMarkers = null)
     {
         bool wasImported = _importedPlaces.Count > 0;
+        _taskForceMarkers = taskForceMarkers ?? Array.Empty<ImportedTaskForce>();
         bool mapChanged = !ReferenceEquals(_map, theatre?.Map);
         bool selectedChanged = _selected != selected;
         _importedPlaces = Array.Empty<ImportedPlace>();
@@ -171,6 +173,7 @@ public partial class CampaignChart : Control
         _route = null;
         _importedPlaces = places;
         _importedTaskForces = taskForces;
+        _taskForceMarkers = Array.Empty<ImportedTaskForce>();
         _selected = selectedPlace;
         _selectedTaskForce = selectedTaskForce;
         if (sourceChanged) ResetViewToDefault();
@@ -397,6 +400,7 @@ public partial class CampaignChart : Control
                     DrawPassage(map, leg, SelectedRoute, 3f);
             foreach (var place in map.Places) DrawPlace(place);
             DrawFleets(map);
+            DrawTaskForceMarkers();
         }
         else if (_importedPlaces.Count > 0 || _importedTaskForces.Count > 0)
         {
@@ -814,6 +818,34 @@ public partial class CampaignChart : Control
             token = token.Clamp(inset.Position, inset.End);
             var ownerColor = OwnerColor(station.NationId, station.NationId == _playerId ? SelectedRoute : Rival);
             DrawShipToken(token, ownerColor, station.NationId == _playerId, 0.95f);
+        }
+    }
+
+    /// <summary>Draws non-station task forces as separate tokens over the campaign chart, with a route line to destination.</summary>
+    private void DrawTaskForceMarkers()
+    {
+        if (_taskForceMarkers.Count == 0) return;
+        var font = GetThemeDefaultFont();
+        bool worldScale = _geography.Size.X > 140f;
+        foreach (var tf in _taskForceMarkers)
+        {
+            var point = ProjectCoord(tf.Longitude, tf.Latitude);
+            if (!_chart.HasPoint(point)) continue;
+            if (tf.DestinationLongitude is { } destLon && tf.DestinationLatitude is { } destLat)
+            {
+                var to = ProjectCoord(destLon, destLat);
+                if (tf.IsPlayer)
+                {
+                    var corners = new[] { _chart.Position, new Vector2(_chart.End.X, _chart.Position.Y), _chart.End, new Vector2(_chart.Position.X, _chart.End.Y) };
+                    DrawClippedSegment(point, to, corners, SelectedRoute, 2f);
+                }
+            }
+            var inset = _chart.Grow(-MathF.Min(7, MathF.Min(_chart.Size.X, _chart.Size.Y) * 0.5f));
+            var token = point.Clamp(inset.Position, inset.End);
+            var ownerColor = OwnerColor(tf.NationId, tf.IsPlayer ? SelectedRoute : Rival);
+            DrawShipToken(token, ownerColor, tf.IsPlayer, 0.9f);
+            if (!worldScale && (tf.IsPlayer || tf.ShipCount > 0))
+                DrawMapLabel(font, token + new Vector2(8, -4), $"{tf.Name} ({tf.ShipCount})", 11, ownerColor, true);
         }
     }
 

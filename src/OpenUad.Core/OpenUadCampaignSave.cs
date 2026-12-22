@@ -11,7 +11,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 10;
+    private const int Version = 11;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -22,34 +22,26 @@ public static class OpenUadCampaignSave
     {
         if (!campaign.IsAtTurnBoundary)
             throw new InvalidOperationException("Finish the current turn or fleet battle before saving the campaign.");
+        WriteSnapshot(path, campaign, midTurn: null);
+    }
+
+    /// <summary>
+    /// Writes a campaign snapshot that includes an in-progress pending encounter or tactical battle. This is used by
+    /// the Battle tab's Save battle action so a campaign fight can be resumed mid-battle.
+    /// </summary>
+    public static void WriteBattle(string path, CampaignSimulation campaign)
+    {
+        if (!campaign.HasPendingFleetBattle && campaign.PendingWartimeEncounter is null && campaign.IsAtTurnBoundary)
+            throw new InvalidOperationException("There is no pending campaign battle or encounter to save.");
+        var midTurn = campaign.CaptureMidTurnState() ??
+            throw new InvalidOperationException("There is no in-progress campaign state to save.");
+        WriteSnapshot(path, campaign, midTurn);
+    }
+
+    private static void WriteSnapshot(string path, CampaignSimulation campaign, CampaignMidTurnSave? midTurn)
+    {
         path = SavePath(path);
-        var snapshot = new Snapshot
-        {
-            Format = Format, Version = Version, StartYear = campaign.StartYear, Turn = campaign.CurrentTurn,
-            Difficulty = campaign.Difficulty, Ruleset = campaign.Ruleset,
-            ParameterFingerprint = campaign.Params.ContentFingerprint(),
-            BattleFingerprint = BattleFingerprint(campaign.BattleRules), BattleRangeMeters = campaign.BattleRangeMeters,
-            RandomSeed = campaign.RandomSeed, RandomDraws = campaign.RandomDraws.ToArray(),
-            Nations = campaign.Nations.Select(NationSnapshot.Capture).ToArray(),
-            ImportedTaskForces = campaign.ImportedTaskForces.Count > 0 ? campaign.ImportedTaskForces.ToArray() : null,
-            ImportedPorts = campaign.ImportedPorts.Count > 0 ? campaign.ImportedPorts.ToArray() : null,
-            ImportedSeaAreas = campaign.ImportedSeaAreas.Count > 0 ? campaign.ImportedSeaAreas.ToArray() : null,
-            Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
-            MinorNations = campaign.MinorNations.Count > 0 ? campaign.MinorNations.ToArray() : null,
-            MinorAlliances = campaign.MinorAlliances.Count > 0 ? campaign.MinorAlliances.ToArray() : null,
-            CallToArms = campaign.CallToArms.Count > 0 ? campaign.CallToArms.ToArray() : null,
-            ConquestEvents = campaign.ConquestEvents.Count > 0 ? campaign.ConquestEvents.ToArray() : null,
-            ProvinceBattles = campaign.ProvinceBattles.Count > 0 ? campaign.ProvinceBattles.ToArray() : null,
-            PendingEvents = campaign.PendingEvents.Count > 0 ? campaign.PendingEvents.ToArray() : null,
-            Minefields = campaign.Minefields.Count > 0 ? campaign.Minefields.ToArray() : null,
-            Blockades = campaign.Blockades.Count > 0 ? campaign.Blockades.ToArray() : null,
-            Canals = campaign.Canals.Count > 0 ? campaign.Canals.ToArray() : null,
-            TaskForces = campaign.TaskForces.Count > 0 ? campaign.TaskForces.ToArray() : null,
-            Outcome = campaign.Outcome,
-            FleetMovement = campaign.FleetTheatre is { } theatre
-                ? new FleetMovementSnapshot(null, theatre.Stations.ToArray(),
-                    new CampaignMapSnapshot(theatre.Map.Places.ToArray(), theatre.Map.Passages.ToArray())) : null,
-        };
+        var snapshot = CreateSnapshot(campaign, midTurn);
         Validate(snapshot);
         string temp = Path.Combine(Path.GetDirectoryName(path)!, $".{Guid.NewGuid():N}.tmp");
         bool ownsTemp = false;
@@ -68,6 +60,36 @@ public static class OpenUadCampaignSave
             if (ownsTemp) File.Delete(temp);
         }
     }
+
+    private static Snapshot CreateSnapshot(CampaignSimulation campaign, CampaignMidTurnSave? midTurn) => new()
+    {
+        Format = Format, Version = Version, StartYear = campaign.StartYear, Turn = campaign.CurrentTurn,
+        Difficulty = campaign.Difficulty, Ruleset = campaign.Ruleset,
+        ParameterFingerprint = campaign.Params.ContentFingerprint(),
+        BattleFingerprint = BattleFingerprint(campaign.BattleRules), BattleRangeMeters = campaign.BattleRangeMeters,
+        RandomSeed = campaign.RandomSeed, RandomDraws = campaign.RandomDraws.ToArray(),
+        Nations = campaign.Nations.Select(NationSnapshot.Capture).ToArray(),
+        ImportedTaskForces = campaign.ImportedTaskForces.Count > 0 ? campaign.ImportedTaskForces.ToArray() : null,
+        ImportedPorts = campaign.ImportedPorts.Count > 0 ? campaign.ImportedPorts.ToArray() : null,
+        ImportedSeaAreas = campaign.ImportedSeaAreas.Count > 0 ? campaign.ImportedSeaAreas.ToArray() : null,
+        Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
+        MinorNations = campaign.MinorNations.Count > 0 ? campaign.MinorNations.ToArray() : null,
+        MinorAlliances = campaign.MinorAlliances.Count > 0 ? campaign.MinorAlliances.ToArray() : null,
+        CallToArms = campaign.CallToArms.Count > 0 ? campaign.CallToArms.ToArray() : null,
+        ConquestEvents = campaign.ConquestEvents.Count > 0 ? campaign.ConquestEvents.ToArray() : null,
+        ProvinceBattles = campaign.ProvinceBattles.Count > 0 ? campaign.ProvinceBattles.ToArray() : null,
+        PendingEvents = campaign.PendingEvents.Count > 0 ? campaign.PendingEvents.ToArray() : null,
+        Minefields = campaign.Minefields.Count > 0 ? campaign.Minefields.ToArray() : null,
+        Blockades = campaign.Blockades.Count > 0 ? campaign.Blockades.ToArray() : null,
+        Canals = campaign.Canals.Count > 0 ? campaign.Canals.ToArray() : null,
+        TaskForces = campaign.TaskForces.Count > 0 ? campaign.TaskForces.ToArray() : null,
+        SubmarineBattles = campaign.SubmarineBattles.Count > 0 ? campaign.SubmarineBattles.ToArray() : null,
+        MidTurn = midTurn,
+        Outcome = campaign.Outcome,
+        FleetMovement = campaign.FleetTheatre is { } theatre
+            ? new FleetMovementSnapshot(null, theatre.Stations.ToArray(),
+                new CampaignMapSnapshot(theatre.Map.Places.ToArray(), theatre.Map.Passages.ToArray())) : null,
+    };
 
     /// <summary>Restores state against the same external campaign and combat data used to save it.</summary>
     public static CampaignSimulation Read(string path, ParamStore parameters, BattleRules? battleRules)
@@ -114,6 +136,7 @@ public static class OpenUadCampaignSave
         if (snapshot.Blockades is not null) campaign.Blockades.AddRange(snapshot.Blockades);
         if (snapshot.Canals is not null) campaign.Canals.AddRange(snapshot.Canals);
         if (snapshot.TaskForces is not null) campaign.TaskForces.AddRange(snapshot.TaskForces);
+        if (snapshot.SubmarineBattles is not null) campaign.SubmarineBattles.AddRange(snapshot.SubmarineBattles);
         campaign.RefreshBlockadeIncomeFlags();
         campaign.Outcome = snapshot.Outcome;
         if (number >= 2 && snapshot.FleetMovement is { } movement)
@@ -134,6 +157,19 @@ public static class OpenUadCampaignSave
             catch (ArgumentException ex)
             {
                 throw new InvalidDataException("The campaign's fleet movement state is invalid.", ex);
+            }
+        }
+        if (snapshot.MidTurn is { } midTurn)
+        {
+            if ((midTurn.PendingBattle is not null || midTurn.Encounter is not null) && battleRules is null)
+                throw new InvalidDataException("This mid-battle campaign save needs the battle rules it was saved with.");
+            try
+            {
+                campaign.RestoreMidTurnState(midTurn);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+            {
+                throw new InvalidDataException("The campaign's in-progress battle state is invalid.", ex);
             }
         }
         return campaign;
@@ -231,7 +267,9 @@ public static class OpenUadCampaignSave
             snapshot.Blockades?.Any(b => b is null || b.BlockaderId is null || b.BlockedId is null || b.BlockaderAllies is null || b.BlockedAllies is null) == true ||
             snapshot.Canals?.Any(c => c is null || c.Id is null || c.Name is null || c.ProvinceId is null) == true ||
             snapshot.TaskForces?.Any(t => t is null || t.NationId is null || t.Name is null || t.ShipNames is null ||
-                t.Route is null || t.ShipNames.Any(n => n is null) || t.Route.Any(r => r is null)) == true)
+                t.Route is null || t.ShipNames.Any(n => n is null) || t.Route.Any(r => r is null)) == true ||
+            snapshot.SubmarineBattles?.Any(b => b is null || b.AttackerNationId is null || b.DefenderNationId is null ||
+                b.SubmarineName is null || b.EscortNames is null || b.Log is null) == true)
             throw new InvalidDataException("A campaign naval state is invalid.");
     }
 
@@ -292,6 +330,8 @@ public static class OpenUadCampaignSave
         public BlockadeState[]? Blockades { get; init; }
         public CanalState[]? Canals { get; init; }
         public TaskForceState[]? TaskForces { get; init; }
+        public SubmarineBattleState[]? SubmarineBattles { get; init; }
+        public CampaignMidTurnSave? MidTurn { get; init; }
         public CampaignOutcome? Outcome { get; init; }
         public SavedTaskForce[]? ImportedTaskForces { get; init; }
         public SavedPort[]? ImportedPorts { get; init; }

@@ -128,9 +128,7 @@ public partial class MissionsScreen : Control
         foreach (string path in saved.Take(20))
         {
             string file = path;
-            var state = BattleSaveStore.Load(file);
-            string label = state is null ? Path.GetFileName(file) :
-                $"{state.Title} - {state.Kind} - {TimeSpan.FromSeconds(state.Tick * 0.25f):h\\:mm\\:ss} - {state.Ships.Length} ships";
+            string label = BattleSaveStore.Describe(file);
             var button = new Button { Text = label, Alignment = HorizontalAlignment.Left, ClipText = true, TooltipText = file };
             button.Pressed += () => BattleChosen?.Invoke(file);
             battlesBox.AddChild(button);

@@ -258,11 +258,11 @@ public sealed partial class FleetEngagement
         return state;
     }
 
-    /// <summary>Rebuilds an engagement from a saved middle-of-battle state.</summary>
-    public static FleetEngagement Restore(BattleRules rules, BattleSaveState state)
+    /// <summary>Rebuilds an engagement from a saved middle-of-battle state, optionally with the live campaign fleet ships.</summary>
+    public static FleetEngagement Restore(BattleRules rules, BattleSaveState state, IReadOnlyList<FleetShip>? fleetOverride = null)
     {
         var simulation = BattleSimulation.Restore(rules, state);
-        var fleet = state.Ships.Select(s => s.Ship).ToArray();
+        var fleet = fleetOverride?.ToArray() ?? state.Ships.Select(s => s.Ship).ToArray();
         var engagement = new FleetEngagement(simulation, fleet, state.MaxSeconds, state.Objectives)
         {
             Weather = state.Weather,

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Godot;
+using OpenUad.Core;
 using OpenUad.Core.Battle;
 
 namespace OpenUad.Client.Godot;
@@ -51,13 +52,35 @@ public static class BattleSaveStore
         {
             string dir = DirectoryPath;
             if (!System.IO.Directory.Exists(dir)) return Array.Empty<string>();
-            return System.IO.Directory.EnumerateFiles(dir, "*.json")
+            return System.IO.Directory.EnumerateFiles(dir)
+                .Where(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+                            f.EndsWith(OpenUadCampaignSave.Extension, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(File.GetLastWriteTimeUtc).ToArray();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return Array.Empty<string>();
         }
+    }
+
+    /// <summary>A one-line description for the saved-battles list, covering both standalone battle JSON and campaign battle saves.</summary>
+    public static string Describe(string path)
+    {
+        if (Path.GetExtension(path).Equals(OpenUadCampaignSave.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var info = OpenUadCampaignSave.ReadSummary(path);
+                return $"Campaign battle - {info.Nation ?? "campaign"} turn {info.Turn} - {info.FileName}";
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return Path.GetFileName(path);
+            }
+        }
+        var state = Load(path);
+        return state is null ? Path.GetFileName(path) :
+            $"{state.Title} - {state.Kind} - {TimeSpan.FromSeconds(state.Tick * 0.25f):h\\:mm\\:ss} - {state.Ships.Length} ships";
     }
 
     public static BattleSaveState? Load(string path)

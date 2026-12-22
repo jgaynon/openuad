@@ -11,6 +11,9 @@ public partial class MainShell
     private VBoxContainer? _submarinesList;
     private string? _selectedSubmarineClass;
     private string _submarineMessage = "";
+    private string _submarineBattleMessage = "";
+    private string? _submarineBattleSub;
+    private string? _submarineBattleEnemy;
 
     /// <summary>Interactive submarine arm: class picker, construction, roles, refit/mothball/scrap and raiding summary.</summary>
     private Control BuildSubmarinesTab()
@@ -165,6 +168,101 @@ public partial class MainShell
             fleetBox.AddChild(row);
         }
         list.AddChild(fleetCard);
+
+        // Tactical submarine actions: choose a boat and a wartime enemy, then attack, evade or withdraw each round.
+        var (opsCard, opsBox) = Ui.Panel("Submarine operations");
+        var activeBattle = _sim.ActiveSubmarineBattle(human);
+        if (activeBattle is not null)
+        {
+            var enemyNation = _sim.Nation(activeBattle.DefenderNationId);
+            opsBox.AddChild(Ui.Label($"Engagement off {activeBattle.LocationId}: {activeBattle.SubmarineName} vs " +
+                $"{enemyNation?.DisplayName ?? activeBattle.DefenderNationId} - round {activeBattle.Round}", 13, UiTheme.Accent));
+            opsBox.AddChild(Ui.Label($"Boat hull {activeBattle.SubmarineHull:F0} - escort hull {activeBattle.EscortHull:F0} - " +
+                $"transports left {activeBattle.Transports} - sunk {activeBattle.TransportsSunk}", 12, UiTheme.TextPrimary));
+            if (activeBattle.Log.Count > 0)
+                opsBox.AddChild(Ui.Label(string.Join("\n", activeBattle.Log.TakeLast(4)), 11, UiTheme.TextSecondary));
+            var actions = new HBoxContainer();
+            actions.AddThemeConstantOverride("separation", 6);
+            foreach (var action in new[] { SubmarineBattleAction.Attack, SubmarineBattleAction.Evade, SubmarineBattleAction.Withdraw })
+            {
+                var act = action;
+                var button = new Button { Text = act.ToString(), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                button.Pressed += () =>
+                {
+                    _submarineBattleMessage = _sim.ResolveSubmarineBattleAction(activeBattle.Id, act);
+                    RefreshAllViews();
+                };
+                actions.AddChild(button);
+            }
+            opsBox.AddChild(actions);
+        }
+        else
+        {
+            var boats = human.Submarines.Where(s => !s.Mothballed && s.Condition > 0f).ToList();
+            var enemies = _sim.Relations.Where(r => r.AtWar && (r.NationA == human.Id || r.NationB == human.Id))
+                .Select(r => _sim.Nation(r.NationA == human.Id ? r.NationB : r.NationA))
+                .Where(n => n is not null && !n.IsDisabled).Select(n => n!).ToList();
+            if (boats.Count == 0 || enemies.Count == 0)
+            {
+                opsBox.AddChild(Ui.Label(boats.Count == 0 ? "Order a submarine first." : "Submarine actions need a war with another nation.",
+                    12, UiTheme.TextSecondary));
+            }
+            else
+            {
+                if (_submarineBattleSub is null || boats.All(s => s.Name != _submarineBattleSub))
+                    _submarineBattleSub = boats[0].Name;
+                if (_submarineBattleEnemy is null || enemies.All(e => e.Id != _submarineBattleEnemy))
+                    _submarineBattleEnemy = enemies[0].Id;
+                var boatPicker = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                foreach (var boat in boats)
+                {
+                    boatPicker.AddItem(boat.Name);
+                    boatPicker.SetItemMetadata(boatPicker.ItemCount - 1, boat.Name);
+                    if (boat.Name == _submarineBattleSub) boatPicker.Selected = boatPicker.ItemCount - 1;
+                }
+                boatPicker.ItemSelected += index =>
+                {
+                    _submarineBattleSub = boatPicker.GetItemMetadata((int)index).AsString();
+                    RefreshSubmarinesView();
+                };
+                opsBox.AddChild(boatPicker);
+                var enemyPicker = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                foreach (var enemy in enemies)
+                {
+                    enemyPicker.AddItem(enemy.DisplayName);
+                    enemyPicker.SetItemMetadata(enemyPicker.ItemCount - 1, enemy.Id);
+                    if (enemy.Id == _submarineBattleEnemy) enemyPicker.Selected = enemyPicker.ItemCount - 1;
+                }
+                enemyPicker.ItemSelected += index =>
+                {
+                    _submarineBattleEnemy = enemyPicker.GetItemMetadata((int)index).AsString();
+                    RefreshSubmarinesView();
+                };
+                opsBox.AddChild(enemyPicker);
+                var launch = new Button { Text = "Launch submarine attack", Disabled = !boundary };
+                launch.Pressed += () =>
+                {
+                    var enemy = _sim.Nation(_submarineBattleEnemy);
+                    if (enemy is null) return;
+                    _submarineBattleMessage = _sim.TryStartSubmarineBattle(human, _submarineBattleSub!, enemy, out string? problem)
+                        ? "Submarine attack underway: choose Attack, Evade or Withdraw each round." : problem ?? "Cannot start submarine action.";
+                    RefreshAllViews();
+                };
+                opsBox.AddChild(launch);
+            }
+        }
+        if (_submarineBattleMessage.Length > 0)
+            opsBox.AddChild(Ui.Label(_submarineBattleMessage, 12, UiTheme.Accent));
+        var history = _sim.SubmarineBattles.Where(b => !b.Active).OrderByDescending(b => b.StartedTurn).Take(5).ToList();
+        if (history.Count > 0)
+        {
+            opsBox.AddChild(new HSeparator());
+            opsBox.AddChild(Ui.Label("Recent submarine actions:", 12, UiTheme.TextSecondary));
+            foreach (var battle in history)
+                opsBox.AddChild(Ui.Label($"Turn {battle.StartedTurn}: {battle.SubmarineName} vs {_sim.Nation(battle.DefenderNationId)?.DisplayName ?? battle.DefenderNationId} - " +
+                    $"{battle.Result} - {battle.TransportsSunk} transports sunk, {battle.VictoryPointsGained:F1} war score", 11, UiTheme.TextSecondary));
+        }
+        list.AddChild(opsCard);
 
         // Other navies.
         var (otherCard, otherBox) = Ui.Panel("Other navies");

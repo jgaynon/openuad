@@ -153,6 +153,49 @@ public sealed record DesignTech
     }
 
     /// <summary>
+    /// Like <see cref="ForYear"/>, plus the effects of selected technologies (used by the scripted missions' tech
+    /// choice branches). Unknown technology ids are ignored.
+    /// </summary>
+    public static DesignTech ForYearWithTechnologies(LoadedGameData data, int year, IEnumerable<string>? extraIds)
+    {
+        var table = data.GetTable("technologies");
+        var extra = extraIds is null || table is null
+            ? Array.Empty<string>()
+            : extraIds.Where(id => table.Rows.ContainsKey(id)).Distinct(StringComparer.Ordinal).ToArray();
+        if (extra.Length == 0) return ForYear(data, year);
+        CsvRowView? best = null;
+        foreach (string id in table!.Order)
+        {
+            var r = table.Rows[id];
+            if (r.GetValueOrDefault("type", "").Trim() != "engine_engine") continue;
+            if (!int.TryParse(r.GetValueOrDefault("year", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out int y) || y > year) continue;
+            var effects = PartParams.ParseStats(r.GetValueOrDefault("effect", ""));
+            if (effects.GetValueOrDefault("hp") < 10f) continue;
+            if (best is null || y >= best.Year) best = new CsvRowView(y, effects);
+        }
+        var ids = TechnologiesForYear(data, year).Concat(extra).Distinct(StringComparer.Ordinal).ToArray();
+        var (sums, maxima, barbette) = Sum(data, ids);
+        var (extraSums, _, _) = Sum(data, extra);
+        float weaponBonus = WeaponDamageBonusForYear(data, year) +
+            0.01f * (extraSums.GetValueOrDefault("shell_damage") + extraSums.GetValueOrDefault("gun_damage"));
+        var statPercents = sums.Where(p => p.Key.StartsWith("stat;", StringComparison.Ordinal))
+            .ToDictionary(p => p.Key[5..], p => p.Value, StringComparer.Ordinal);
+        var tech = new DesignTech
+        {
+            WeaponDamageBonus = MathF.Max(0f, weaponBonus), StatPercents = statPercents, Effects = sums,
+            Maxima = maxima, BarbetteEffects = barbette, BarbetteMinCaliber = MinNeededCaliber(data),
+        };
+        tech = tech with { EngineCost = tech.Reduce("engine_c"), ArmorCost = tech.Reduce("armor_c") };
+        if (best is null) return tech;
+        float Reduce(string name) => Math.Max(0f, 1f - 0.01f * best.Effects.GetValueOrDefault(name));
+        return tech with
+        {
+            HpPerTon = best.Effects["hp"], EngineWeight = Reduce("engine"), BoilerWeight = Reduce("boiler"),
+            FuelWeight = Reduce("fuel"),
+        };
+    }
+
+    /// <summary>
     /// The technology of a ship whose own list of technologies is known, as a campaign save stores it. The game sums
     /// each effect over the researched technologies, keeping a component technology only when the ship carries that component.
     /// </summary>

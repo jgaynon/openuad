@@ -541,7 +541,40 @@ public partial class MainShell
         _mapBlockades.Text = string.Join("\n", details);
         _mapBlockades.Visible = _sim.IsAtTurnBoundary && _mapBlockades.Text.Length > 0;
         _campaignChart.SetTerritories(Territories());
-        _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station), nationsWithShips);
+        _campaignChart.SetState(theatre, player.Id, _selectedPlace, preview ?? theatre.RemainingRoute(station), nationsWithShips,
+            OwnTaskForceMarkers(theatre));
+    }
+
+    /// <summary>Non-station task forces plotted as their own map tokens (main national fleets keep the existing station token).</summary>
+    private IReadOnlyList<CampaignChart.ImportedTaskForce> OwnTaskForceMarkers(FleetTheatre theatre)
+    {
+        var markers = new List<CampaignChart.ImportedTaskForce>();
+        foreach (var taskForce in _sim.TaskForces.Where(t => !t.IsMain))
+        {
+            if (string.IsNullOrEmpty(taskForce.LocationId) || theatre.Map.FindPlace(taskForce.LocationId) is not { } place) continue;
+            double lon = place.Longitude, lat = place.Latitude;
+            double? destLon = null, destLat = null;
+            if (taskForce.Route.Count > 0)
+            {
+                var next = theatre.Map.FindPlace(taskForce.Route[0]);
+                if (next is not null)
+                {
+                    var passage = theatre.Map.FindPassage(taskForce.LocationId, next.Id);
+                    int months = Math.Max(1, passage?.Months ?? 1);
+                    float fraction = 1f - Math.Clamp(taskForce.LegMonthsRemaining, 0, months) / (float)months;
+                    lon = place.Longitude + (next.Longitude - place.Longitude) * fraction;
+                    lat = place.Latitude + (next.Latitude - place.Latitude) * fraction;
+                }
+                if (theatre.Map.FindPlace(taskForce.Route[^1]) is { } destination)
+                {
+                    destLon = destination.Longitude; destLat = destination.Latitude;
+                }
+            }
+            markers.Add(new CampaignChart.ImportedTaskForce(taskForce.Id, taskForce.NationId, taskForce.Name, lon, lat,
+                taskForce.NationId == _sim.Nations.FirstOrDefault(n => n.IsHuman)?.Id, taskForce.ShipNames.Count,
+                destLon is not null ? lon : null, destLat is not null ? lat : null, destLon, destLat));
+        }
+        return markers;
     }
 
     /// <summary>Nation colours from the game's players table for map flags, with a fallback palette.</summary>

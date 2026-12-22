@@ -55,6 +55,12 @@ public sealed record PlacedPart(
     public float? BarbetteArmorInches { get; init; }
     /// <summary>For a barbette: a gun stands on it, so it carries barbette armour.</summary>
     public bool CarriesGun { get; init; }
+    /// <summary>Free placement nudge in metres from the mount's own position.</summary>
+    public float OffsetX { get; init; }
+    public float OffsetY { get; init; }
+    public float OffsetZ { get; init; }
+    /// <summary>Extra yaw in degrees around the mount's own rotation.</summary>
+    public float YawOffset { get; init; }
 }
 
 public sealed record ShipBlueprint(

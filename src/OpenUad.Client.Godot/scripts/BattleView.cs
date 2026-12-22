@@ -37,7 +37,7 @@ public sealed partial class BattleView : Control
     private Button _start = null!, _pause = null!, _resolve = null!, _leave = null!, _returnToFleet = null!, _saveBattle = null!;
     private CheckBox _fleetSkirmishToggle = null!;
     private OptionButton _playerNationPicker = null!, _enemyNationPicker = null!;
-    private SpinBox _playerYearBox = null!, _enemyYearBox = null!;
+    private SpinBox _playerYearBox = null!, _enemyYearBox = null!, _playerSpread = null!, _enemySpread = null!;
     private readonly Dictionary<string, SpinBox> _playerClassBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SpinBox> _enemyClassBoxes = new(StringComparer.OrdinalIgnoreCase);
     private RichTextLabel _status = null!, _log = null!;
@@ -140,8 +140,9 @@ public sealed partial class BattleView : Control
     public string? BattleMissionId { get; set; }
     /// <summary>True for a skirmish started from the battle tab: the result card closes back to the setup, not the fleet tab.</summary>
     public bool StandaloneEngagement { get; set; }
-    /// <summary>Campaign battles depend on the campaign's pending encounter and cannot be resumed standalone.</summary>
+    /// <summary>Campaign battles are saved with the campaign's pending encounter through this callback.</summary>
     public bool CanSaveBattle { get; set; } = true;
+    public Func<string?>? CampaignSaveCallback { get; set; }
 
     private void BuildUi()
     {
@@ -297,6 +298,15 @@ public sealed partial class BattleView : Control
             _enemyClassBoxes[cls] = spin;
             counts.AddChild(spin);
         }
+
+        var spreadRow = new HBoxContainer();
+        skirmish.AddChild(spreadRow);
+        spreadRow.AddChild(new Label { Text = "Your spread" });
+        _playerSpread = new SpinBox { MinValue = 0.5, MaxValue = 2, Step = 0.1, Value = 1, TooltipText = "Spacing multiplier between your divisions (1 = normal)." };
+        spreadRow.AddChild(_playerSpread);
+        spreadRow.AddChild(new Label { Text = "Enemy spread" });
+        _enemySpread = new SpinBox { MinValue = 0.5, MaxValue = 2, Step = 0.1, Value = 1, TooltipText = "Spacing multiplier between enemy divisions." };
+        spreadRow.AddChild(_enemySpread);
 
         var setup = new HBoxContainer();
         skirmish.AddChild(setup);
@@ -714,6 +724,16 @@ public sealed partial class BattleView : Control
             Log("Only an unfinished fleet battle can be saved mid-fight.");
             return;
         }
+        if (BattleKind == "campaign" && CampaignSaveCallback is not null)
+        {
+            if (CampaignSaveCallback() is { } campaignPath)
+            {
+                Log($"Campaign battle saved: {System.IO.Path.GetFileName(campaignPath)}.");
+                GD.Print($"[OpenUAD] Saved campaign battle to {campaignPath}");
+            }
+            else Log("Cannot save the campaign battle.");
+            return;
+        }
         var state = encounter.ExportSave();
         state.Kind = BattleKind;
         state.Title = string.IsNullOrWhiteSpace(BattleTitle) ? $"{_ships.Count}-ship battle" : BattleTitle;
@@ -771,6 +791,8 @@ public sealed partial class BattleView : Control
                 PlayerYear = (int)_playerYearBox.Value,
                 EnemyYear = (int)_enemyYearBox.Value,
                 DistanceMeters = (float)_range.Value,
+                PlayerSpread = (float)_playerSpread.Value,
+                EnemySpread = (float)_enemySpread.Value,
                 Seed = (ulong)Math.Max(1, _seed.Value),
             };
             foreach (var (cls, spin) in _playerClassBoxes) setup.PlayerShips[cls] = (int)spin.Value;
@@ -781,12 +803,14 @@ public sealed partial class BattleView : Control
                 return;
             }
             var engagement = BattleResolver.Start(_rules, fleets.Player, fleets.Enemy, setup.DistanceMeters, setup.Seed,
-                BattleResolver.DefaultMaxSeconds, Conditions());
+                BattleResolver.DefaultMaxSeconds, Conditions(), objectives: null,
+                firstSpacing: 400f * setup.PlayerSpread, secondSpacing: 400f * setup.EnemySpread);
             BattleKind = "skirmish";
             BattleTitle = $"{setup.PlayerNation} vs {setup.EnemyNation}";
             BattleMissionId = null;
             StandaloneEngagement = true;
             CanSaveBattle = true;
+            CampaignSaveCallback = null;
             StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>());
             Log($"Skirmish: {fleets.Player.Count} ships vs {fleets.Enemy.Count} ships at {setup.DistanceMeters:N0} m.");
         }
@@ -2110,6 +2134,7 @@ public sealed partial class BattleView : Control
             BattleObjectiveKind.SinkTonnage => $"sink {objective.Percent:0.#}% {target} tonnage",
             BattleObjectiveKind.Protect => $"protect {objective.Percent:0.#}% {target}",
             BattleObjectiveKind.Kill => $"kill {objective.Percent:0.#}% {target}",
+            BattleObjectiveKind.Close => "close with the enemy flagship",
             _ => $"sink {objective.Percent:0.#}% {target}",
         };
     }

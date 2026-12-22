@@ -565,6 +565,14 @@ public sealed partial class BattleSimulation
     public IReadOnlyList<BattleShip> Ships => _ships;
     public IReadOnlyList<ShellInFlight> Shells => _shells;
     public IReadOnlyList<TorpedoInWater> TorpedoesInWater => _torpedoes;
+    /// <summary>Whether <paramref name="side"/> has closed within <paramref name="thresholdMeters"/> of the enemy flagship.</summary>
+    public bool CloseObjectiveMet(int side, float thresholdMeters = 1500f)
+    {
+        var own = _ships.Where(s => !s.IsSunk && s.Spec.Side == side).OrderByDescending(s => s.Spec.IsFlagship).FirstOrDefault();
+        var enemy = _ships.Where(s => !s.IsSunk && s.Spec.Side != side).OrderByDescending(s => s.Spec.IsFlagship).FirstOrDefault();
+        return own is not null && enemy is not null && Distance(own, enemy) <= MathF.Max(1f, thresholdMeters);
+    }
+
     /// <summary>Steer every ship. When off, ships follow <c>OrderedHeading</c> and <c>OrderedSpeedKnots</c>.</summary>
     public bool AutoOrders { get; set; } = true;
     /// <summary>The winning side, -1 for a draw, or null while the battle goes on.</summary>
@@ -1335,7 +1343,8 @@ public sealed partial class BattleSimulation
             var mark = gun.FiringSpec.Gun.Mark(gun.Spec.Mark);
             float wanted = gun.Spec.RestBearing;
             bool bears = false;
-            if (target is not null && distance <= mark.RangeMeters)
+            float fireReach = ship.ShootMode == BattleShootMode.Aggressive ? mark.RangeMeters * 1.05f : mark.RangeMeters;
+            if (target is not null && distance <= fireReach)
             {
                 float bearing = Angles.Delta(Angles.Bearing(target.X - ship.X, target.Z - ship.Z) - ship.Heading);
                 if (MathF.Abs(Angles.Delta(bearing - gun.Spec.RestBearing)) <= gun.Spec.ArcHalfAngle)
@@ -1350,8 +1359,9 @@ public sealed partial class BattleSimulation
             float aimTolerance = ship.ShootMode == BattleShootMode.Aggressive ? 5f : 1.5f;
             if (ship.HoldFire || ship.ShootMode == BattleShootMode.Off || !bears || MathF.Abs(from - to) > aimTolerance ||
                 gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
-            // "Save" fire holds fire at long range (beyond three quarters of the gun's reach) to conserve ammunition.
-            if (ship.ShootMode == BattleShootMode.Save && !gun.Spec.IsCasemate && distance > mark.RangeMeters * 0.75f) continue;
+            // "Save" fire conserves ammunition: no long-range ranging salvos until the guns are locked on the target.
+            if (ship.ShootMode == BattleShootMode.Save && gun.AimProgress < 1f &&
+                distance > mark.RangeMeters * 0.5f) continue;
             if (!(gun.ReloadInterval > 0f && float.IsFinite(gun.ReloadInterval))) continue;
             if (gun.AimProgress < 1f && gun.FiringSpec.Gun.AimSalvoDelay > 0f)
             {

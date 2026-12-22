@@ -83,7 +83,8 @@ public static class AiShipDesigner
         string nationId,
         int year,
         string shipName,
-        BattleRandom random)
+        BattleRandom random,
+        DesignTech? techOverride = null)
     {
         string shipClass = hull.Params.ShipType;
         if (!catalog.ShipTypes.TryGetValue(shipClass, out var shipType)) return null;
@@ -105,7 +106,7 @@ public static class AiShipDesigner
         speed = Math.Clamp(speed, speedMin, speedMax);
 
         var armor = ClassArmorScheme(shipClass, shipType.ArmorMax, year);
-        var tech = DesignTech.ForYear(data, year);
+        var tech = techOverride ?? DesignTech.ForYear(data, year);
 
         // Estimate hull dimensions from displacement (length scales ~tonnage^(1/3)).
         float length = Math.Clamp(MathF.Pow(tonnage, 1f / 3f) * LengthFactor(shipClass), 40f, 300f);

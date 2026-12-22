@@ -299,6 +299,7 @@ public sealed partial class CampaignSimulation
     private void AdvanceTaskForces(Dictionary<string, NationState> nations)
     {
         EnsureTaskForces();
+        var previousLocations = TaskForces.ToDictionary(t => t.Id, t => t.LocationId, StringComparer.Ordinal);
         if (FleetTheatre is { } theatre)
         {
             foreach (var taskForce in TaskForces.Where(t => t.IsMain && nations.ContainsKey(t.NationId)).ToArray())
@@ -330,7 +331,44 @@ public sealed partial class CampaignSimulation
                 }
             }
         }
+        // Sweep and damage any minefield along the leg just completed, and remember the check so the end-of-turn
+        // mine pass does not hit the same force twice in one month.
+        foreach (var taskForce in TaskForces)
+        {
+            if (!previousLocations.TryGetValue(taskForce.Id, out string? previous) ||
+                string.Equals(previous, taskForce.LocationId, StringComparison.Ordinal)) continue;
+            if (Nation(taskForce.NationId) is not { } nation) continue;
+            ApplyMinefieldsToTaskForce(nation, taskForce, taskForce.LocationId);
+            taskForce.LastMineCheckedTurn = CurrentTurn;
+        }
         EnsureTaskForces();
+    }
+
+    /// <summary>
+    /// Finds hostile task forces (including detached ones) sharing a sea area even when the national fleet stations
+    /// are elsewhere, so detached forces fight their own meeting battles.
+    /// </summary>
+    private (FleetShip[] First, FleetShip[] Second)? FindTaskForceMeeting(NationState first, NationState second)
+    {
+        if (FleetTheatre is not { } theatre) return null;
+        EnsureTaskForces();
+        var firstAtSea = TaskForcesOf(first.Id).Where(t => !IsTaskForceInPort(t) &&
+            theatre.Map.FindPlace(t.LocationId)?.Kind == CampaignPlaceKind.SeaArea).ToArray();
+        var secondAtSea = TaskForcesOf(second.Id).Where(t => !IsTaskForceInPort(t) &&
+            theatre.Map.FindPlace(t.LocationId)?.Kind == CampaignPlaceKind.SeaArea).ToArray();
+        if (firstAtSea.Length == 0 || secondAtSea.Length == 0) return null;
+        foreach (string location in firstAtSea.Select(t => t.LocationId).Distinct(StringComparer.Ordinal))
+        {
+            if (theatre.Map.FindPlace(location) is not { Kind: CampaignPlaceKind.SeaArea }) continue;
+            var secondHere = secondAtSea.Where(t => t.LocationId == location).ToArray();
+            if (secondHere.Length == 0) continue;
+            var firstNames = firstAtSea.Where(t => t.LocationId == location).SelectMany(t => t.ShipNames).ToHashSet(StringComparer.Ordinal);
+            var secondNames = secondHere.SelectMany(t => t.ShipNames).ToHashSet(StringComparer.Ordinal);
+            var a = first.Fleet.Where(s => IsDeployable(s) && firstNames.Contains(s.Name)).ToArray();
+            var b = second.Fleet.Where(s => IsDeployable(s) && secondNames.Contains(s.Name)).ToArray();
+            if (a.Length > 0 && b.Length > 0) return (a, b);
+        }
+        return null;
     }
 
     /// <summary>Power of a task force's ships (a simple tonnage, gun and price estimate).</summary>

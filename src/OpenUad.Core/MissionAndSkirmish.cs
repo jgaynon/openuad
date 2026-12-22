@@ -26,7 +26,13 @@ public sealed record MissionSetup(
     bool NoRetreat,
     bool EnemyRunsAway,
     string? RequiredWeather,
-    string? RequiredDaytime);
+    string? RequiredDaytime)
+{
+    /// <summary>The mission choice's technology effects applied to the player's fleet designs.</summary>
+    public DesignTech? PlayerTech { get; init; }
+    /// <summary>Resolved technology ids for the selected mission choice branch.</summary>
+    public IReadOnlyList<string> ChoiceTechnologies { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>Builds scripted mission and skirmish fleets from the shipped game data.</summary>
 public static class MissionBuilder
@@ -69,8 +75,11 @@ public static class MissionBuilder
                     moneyBonus += money;
         }
         var random = new BattleRandom(seed == 0 ? 1 : seed);
+        string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
+        var choiceTechIds = ResolveChoiceTechnologies(data, selectedChoice);
+        var playerTech = DesignTech.ForYearWithTechnologies(data, playerYear, choiceTechIds);
         var player = BuildSide(data, catalog, mission.PlayerHullEntries, playerNation, playerYear, 0, "Player", mission.ShipLimit, random,
-            addDefault: true);
+            addDefault: true, techOverride: playerTech);
         var enemy = BuildSide(data, catalog, mission.EnemyHullEntries, enemyNation, enemyYear, 1, "Enemy", 0, random, addDefault: false);
         if (enemy.Count == 0) return null;
         // Apply the custom enemy armor and speed overrides.
@@ -96,7 +105,10 @@ public static class MissionBuilder
         float distance = mission.Distance > 0f ? mission.Distance : 4000f;
         return new MissionSetup(mission, player, enemy, distance, playerNation, enemyNation,
             objectives is null ? null : new BattleObjectiveSet(0, 0, objectives, Array.Empty<BattleObjective>()),
-            moneyBonus, enemyHolds, playerHolds, noRetreat, runsAway, weather, daytime);
+            moneyBonus, enemyHolds, playerHolds, noRetreat, runsAway, weather, daytime)
+        {
+            PlayerTech = playerTech, ChoiceTechnologies = choiceTechIds,
+        };
     }
 
     /// <summary>Maps a mission's victory text (sink/kill/protect/survive) to battle objectives.</summary>
@@ -106,15 +118,14 @@ public static class MissionBuilder
         string text = win.Replace("\r", "").Replace("\n", " ").Trim();
         if (text.Equals("survive", StringComparison.OrdinalIgnoreCase))
             return new[] { new BattleObjective(BattleObjectiveKind.Protect, 100f) };
-        if (text.StartsWith("close", StringComparison.OrdinalIgnoreCase))
-            return null;
-        // BattleObjectives.Parse accepts the same kill/protect/sink syntax the mission table uses.
+        // BattleObjectives.Parse accepts the same kill/protect/sink/close syntax the mission table uses.
         var parsed = BattleObjectives.Parse(text);
         return parsed.Count > 0 ? parsed : null;
     }
 
     private static List<FleetShip> BuildSide(LoadedGameData data, ShipCatalog catalog, IReadOnlyList<MissionHullEntry> entries,
-        string nation, int year, int side, string prefix, int shipLimit, BattleRandom random, bool addDefault)
+        string nation, int year, int side, string prefix, int shipLimit, BattleRandom random, bool addDefault,
+        DesignTech? techOverride = null)
     {
         var ships = new List<FleetShip>();
         foreach (var entry in entries)
@@ -126,7 +137,7 @@ public static class MissionBuilder
             for (int i = 0; i < count; i++)
             {
                 string name = $"{prefix} {hull.DisplayName}" + (count > 1 ? $" {i + 1}" : "");
-                if (AiShipDesigner.DesignShipOnHull(data, catalog, hull, nation, year, name, random) is not { } design) continue;
+                if (AiShipDesigner.DesignShipOnHull(data, catalog, hull, nation, year, name, random, techOverride) is not { } design) continue;
                 var spec = design.Ship.Spec with { Side = side, Name = name };
                 if (entry.SizeRatio > 0f && MathF.Abs(entry.SizeRatio - 1f) > 1e-4f)
                 {
@@ -152,6 +163,44 @@ public static class MissionBuilder
             }
         }
         return ships;
+    }
+
+    /// <summary>
+    /// Resolves a mission choice branch's <c>tech(type;level)</c> entries to technology row ids. The mission table's
+    /// gun branch names map onto the catalog's gun_sec/gun_main groups; level limits the numeric row suffix.
+    /// </summary>
+    public static IReadOnlyList<string> ResolveChoiceTechnologies(LoadedGameData data, string? choice)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(choice) || data.GetTable("technologies") is not { } table) return Array.Empty<string>();
+        foreach (Match match in CallRegex.Matches(choice))
+        {
+            if (!match.Groups[1].Value.Equals("tech", StringComparison.OrdinalIgnoreCase)) continue;
+            string[] args = match.Groups[2].Value.Split(';', StringSplitOptions.TrimEntries);
+            if (args.Length < 2) continue;
+            string rawType = args[0].ToLowerInvariant();
+            string type = rawType switch
+            {
+                "gun_small" or "gun_medium" => "gun_sec",
+                "gun_large" or "gun_verylarge" or "gun_xlarge" => "gun_main",
+                _ => rawType,
+            };
+            if (!int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int level) ||
+                !float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float levelF))
+                continue;
+            var rows = table.Order.Where(id => id != "default" && table.Rows.TryGetValue(id, out var r) &&
+                r.GetValueOrDefault("type", "").Trim().Equals(type, StringComparison.OrdinalIgnoreCase)).ToList();
+            var bySuffix = new List<string>();
+            foreach (string id in rows)
+            {
+                int split = id.LastIndexOf('_');
+                if (split > 0 && int.TryParse(id[(split + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n <= levelF)
+                    bySuffix.Add(id);
+            }
+            if (bySuffix.Count > 0) foreach (string id in bySuffix) result.Add(id);
+            else foreach (string id in rows.Take(Math.Clamp((int)levelF, 0, rows.Count))) result.Add(id);
+        }
+        return result.ToArray();
     }
 
     /// <summary>Resolves a mission hull token against the catalog, tolerating case and matching prefixes.</summary>

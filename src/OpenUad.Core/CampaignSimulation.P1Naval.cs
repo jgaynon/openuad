@@ -278,6 +278,7 @@ public sealed partial class CampaignSimulation
             foreach (var sub in nation.Submarines.ToArray())
             {
                 if (sub.Mothballed || sub.Condition <= 0f) continue;
+                if (SubmarineBattles.Any(b => b.Active && b.AttackerNationId == nation.Id && b.SubmarineName == sub.Name)) continue;
                 var spec = SubmarineClass(sub.ClassId);
                 if (spec is null) continue;
                 foreach (var enemy in Nations.Where(n => !n.IsDisabled && n.Id != nation.Id && EnemyOf(nation.Id, n.Id)).ToArray())
@@ -311,6 +312,15 @@ public sealed partial class CampaignSimulation
                     var random = new BattleRandom(AiPersonality.Mix($"subwar/{nation.Id}/{enemy.Id}/{sub.Name}/{CurrentTurn}", RandomSeed));
                     if (random.NextFloat() >= detectChance) continue;
                     float survival = Math.Clamp(spec.HullStrength / (spec.HullStrength + asw * 12f + 1f), 0.15f, 0.9f);
+                    var encounterRecord = new SubmarineBattleState
+                    {
+                        AttackerNationId = nation.Id, DefenderNationId = enemy.Id, SubmarineName = sub.Name,
+                        SubmarineClassId = sub.ClassId, LocationId = PrimaryLocation(enemy), Round = 1,
+                        StartedTurn = CurrentTurn, SubmarineHull = MathF.Max(10f, spec.HullStrength * 10f),
+                        EscortNames = enemy.Fleet.Where(IsDeployable).Take(4).Select(s => s.Name).ToList(),
+                        EscortHull = enemy.Fleet.Where(IsDeployable).Take(4).Sum(s => 12f + s.Spec.Tonnage / 4000f),
+                        Transports = 0,
+                    };
                     if (random.NextFloat() < survival)
                     {
                         int index = nation.Submarines.FindIndex(s => s.Name == sub.Name);
@@ -324,7 +334,13 @@ public sealed partial class CampaignSimulation
                             if (targetIndex >= 0)
                                 enemy.Fleet[targetIndex] = target with { Condition = MathF.Max(0f, target.Condition - damage) };
                             Report("Submarines", $"{sub.Name} was detected by {enemy.DisplayName} but escaped after damaging {target.Name}.");
+                            encounterRecord.EscortHull = MathF.Max(0f, encounterRecord.EscortHull - 10f);
+                            encounterRecord.Log.Add($"Detected by {enemy.DisplayName} escorts; escaped after damaging {target.Name}.");
                         }
+                        encounterRecord.Active = false;
+                        encounterRecord.Result = "Withdrawn";
+                        SubmarineBattles.Add(encounterRecord);
+                        if (SubmarineBattles.Count > 100) SubmarineBattles.RemoveAt(0);
                         break;
                     }
                     nation.Submarines.Remove(sub);
@@ -332,6 +348,11 @@ public sealed partial class CampaignSimulation
                     float lossVp = spec.Attack * 5f;
                     if (playerIsA) { relation.VictoryPointsA -= lossVp; relation.VictoryPointsB += lossVp; }
                     else { relation.VictoryPointsB -= lossVp; relation.VictoryPointsA += lossVp; }
+                    encounterRecord.Active = false;
+                    encounterRecord.Result = "Defeat";
+                    encounterRecord.Log.Add($"Detected and sunk by {enemy.DisplayName}'s escorts (+{lossVp:F0} enemy war score).");
+                    SubmarineBattles.Add(encounterRecord);
+                    if (SubmarineBattles.Count > 100) SubmarineBattles.RemoveAt(0);
                     Report("Submarines", $"{enemy.DisplayName}'s escorts sank {sub.Name} (+{lossVp:F0} war score).");
                     break;
                 }
@@ -367,47 +388,67 @@ public sealed partial class CampaignSimulation
                 AddMinefield(nation.Id, location, spec.Mines * Params.GetFloat("submarine_minefield_modifier", 8f) * 0.5f, cap, submarineLaid: true);
             }
         }
-        // Sweep and damage every force at a location with hostile fields.
+        // Sweep and damage every force at a location (or within a field's radius) with hostile fields.
         foreach (var nation in Nations)
         {
             if (nation.IsDisabled) continue;
             foreach (var taskForce in TaskForcesOf(nation.Id).ToArray())
             {
-                var fields = Minefields.Where(m => m.Active && m.LocationId == taskForce.LocationId && m.OwnerId != nation.Id &&
-                    m.Strength > 0f && EnemyOf(m.OwnerId, nation.Id)).ToArray();
-                if (fields.Length == 0) continue;
-                var ships = nation.Fleet.Where(s => IsShipActiveForMines(s) && taskForce.ShipNames.Contains(s.Name)).ToArray();
-                if (ships.Length == 0) continue;
-                float sweep = ships.Sum(MinesweepingValue);
-                if (sweep > 0f)
-                {
-                    float perField = sweep / fields.Length;
-                    foreach (var field in fields)
-                    {
-                        float before = field.Strength;
-                        field.Strength = MathF.Max(0f, field.Strength - perField);
-                        if (field.Strength <= 0f) field.Active = false;
-                        if (before != field.Strength)
-                            Report("Mines", $"{taskForce.Name} swept {before - field.Strength:F0} mines at {field.LocationId}.");
-                    }
-                }
-                float prevention = Math.Clamp(ships.Count(s => MinesweepingValue(s) > 0f) * Params.GetFloat("mine_sweep_prevention", 0.2f), 0f, 0.85f);
-                foreach (var field in fields.Where(f => f.Active && f.Strength > 0f))
-                {
-                    foreach (var ship in ships)
-                    {
-                        float chance = Math.Clamp(field.Strength * Params.GetFloat("minefield_hit_spenting", 0.02f) / 100f *
-                            (1f - prevention), 0f, 0.6f);
-                        if (chance <= 0f) continue;
-                        var random = new BattleRandom(AiPersonality.Mix($"mine/{field.Id}/{ship.Name}/{CurrentTurn}", RandomSeed));
-                        if (random.NextFloat() >= chance) continue;
-                        float damage = Math.Clamp(Params.GetFloat("minefield_dmg_factor_ships", 0.06f) * 2f, 0.01f, 0.5f);
-                        HitShipByMine(nation, ship, damage, field.LocationId);
-                    }
-                }
+                if (taskForce.LastMineCheckedTurn == CurrentTurn) continue;
+                ApplyMinefieldsToTaskForce(nation, taskForce, taskForce.LocationId);
+                taskForce.LastMineCheckedTurn = CurrentTurn;
             }
         }
         Minefields.RemoveAll(m => !m.Active || m.Strength <= 0.01f);
+    }
+
+    /// <summary>Fields that affect a location either exactly or within their radius on the campaign map.</summary>
+    private bool MinefieldAffectsLocation(MinefieldState field, string locationId)
+    {
+        if (field.LocationId == locationId) return true;
+        if (field.RadiusKm <= 0f || FleetTheatre is not { } theatre) return false;
+        var center = theatre.Map.FindPlace(field.LocationId);
+        var place = theatre.Map.FindPlace(locationId);
+        if (center is null || place is null) return false;
+        double dLat = (place.Latitude - center.Latitude) * 111.0;
+        double dLon = (place.Longitude - center.Longitude) * 111.0 * Math.Cos(center.Latitude * Math.PI / 180.0);
+        return Math.Sqrt(dLat * dLat + dLon * dLon) <= field.RadiusKm;
+    }
+
+    private void ApplyMinefieldsToTaskForce(NationState nation, TaskForceState taskForce, string locationId)
+    {
+        var fields = Minefields.Where(m => m.Active && m.OwnerId != nation.Id && m.Strength > 0f &&
+            EnemyOf(m.OwnerId, nation.Id) && MinefieldAffectsLocation(m, locationId)).ToArray();
+        if (fields.Length == 0) return;
+        var ships = nation.Fleet.Where(s => IsShipActiveForMines(s) && taskForce.ShipNames.Contains(s.Name)).ToArray();
+        if (ships.Length == 0) return;
+        float sweep = ships.Sum(MinesweepingValue);
+        if (sweep > 0f)
+        {
+            float perField = sweep / fields.Length;
+            foreach (var field in fields)
+            {
+                float before = field.Strength;
+                field.Strength = MathF.Max(0f, field.Strength - perField);
+                if (field.Strength <= 0f) field.Active = false;
+                if (before != field.Strength)
+                    Report("Mines", $"{taskForce.Name} swept {before - field.Strength:F0} mines at {locationId}.");
+            }
+        }
+        float prevention = Math.Clamp(ships.Count(s => MinesweepingValue(s) > 0f) * Params.GetFloat("mine_sweep_prevention", 0.2f), 0f, 0.85f);
+        foreach (var field in fields.Where(f => f.Active && f.Strength > 0f))
+        {
+            foreach (var ship in ships)
+            {
+                float chance = Math.Clamp(field.Strength * Params.GetFloat("minefield_hit_spenting", 0.02f) / 100f *
+                    (1f - prevention), 0f, 0.6f);
+                if (chance <= 0f) continue;
+                var random = new BattleRandom(AiPersonality.Mix($"mine/{field.Id}/{ship.Name}/{CurrentTurn}", RandomSeed));
+                if (random.NextFloat() >= chance) continue;
+                float damage = Math.Clamp(Params.GetFloat("minefield_dmg_factor_ships", 0.06f) * 2f, 0.01f, 0.5f);
+                HitShipByMine(nation, ship, damage, locationId);
+            }
+        }
     }
 
     private void AddMinefield(string ownerId, string locationId, float strength, float cap, bool submarineLaid)

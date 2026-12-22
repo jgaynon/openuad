@@ -114,7 +114,8 @@ public sealed class ShipOutfitter
         foreach (var placed in design.PlacedParts)
         {
             if (!_catalog.Parts.TryGetValue(placed.PartName, out var part)) continue;
-            if (existing.TryGetValue(placed.MountKey, out var same) && same.Part.Name == placed.PartName)
+            if (existing.TryGetValue(placed.MountKey, out var same) && same.Part.Name == placed.PartName &&
+                placed is { OffsetX: 0f, OffsetY: 0f, OffsetZ: 0f, YawOffset: 0f })
             {
                 fittings.Add(same);
                 continue;
@@ -142,10 +143,13 @@ public sealed class ShipOutfitter
             if (model is null) continue;
             System.Numerics.Matrix4x4 world;
             if (existing.TryGetValue(placed.MountKey, out var old))
-                world = old.World;
+            {
+                world = System.Numerics.Matrix4x4.CreateRotationY(placed.YawOffset * MathF.PI / 180f) * old.World;
+                world.Translation = old.World.Translation + new System.Numerics.Vector3(placed.OffsetX, placed.OffsetY, placed.OffsetZ);
+            }
             else if (_catalog.Mounts.TryGetValue(placed.MountKey, out var mount))
-                world = System.Numerics.Matrix4x4.CreateRotationY(mount.Rotation * MathF.PI / 180f) *
-                        System.Numerics.Matrix4x4.CreateTranslation(mount.PosX, mount.PosY, mount.PosZ);
+                world = System.Numerics.Matrix4x4.CreateRotationY((mount.Rotation + placed.YawOffset) * MathF.PI / 180f) *
+                        System.Numerics.Matrix4x4.CreateTranslation(mount.PosX + placed.OffsetX, mount.PosY + placed.OffsetY, mount.PosZ + placed.OffsetZ);
             else
                 continue;
             fittings.Add(new ShipFitting(role, part, model, placed.MountKey, world, gunGrade));

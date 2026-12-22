@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Godot;
 using OpenUad.Assets;
 using OpenUad.Core;
@@ -68,8 +69,10 @@ public partial class MainShell
                 return;
             }
             var conditions = MissionConditions(setup);
+            float missionSpread = mission.Spread > 0f ? Math.Clamp(mission.Spread / 500f, 0.5f, 2f) : 1f;
             var engagement = BattleResolver.Start(_battleRules, setup.PlayerFleet, setup.EnemyFleet,
-                setup.DistanceMeters, seed, BattleResolver.DefaultMaxSeconds, conditions, setup.Objectives);
+                setup.DistanceMeters, seed, BattleResolver.DefaultMaxSeconds, conditions, setup.Objectives,
+                400f * missionSpread, 400f * missionSpread);
             ConfigureMissionBattle(engagement, setup);
             HideMissionsScreen();
             _activeMission = mission;
@@ -78,6 +81,7 @@ public partial class MainShell
             _battle.BattleMissionId = mission.Id;
             _battle.StandaloneEngagement = false;
             _battle.CanSaveBattle = true;
+            _battle.CampaignSaveCallback = null;
             _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>());
             EnterBattleTab();
         }
@@ -132,9 +136,82 @@ public partial class MainShell
         RefreshChrome();
     }
 
+    /// <summary>Saves the in-progress campaign battle (pending encounter, turn and tactical state) into user://battle-saves/.</summary>
+    private string? SaveCampaignBattle()
+    {
+        if (!_sim.HasPendingFleetBattle) return null;
+        try
+        {
+            string dir = BattleSaveStore.DirectoryPath;
+            System.IO.Directory.CreateDirectory(dir);
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            string path = Path.Combine(dir, $"campaign-turn{_sim.CurrentTurn}-{stamp}{OpenUadCampaignSave.Extension}");
+            for (int n = 2; File.Exists(path); n++)
+                path = Path.Combine(dir, $"campaign-turn{_sim.CurrentTurn}-{stamp}-{n}{OpenUadCampaignSave.Extension}");
+            OpenUadCampaignSave.WriteBattle(path, _sim);
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            GD.PushWarning($"Cannot save campaign battle: {ex.Message}");
+            return null;
+        }
+    }
+
+    private void ResumeCampaignBattle(string path)
+    {
+        if (_battle is null || _battleRules is null || _gameData is null) return;
+        CampaignSimulation loaded;
+        Dictionary<BattleShipSpec, OutfittedShip> outfits;
+        try
+        {
+            loaded = OpenUadCampaignSave.Read(path, _sim.Params, _battleRules);
+            outfits = _demoCampaign ? new() : RestoreFleetOutfits(loaded);
+            if (!IsImportedVanillaCampaign(loaded))
+            {
+                ConfigureDefaultFleetTheatre(loaded);
+                ApplyTheatrePortCapacities(loaded);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException)
+        {
+            GD.PushWarning($"Cannot resume campaign battle '{path}': {ex.Message}");
+            return;
+        }
+        if (!loaded.HasPendingFleetBattle || loaded.PendingBattleEngagement is not { } engagement)
+        {
+            GD.PushWarning($"Campaign battle save '{path}' has no pending tactical battle.");
+            return;
+        }
+        _sim = loaded;
+        ConfigureBattleWeather(_sim);
+        _vanillaTrial = IsImportedVanillaCampaign(loaded);
+        _fleetOutfits.Clear();
+        foreach (var (spec, outfit) in outfits) _fleetOutfits.Add(spec, outfit);
+        _enemyNation = _vanillaTrial ? null : FindFleetRival(_sim);
+        _battleLog.Text = "";
+        _fleetResultPanel?.Hide();
+        _selectedProvince = null;
+        HideMissionsScreen();
+        _activeMission = null;
+        _battle.BattleKind = "campaign";
+        _battle.BattleTitle = "";
+        _battle.BattleMissionId = null;
+        _battle.StandaloneEngagement = false;
+        _battle.CanSaveBattle = true;
+        _battle.CampaignSaveCallback = SaveCampaignBattle;
+        _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>(outfits, ReferenceEqualityComparer.Instance));
+        EnterBattleTab();
+    }
+
     /// <summary>Resumes a saved middle-of-battle state from user://battle-saves/.</summary>
     private void ResumeBattle(string path)
     {
+        if (Path.GetExtension(path).Equals(OpenUadCampaignSave.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            ResumeCampaignBattle(path);
+            return;
+        }
         if (_battle is null || _battleRules is null) return;
         var state = BattleSaveStore.Load(path);
         if (state is null)
@@ -154,6 +231,7 @@ public partial class MainShell
             _battle.BattleMissionId = state.MissionId;
             _battle.StandaloneEngagement = state.Kind == "skirmish";
             _battle.CanSaveBattle = true;
+            _battle.CampaignSaveCallback = null;
             _battle.StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>());
             EnterBattleTab();
         }

@@ -19,7 +19,9 @@ public sealed record OpenUadRuleset(
     bool FleetPositionBlockades = false,
     // The original's historical AI option: computer nations take the personality the players table names; without
     // it, each takes a random one among those marked random.
-    bool HistoricalAi = true);
+    bool HistoricalAi = true,
+    // Share saved designs through a local design pool and add the pool to new campaigns when enabled.
+    bool SharedDesigns = false);
 
 public sealed class TechState
 {

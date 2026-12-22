@@ -43,6 +43,32 @@ public sealed record SubmarineState(
 /// <summary>An unfinished submarine in a nation's submarine construction queue.</summary>
 public sealed record SubmarineOrder(string ClassId, string Name, double PaidCost, int MonthsRemaining);
 
+/// <summary>One round-based tactical submarine action: the player chooses attack, evade or withdraw.</summary>
+public sealed class SubmarineBattleState
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string AttackerNationId { get; set; } = "";
+    public string DefenderNationId { get; set; } = "";
+    public string SubmarineName { get; set; } = "";
+    public string SubmarineClassId { get; set; } = "";
+    public List<string> EscortNames { get; set; } = new();
+    public string LocationId { get; set; } = "";
+    public int Round { get; set; }
+    public int StartedTurn { get; set; }
+    public float SubmarineHull { get; set; }
+    public float EscortHull { get; set; }
+    public int Transports { get; set; }
+    public int TransportsSunk { get; set; }
+    public float VictoryPointsGained { get; set; }
+    public float TransportDamage { get; set; }
+    public bool Active { get; set; } = true;
+    /// <summary>None, Active, Victory, Defeat or Withdrawn.</summary>
+    public string Result { get; set; } = "Active";
+    public List<string> Log { get; set; } = new();
+}
+
+public enum SubmarineBattleAction { Attack = 0, Evade = 1, Withdraw = 2 }
+
 /// <summary>A minefield laid either by ships or submarines at a map location.</summary>
 public sealed class MinefieldState
 {
@@ -125,6 +151,8 @@ public sealed class TaskForceState
     public int CreatedTurn { get; set; }
     /// <summary>True for the original single national fleet, whose movement also drives the old theatre station.</summary>
     public bool IsMain { get; set; }
+    /// <summary>The campaign turn this force's current location was last checked for mines.</summary>
+    public int LastMineCheckedTurn { get; set; } = -1;
 
     public bool IsAtSea => !string.IsNullOrEmpty(LocationId) && Route.Count == 0 && LocationId != HomePortId;
 }

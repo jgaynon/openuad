@@ -21,6 +21,9 @@ public partial class MainShell
     private OptionButton? _mountPicker, _partPicker;
     private Label? _partsStatus, _partsList;
     private Button? _addPartButton, _removePartButton;
+    private SpinBox? _partOffsetX, _partOffsetY, _partOffsetZ, _partYaw;
+    private Label? _poolStatus;
+    private bool _updatingPartTransform;
     private string? _selectedMountKey;
 
     private static readonly (string Key, string Label)[] ArmorZoneList =
@@ -157,6 +160,38 @@ public partial class MainShell
         _partsList = Ui.Label("", 11, UiTheme.TextSecondary);
         _partsList.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         box.AddChild(_partsList);
+        // Free placement: nudge and rotate the mounted part around its hull mount point.
+        var transformGrid = new GridContainer { Columns = 4 };
+        transformGrid.AddThemeConstantOverride("h_separation", 4);
+        transformGrid.AddThemeConstantOverride("v_separation", 2);
+        box.AddChild(transformGrid);
+        SpinBox OffsetBox(string title, float min, float max, float step)
+        {
+            transformGrid.AddChild(Ui.Label(title, 11, UiTheme.TextSecondary));
+            var spin = new SpinBox { MinValue = min, MaxValue = max, Step = step, Value = 0, CustomMinimumSize = new Vector2(66, 0),
+                TooltipText = $"{title} offset from the hull mount (metres or degrees)." };
+            spin.ValueChanged += _ => ApplyPartTransformFromControls();
+            transformGrid.AddChild(spin);
+            return spin;
+        }
+        _partOffsetX = OffsetBox("X", -12f, 12f, 0.25f);
+        _partOffsetY = OffsetBox("Y", -8f, 8f, 0.25f);
+        _partOffsetZ = OffsetBox("Z", -20f, 20f, 0.25f);
+        _partYaw = OffsetBox("Yaw", -180f, 180f, 5f);
+        var poolRow = new HBoxContainer();
+        poolRow.AddThemeConstantOverride("separation", 6);
+        box.AddChild(poolRow);
+        var shareButton = new Button { Text = "Share design", SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = "Add the current design to the local shared design pool (user://shared-designs.json)." };
+        shareButton.Pressed += ShareCurrentDesign;
+        poolRow.AddChild(shareButton);
+        var importButton = new Button { Text = "Import shared", SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            TooltipText = "Add every design from the local shared design pool to this campaign." };
+        importButton.Pressed += ImportSharedDesigns;
+        poolRow.AddChild(importButton);
+        _poolStatus = Ui.Label("", 11, UiTheme.TextSecondary);
+        _poolStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        box.AddChild(_poolStatus);
 
         // Connect the new sliders to the constructor's undo system.
         foreach (var slider in new[] { _beamSlider, _draughtSlider })
@@ -312,6 +347,7 @@ public partial class MainShell
         string? mount = _mountPicker.GetItemMetadata(_mountPicker.Selected).AsString();
         string? current = _customParts.TryGetValue(mount ?? "", out var placed) ? placed.PartName : null;
         _partsStatus.Text = current is not null ? $"Mounted on {mount}: {current}" : $"Empty mount: {mount}";
+        SyncPartTransformFields(mount is not null && _customParts.TryGetValue(mount, out var selectedPlaced) ? selectedPlaced : null);
         if (_partsList is not null)
         {
             var summary = _customParts.Count > 0
@@ -319,6 +355,84 @@ public partial class MainShell
                 : (_ship?.Fittings.GroupBy(f => f.Part.Name).Select(g => $"{g.Key} x{g.Count()}") ?? Enumerable.Empty<string>());
             _partsList.Text = "Parts: " + string.Join(", ", summary.Take(14)) + (summary.Count() > 14 ? " ..." : "");
         }
+    }
+
+    private void SyncPartTransformFields(PlacedPart? placed)
+    {
+        if (_partOffsetX is null || _partOffsetY is null || _partOffsetZ is null || _partYaw is null) return;
+        _updatingPartTransform = true;
+        try
+        {
+            _partOffsetX.SetValueNoSignal(placed?.OffsetX ?? 0f);
+            _partOffsetY.SetValueNoSignal(placed?.OffsetY ?? 0f);
+            _partOffsetZ.SetValueNoSignal(placed?.OffsetZ ?? 0f);
+            _partYaw.SetValueNoSignal(placed?.YawOffset ?? 0f);
+        }
+        finally { _updatingPartTransform = false; }
+    }
+
+    private void ApplyPartTransformFromControls()
+    {
+        if (_updatingPartTransform || _ship is null || _mountPicker is null || _mountPicker.ItemCount == 0 ||
+            _partOffsetX is null || _partOffsetY is null || _partOffsetZ is null || _partYaw is null) return;
+        string mount = _mountPicker.GetItemMetadata(_mountPicker.Selected).AsString();
+        EnsureCustomPartsSeeded();
+        if (!_customParts.TryGetValue(mount, out var placed)) return;
+        _customParts[mount] = placed with
+        {
+            OffsetX = (float)_partOffsetX.Value, OffsetY = (float)_partOffsetY.Value,
+            OffsetZ = (float)_partOffsetZ.Value, YawOffset = (float)_partYaw.Value,
+        };
+        Rebuild3DShipPreview();
+        RefreshDesignerStats();
+        UpdatePartsSummaryOnly();
+        CommitDesignerState();
+    }
+
+    private void UpdatePartsSummaryOnly()
+    {
+        if (_partsList is null || _ship is null) return;
+        var summary = _customParts.Count > 0
+            ? _customParts.Values.GroupBy(p => p.PartName).Select(g => $"{g.Key} x{g.Count()}")
+            : _ship.Fittings.GroupBy(f => f.Part.Name).Select(g => $"{g.Key} x{g.Count()}");
+        _partsList.Text = "Parts: " + string.Join(", ", summary.Take(14)) + (summary.Count() > 14 ? " ..." : "");
+    }
+
+    private static string SharedDesignPoolPath => ProjectSettings.GlobalizePath("user://shared-designs.json");
+
+    private void ShareCurrentDesign()
+    {
+        if (_ship is null)
+        {
+            if (_poolStatus is not null) _poolStatus.Text = "Select a hull first.";
+            return;
+        }
+        var blueprint = ConstructorBlueprint(_ship) with { Name = ConstructorBlueprint(_ship).Name + " (Custom)" };
+        if (DesignPoolStore.Share(SharedDesignPoolPath, blueprint, out string? error))
+        {
+            if (_poolStatus is not null) _poolStatus.Text = $"Shared {blueprint.Name} to the design pool.";
+        }
+        else if (_poolStatus is not null) _poolStatus.Text = $"Cannot share design: {error}";
+    }
+
+    private void ImportSharedDesigns()
+    {
+        var pool = DesignPoolStore.Load(SharedDesignPoolPath);
+        var player = _sim?.Nations.FirstOrDefault(n => n.IsHuman);
+        int added = 0;
+        foreach (var design in pool)
+        {
+            if (player is not null && _sim!.SavePlayerDesign(player, design)) added++;
+            else
+            {
+                _savedDesigns.RemoveAll(d => string.Equals(d.Name, design.Name, StringComparison.Ordinal));
+                _savedDesigns.Insert(0, design);
+                added++;
+            }
+        }
+        if (_savedDesigns.Count > 12) _savedDesigns.RemoveRange(12, _savedDesigns.Count - 12);
+        RefreshDesignList();
+        if (_poolStatus is not null) _poolStatus.Text = added == 0 ? "The shared design pool is empty." : $"Imported {added} shared design(s).";
     }
 
     private OutfittedShip ApplyCustomPartsToOutfit(OutfittedShip ship)
@@ -330,7 +444,8 @@ public partial class MainShell
     }
 
     private string ArmorStateString() => string.Join(";", ArmorZoneList.Select(z => $"{z.Key}={ArmorValue(_armorScheme, z.Key):F2}"));
-    private string PartsStateString() => string.Join(";", _customParts.Values.OrderBy(p => p.MountKey, StringComparer.Ordinal).Select(p => $"{p.MountKey}={p.PartName}"));
+    private string PartsStateString() => string.Join(";", _customParts.Values.OrderBy(p => p.MountKey, StringComparer.Ordinal)
+        .Select(p => $"{p.MountKey}={p.PartName}|{p.OffsetX:F2},{p.OffsetY:F2},{p.OffsetZ:F2},{p.YawOffset:F1}"));
     private string ComponentsStateString() => string.Join(",", _selectedComponents.OrderBy(c => c, StringComparer.Ordinal));
 
     private void RestoreArmorStateString(string raw)
@@ -354,7 +469,24 @@ public partial class MainShell
         {
             int eq = entry.IndexOf('=');
             if (eq <= 0) continue;
-            _customParts[entry[..eq]] = new PlacedPart(entry[..eq], entry[(eq + 1)..]);
+            string body = entry[(eq + 1)..];
+            string part = body;
+            float ox = 0, oy = 0, oz = 0, yaw = 0;
+            int bar = body.IndexOf('|');
+            if (bar >= 0)
+            {
+                part = body[..bar];
+                var numbers = body[(bar + 1)..].Split(',');
+                if (numbers.Length >= 4 &&
+                    float.TryParse(numbers[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ox) &&
+                    float.TryParse(numbers[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out oy) &&
+                    float.TryParse(numbers[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out oz) &&
+                    float.TryParse(numbers[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out yaw)) { }
+            }
+            _customParts[entry[..eq]] = new PlacedPart(entry[..eq], part)
+            {
+                OffsetX = ox, OffsetY = oy, OffsetZ = oz, YawOffset = yaw,
+            };
         }
         RefreshPartsStatus();
     }

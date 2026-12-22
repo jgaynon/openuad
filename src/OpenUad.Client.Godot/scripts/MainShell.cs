@@ -357,7 +357,7 @@ public partial class MainShell : Control
         {
             var gameData = VanillaAssetsDataLoader.LoadFromInstall(installRoot);
             var start = NewCampaignFromCli(gameData);
-            _sim = CampaignFactory.CreateFromData(gameData, start.Year, start.Nation, start.Difficulty, NewCampaignRuleset(start.HistoricalAi));
+            _sim = CampaignFactory.CreateFromData(gameData, start.Year, start.Nation, start.Difficulty, NewCampaignRuleset(start.HistoricalAi, start.SharedDesigns));
             _gameData = gameData;
             _shipStats = ShipStatTable.FromGameData(gameData);
             _shipCatalog = ShipCatalog.FromGameData(gameData);
@@ -830,7 +830,8 @@ public partial class MainShell : Control
             view.BattleTitle = "";
             view.BattleMissionId = null;
             view.StandaloneEngagement = false;
-            view.CanSaveBattle = false;
+            view.CanSaveBattle = true;
+            view.CampaignSaveCallback = SaveCampaignBattle;
             view.StartFleetBattle(encounter, outfits);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)

@@ -235,6 +235,7 @@ public sealed partial class CampaignSimulation
         }
 
         UpdateMinorAlliances(byId);
+        RunAiSubmarineConstruction();
         ProcessAiDiplomacy();
         RollEventsForTurn(interactive);
         ReplenishImportedFuelInPorts();
@@ -270,12 +271,18 @@ public sealed partial class CampaignSimulation
             if (!Ruleset.FleetPositionBlockades || FleetTheatre is null)
                 DiplomacyEngine.TickWarAndBlockades(rel, na, nb, Params);
             if (!rel.AtWar || BattleRules is not { } rules) continue;
-            if (FleetTheatre is { } theatre && !theatre.CanMeet(na.Id, nb.Id)) continue;
+            (FleetShip[] First, FleetShip[] Second)? taskForceMeeting = null;
+            if (FleetTheatre is { } theatre)
+            {
+                bool stationMeeting = theatre.CanMeet(na.Id, nb.Id);
+                if (!stationMeeting) taskForceMeeting = FindTaskForceMeeting(na, nb);
+                if (!stationMeeting && taskForceMeeting is null) continue;
+            }
 
             ulong seed = NextBattleSeed();
             if (ReferenceEquals(na, nb)) continue;
-            var a = ReadyShips(na);
-            var b = ReadyShips(nb);
+            var a = taskForceMeeting?.First ?? ReadyShips(na);
+            var b = taskForceMeeting?.Second ?? ReadyShips(nb);
             if (a.Length == 0 || b.Length == 0) continue;
             float range = BattleRangeMeters;
             CampaignBattleType? battleType = null;
