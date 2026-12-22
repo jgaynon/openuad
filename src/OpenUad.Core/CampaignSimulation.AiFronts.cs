@@ -16,6 +16,7 @@ public sealed record AiFrontPlan(
     int RoleIndex)
 {
     public bool IsHomePatrol { get; init; }
+    public bool IsSecondary { get; init; }
     public float DistanceMonths { get; init; }
     public float Deficit => MathF.Max(0f, NeededTonnage - AssignedTonnage);
 }
@@ -34,7 +35,8 @@ public sealed partial class CampaignSimulation
     private List<AiFrontPlan> BuildAiFrontPlans(NationState nation, AiPersonality personality, FleetTheatre theatre)
     {
         EnsureTaskForces();
-        var raw = new List<(string AreaId, string? EnemyId, bool Invasion, float InvasionTonnage, bool HomePatrol)>();
+        var raw = new List<(string AreaId, string? EnemyId, bool Invasion, float InvasionTonnage, bool HomePatrol,
+            float Scale, bool IsSecondary)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var conquest = ConquestEvents.FirstOrDefault(c => c.Active && c.AttackerId == nation.Id);
         if (conquest is not null)
@@ -43,34 +45,40 @@ public sealed partial class CampaignSimulation
             string? invasionArea = FindAiTargetSeaArea(nation, enemy, conquest.ProvinceId, theatre) ??
                 (enemy is not null ? FindAiTargetSeaArea(nation, enemy, null, theatre) : null);
             if (invasionArea is not null && seen.Add(invasionArea))
-                raw.Add((invasionArea, conquest.DefenderId, true, conquest.RequiredTonnage, false));
+                raw.Add((invasionArea, conquest.DefenderId, true, conquest.RequiredTonnage, false, 1f, false));
         }
         var warEnemies = Relations.Where(r => r.AtWar && (r.NationA == nation.Id || r.NationB == nation.Id))
             .Select(r => Nation(r.NationA == nation.Id ? r.NationB : r.NationA))
             .Where(n => n is not null && !n.IsDisabled)
             .OrderByDescending(n => n!.IsHuman).ThenBy(n => n!.Id, StringComparer.Ordinal)
             .Select(n => n!).ToList();
+        float secondaryFraction = Math.Clamp(Params.GetFloat("ai_secondary_front_tonnage_fraction", 0.4f), 0.05f, 1f);
         foreach (var enemy in warEnemies)
         {
-            string? area = FindAiTargetSeaArea(nation, enemy, null, theatre);
-            if (area is null) continue;
-            int existing = raw.FindIndex(r => string.Equals(r.AreaId, area, StringComparison.Ordinal));
-            if (existing >= 0)
+            var areas = AiEnemyTargetAreas(nation, enemy, null, theatre);
+            for (int areaIndex = 0; areaIndex < areas.Count; areaIndex++)
             {
-                if (raw[existing].EnemyId is null)
-                    raw[existing] = (raw[existing].AreaId, enemy.Id, raw[existing].Invasion, raw[existing].InvasionTonnage, raw[existing].HomePatrol);
-                continue;
+                string area = areas[areaIndex];
+                bool secondary = areaIndex > 0;
+                int existing = raw.FindIndex(r => string.Equals(r.AreaId, area, StringComparison.Ordinal));
+                if (existing >= 0)
+                {
+                    if (raw[existing].EnemyId is null)
+                        raw[existing] = (raw[existing].AreaId, enemy.Id, raw[existing].Invasion,
+                            raw[existing].InvasionTonnage, raw[existing].HomePatrol, raw[existing].Scale, raw[existing].IsSecondary);
+                    continue;
+                }
+                if (!seen.Add(area)) continue;
+                raw.Add((area, enemy.Id, false, 0f, false, secondary ? secondaryFraction : 1f, secondary));
             }
-            seen.Add(area);
-            raw.Add((area, enemy.Id, false, 0f, false));
         }
         string? homeArea = theatre.StationFor(nation.Id)?.PatrolAreaId;
         if (homeArea is not null && theatre.Map.FindPlace(homeArea)?.Kind == CampaignPlaceKind.SeaArea && seen.Add(homeArea))
-            raw.Add((homeArea, null, false, 0f, true));
+            raw.Add((homeArea, null, false, 0f, true, 1f, false));
         if (raw.Count == 0)
         {
             var fallback = theatre.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.SeaArea)?.Id;
-            if (fallback is not null) raw.Add((fallback, null, false, 0f, false));
+            if (fallback is not null) raw.Add((fallback, null, false, 0f, false, 1f, false));
         }
         float minimum = MathF.Max(0f, Params.GetFloat("ai_needed_tonnage_min", 10_000f));
         float ratio = MathF.Max(0.05f, Params.GetFloat("ai_needed_tonnage_ratio", 0.75f));
@@ -90,8 +98,11 @@ public sealed partial class CampaignSimulation
             }
             else
             {
-                float enemyTonnage = item.EnemyId is not null && Nation(item.EnemyId) is { } enemy ? NavalTonnage(enemy) : 0f;
-                needed = MathF.Max(minimum, enemyTonnage * ratio);
+                float enemyTonnage = item.EnemyId is not null && Nation(item.EnemyId) is { } enemy
+                    ? EnemyCoalitionTonnage(nation, enemy) : 0f;
+                needed = item.IsSecondary
+                    ? MathF.Max(minimum * 0.5f, enemyTonnage * ratio * item.Scale)
+                    : MathF.Max(minimum, enemyTonnage * ratio);
                 if (item.Invasion && item.InvasionTonnage > needed) needed = item.InvasionTonnage;
             }
             float assigned = forces.Where(t => TaskForceCoversArea(t, item.AreaId)).Sum(TaskForceTonnage);
@@ -103,6 +114,7 @@ public sealed partial class CampaignSimulation
             plans.Add(new AiFrontPlan(item.AreaId, name, item.EnemyId, item.Invasion, needed, assigned, role)
             {
                 IsHomePatrol = item.HomePatrol,
+                IsSecondary = item.IsSecondary,
                 DistanceMonths = distance,
             });
         }
@@ -112,6 +124,53 @@ public sealed partial class CampaignSimulation
     private float NavalTonnage(NationState nation) =>
         (float)nation.Fleet.Where(IsDeployable).Sum(s => (double)s.Spec.Tonnage) +
         nation.Submarines.Where(s => !s.Mothballed).Sum(s => SubmarineClass(s.ClassId)?.Displacement ?? 0f);
+
+    /// <summary>Enemy tonnage estimate including active allied major navies and allied minor squadrons.</summary>
+    private float EnemyCoalitionTonnage(NationState nation, NationState enemy)
+    {
+        float total = NavalTonnage(enemy);
+        var counted = new HashSet<string>(StringComparer.Ordinal) { nation.Id, enemy.Id };
+        foreach (var other in Nations)
+        {
+            if (other.IsDisabled || !other.IsMajorPower || !counted.Add(other.Id)) continue;
+            if (!AreAllied(enemy.Id, other.Id)) continue;
+            if (FindRelation(other.Id, enemy.Id) is { AtWar: true }) continue;
+            total += NavalTonnage(other);
+        }
+        float minorPower = MinorAllianceFleetPower(enemy.Id);
+        if (minorPower > 0f)
+            total += minorPower * Math.Max(0f, Params.GetFloat("ai_minor_tonnage_per_power", 12f));
+        return total;
+    }
+
+    /// <summary>Primary enemy sea area plus secondary reachable sea areas connected to enemy ports.</summary>
+    private List<string> AiEnemyTargetAreas(NationState nation, NationState enemy, string? targetProvince, FleetTheatre theatre)
+    {
+        var result = new List<string>();
+        string? primary = FindAiTargetSeaArea(nation, enemy, targetProvince, theatre);
+        if (primary is null) return result;
+        result.Add(primary);
+        int extras = Math.Max(0, Params.GetInt("ai_secondary_front_areas", 1));
+        if (extras <= 0) return result;
+        string? origin = theatre.StationFor(nation.Id)?.HomePortId ?? theatre.StationFor(nation.Id)?.LocationId;
+        var enemyPorts = theatre.Map.Places.Where(p => p.Kind == CampaignPlaceKind.Port &&
+            (p.OwnerId == enemy.Id || theatre.StationFor(enemy.Id)?.HomePortId == p.Id)).ToList();
+        var candidates = theatre.Map.Places.Where(p => p.Kind == CampaignPlaceKind.SeaArea)
+            .Where(a => !string.Equals(a.Id, primary, StringComparison.Ordinal))
+            .Where(a => enemyPorts.Any(port => FindRoute(theatre, port.Id, a.Id) is not null))
+            .Where(a => origin is null || FindRoute(theatre, origin, a.Id) is not null)
+            .OrderBy(a => enemyPorts.Min(port => FindRoute(theatre, port.Id, a.Id)?.Months ?? float.MaxValue))
+            .ThenBy(a => a.Id, StringComparer.Ordinal)
+            .Select(a => a.Id)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (string area in candidates)
+        {
+            result.Add(area);
+            if (--extras <= 0) break;
+        }
+        return result;
+    }
 
     private static bool TaskForceCoversArea(TaskForceState force, string areaId) =>
         string.Equals(force.PatrolAreaId, areaId, StringComparison.Ordinal) ||

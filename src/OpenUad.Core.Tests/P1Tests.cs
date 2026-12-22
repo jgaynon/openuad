@@ -56,6 +56,7 @@ internal static class P1Tests
         yield return ("Minor non-aggression and trade treaty tiers block war, add trade income and persist in saves", MinorNonAggressionAndTradeTreaties);
         yield return ("AI design library refreshes plans by year and retires oldest plans as obsolete", AiDesignLibraryRefreshAndObsoleteManagement);
         yield return ("Minor surface battles record tactical state, losses, logs and persist through saves", MinorTacticalBattleRecordsAndPersistence);
+        yield return ("AI needed tonnage includes allied coalition forces and secondary sea-zone fronts", AiCoalitionAndSecondaryFrontPlanning);
     }
 
     private static void Assert(bool cond, string msg)
@@ -772,6 +773,87 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void AiCoalitionAndSecondaryFrontPlanning()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var personality = AiPersonality.FromGameData(data)["german_ai"];
+        var p = Params(("ai_needed_tonnage_min", "5000"), ("ai_needed_tonnage_ratio", "0.5"),
+            ("ai_max_detached_squadrons", "3"), ("ai_max_ships_per_detachment", "6"),
+            ("ai_home_reserve_tonnage_fraction", "0.1"), ("minor_diplomacy_event_chance", "0"),
+            ("minor_pact_chance", "0"), ("minor_non_aggression_chance", "0"),
+            ("minor_trade_agreement_chance", "0"), ("ai_secondary_front_areas", "1"),
+            ("ai_secondary_front_tonnage_fraction", "0.4"), ("ai_minor_tonnage_per_power", "12"));
+        var sim = Sim(p);
+        var human = sim.Nations[0];
+        var ai = sim.Nations[1];
+        ai.Personality = personality;
+        var other = new NationState("c", "Nation C", false, 100_000_000, 1_200_000)
+        {
+            IsMajorPower = true, Personality = personality,
+        };
+        var ally = new NationState("d", "Nation D", false, 100_000_000, 1_200_000)
+        {
+            IsMajorPower = true, Personality = personality,
+        };
+        sim.Nations.Add(other);
+        sim.Nations.Add(ally);
+        sim.Relations.Add(new DiplomaticRelation("b", "c") { AtWar = true, Tension = -100f });
+        sim.Relations.Add(new DiplomaticRelation("c", "d") { IsAlliance = true, Tension = 60f });
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        for (int i = 0; i < 6; i++) ai.Fleet.Add(Ship($"AI {i + 1}", 10_000f));
+        for (int i = 0; i < 2; i++) human.Fleet.Add(Ship($"Human {i + 1}", 10_000f));
+        for (int i = 0; i < 2; i++) other.Fleet.Add(Ship($"Other {i + 1}", 4_000f));
+        for (int i = 0; i < 2; i++) ally.Fleet.Add(Ship($"Ally {i + 1}", 20_000f));
+        var places = new List<CampaignPlace>();
+        var stations = new List<FleetStation>();
+        int index = 0;
+        foreach (var nation in sim.Nations)
+        {
+            string home = $"home-{nation.Id}";
+            string patrol = nation.Id switch { "a" => "seaA", "c" => "seaC", "d" => "seaD", _ => "seaB" };
+            places.Add(new CampaignPlace(home, $"{nation.DisplayName} port", CampaignPlaceKind.Port, index++ * 4, 50, nation.Id));
+            stations.Add(new FleetStation(nation.Id, $"{nation.DisplayName} port")
+            {
+                HomePortId = home, PatrolAreaId = patrol, LocationId = home,
+            });
+        }
+        places.Add(new CampaignPlace("seaA", "Sea A", CampaignPlaceKind.SeaArea, 20, 55));
+        places.Add(new CampaignPlace("seaB", "Sea B", CampaignPlaceKind.SeaArea, 30, 58));
+        places.Add(new CampaignPlace("seaC", "Sea C", CampaignPlaceKind.SeaArea, 40, 61));
+        places.Add(new CampaignPlace("seaD", "Sea D", CampaignPlaceKind.SeaArea, 50, 64));
+        var passages = new[]
+        {
+            new SeaPassage("home-a", "seaA", 1), new SeaPassage("home-b", "seaB", 1),
+            new SeaPassage("home-b", "seaA", 1), new SeaPassage("home-b", "seaC", 1),
+            new SeaPassage("home-b", "seaD", 2), new SeaPassage("home-c", "seaC", 1),
+            new SeaPassage("home-c", "seaD", 1), new SeaPassage("home-d", "seaD", 1),
+        };
+        sim.ConfigureFleetTheatre(new CampaignMap(places, passages), stations);
+        sim.NextTurn();
+        var plans = sim.AiFrontPlans(ai);
+        var planA = plans.FirstOrDefault(plan => plan.AreaId == "seaA");
+        var planC = plans.FirstOrDefault(plan => plan.AreaId == "seaC");
+        var planD = plans.FirstOrDefault(plan => plan.AreaId == "seaD");
+        Assert(planA is not null && planC is not null && planD is not null,
+            "AI plans primary fronts for each enemy plus a secondary sea-zone front");
+        Assert(!planA!.IsSecondary && !planC!.IsSecondary && planD!.IsSecondary && planD.EnemyId == "c",
+            "secondary front is marked and tied to the enemy whose port reaches it");
+        Assert(MathF.Abs(planA.NeededTonnage - 10_000f) < 1f &&
+            MathF.Abs(planC.NeededTonnage - 24_000f) < 1f,
+            $"needed tonnage includes an enemy's allied major fleet (A={planA.NeededTonnage}, C={planC.NeededTonnage})");
+        Assert(MathF.Abs(planD.NeededTonnage - 9_600f) < 1f,
+            $"secondary front receives a scaled coalition requirement, got {planD.NeededTonnage}");
+        sim.MinorNations.Add(new MinorNation("m", "Minorland", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 1000,
+        });
+        sim.MinorAlliances.Add(new MinorAllianceState("c", "m", sim.CurrentTurn, 0d));
+        var reinforced = sim.AiFrontPlans(ai).First(plan => plan.AreaId == "seaC");
+        Assert(MathF.Abs(reinforced.NeededTonnage - 30_000f) < 1f,
+            $"needed tonnage adds allied minor squadron power as tonnage, got {reinforced.NeededTonnage}");
     }
 
     private static void MinorTacticalBattleRecordsAndPersistence()

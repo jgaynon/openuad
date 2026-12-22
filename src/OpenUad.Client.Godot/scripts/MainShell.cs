@@ -1821,7 +1821,9 @@ public partial class MainShell : Control
                         plan.EnemyId is null ? "-" : NationName(plan.EnemyId),
                         $"{plan.NeededTonnage:N0}", $"{plan.AssignedTonnage:N0}",
                         CampaignSimulation.RoleName(plan.RoleIndex),
-                        plan.IsHomePatrol ? "Home patrol" : $"{plan.DistanceMonths:0.0} mo route");
+                        plan.IsHomePatrol ? "Home patrol"
+                            : plan.IsSecondary ? $"Secondary - {plan.DistanceMonths:0.0} mo route"
+                            : $"{plan.DistanceMonths:0.0} mo route");
                 list.AddChild(fronts);
             }
         }
