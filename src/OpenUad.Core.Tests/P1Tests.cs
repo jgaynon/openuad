@@ -1036,20 +1036,28 @@ internal static class P1Tests
         var plans = sim.AiFrontPlans(ai);
         var planA = plans.FirstOrDefault(plan => plan.AreaId == "seaA");
         var planC = plans.FirstOrDefault(plan => plan.AreaId == "seaC");
-        Assert(plans.Count == 2 && planA is not null && planC is not null,
-            "AI builds a separate needed-tonnage plan for each enemy front");
+        var planHome = plans.FirstOrDefault(plan => plan.AreaId == "seaB");
+        Assert(plans.Count == 3 && planA is not null && planC is not null && planHome is not null,
+            "AI builds a separate needed-tonnage plan for each enemy front plus a home patrol");
+        Assert(planHome!.IsHomePatrol && MathF.Abs(planHome.NeededTonnage - 6_000f) < 1f &&
+            planHome.DistanceMonths == 0f, "home patrol front scales with own fleet and needs no travel");
+        Assert(planA!.DistanceMonths > 0f && planC!.DistanceMonths > 0f,
+            "enemy fronts carry sea-route travel time from the home station");
+        Assert(planA.EnemyId == human.Id && planC.EnemyId == other.Id && planHome.EnemyId is null,
+            "home patrol front has no enemy while war fronts name their enemy");
         Assert(MathF.Abs(planA!.NeededTonnage - 10_000f) < 1f && MathF.Abs(planC!.NeededTonnage - 5_000f) < 1f,
             $"needed tonnage scales with enemy fleet tonnage: {planA.NeededTonnage} / {planC.NeededTonnage}");
         Assert(planA.NeededTonnage > planC.NeededTonnage, "stronger enemy front requires more tonnage");
         Assert(planA.RoleIndex is 1 or 3 or 4 && planC.RoleIndex is 1 or 3 or 4, "front plan carries a war role");
         var detachments = sim.TaskForces.Where(t => t.NationId == ai.Id && !t.IsMain).ToList();
-        Assert(detachments.Count == 2, "AI forms one detached squadron per needed front");
+        Assert(detachments.Count == 3, "AI forms one detached squadron per planned front including home patrol");
         Assert(detachments.All(d => d.ShipNames.Count == 1),
             "detached squadron size follows needed tonnage instead of a fixed count");
-        Assert(detachments.Select(d => d.PatrolAreaId).Distinct(StringComparer.Ordinal).Count() == 2,
+        Assert(detachments.Select(d => d.PatrolAreaId).Distinct(StringComparer.Ordinal).Count() == 3,
             "detached squadrons deploy to separate fronts");
         var main = sim.TaskForces.First(t => t.NationId == ai.Id && t.IsMain);
         Assert(main.ShipNames.Count >= 2 && main.ShipNames.Count < 6, "main fleet keeps a home reserve");
+        Assert(main.PatrolAreaId == "seaA", "main fleet deploys to the top war front rather than the home patrol");
         var assigned = sim.AiFrontPlans(ai);
         Assert(assigned.All(plan => plan.AssignedTonnage > 0f),
             "front plans report tonnage assigned by main and detached forces");
@@ -1057,6 +1065,11 @@ internal static class P1Tests
         var reinforced = sim.AiFrontPlans(ai).First(plan => plan.AreaId == "seaA");
         Assert(MathF.Abs(reinforced.NeededTonnage - 15_000f) < 1f,
             "needed tonnage adapts when the enemy fleet grows");
+        sim.NextTurn();
+        var seaADetachment = sim.TaskForces.First(t => t.NationId == ai.Id && !t.IsMain && t.PatrolAreaId == "seaA");
+        Assert(seaADetachment.ShipNames.Count == 2 && seaADetachment.ShipNames.Sum(
+                name => ai.Fleet.First(ship => ship.Name == name).Spec.Tonnage) >= 15_000f,
+            "AI rebalances ships into an under-tonnage front detachment from its main reserve");
     }
 
     private static void MinorProvincesDiplomacyAndTaskForceCombat()

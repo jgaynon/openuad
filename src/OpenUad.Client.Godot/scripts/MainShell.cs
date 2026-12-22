@@ -1789,12 +1789,13 @@ public partial class MainShell : Control
             if (aiFronts.Count > 0)
             {
                 list.AddChild(Ui.SectionHeader(Loc.T("overview.aiFronts", "AI sea-control fronts")));
-                var fronts = new SimpleTable("Nation", "Area", "Enemy", "Needed t", "Assigned t", "Role");
+                var fronts = new SimpleTable("Nation", "Area", "Enemy", "Needed t", "Assigned t", "Role", "Deployment");
                 foreach (var (n, plan) in aiFronts)
                     fronts.AddRow(n.DisplayName, plan.AreaName,
                         plan.EnemyId is null ? "-" : NationName(plan.EnemyId),
                         $"{plan.NeededTonnage:N0}", $"{plan.AssignedTonnage:N0}",
-                        CampaignSimulation.RoleName(plan.RoleIndex));
+                        CampaignSimulation.RoleName(plan.RoleIndex),
+                        plan.IsHomePatrol ? "Home patrol" : $"{plan.DistanceMonths:0.0} mo route");
                 list.AddChild(fronts);
             }
         }

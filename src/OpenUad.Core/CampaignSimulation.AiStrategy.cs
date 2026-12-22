@@ -350,6 +350,14 @@ public sealed partial class CampaignSimulation
             TaskForces.Add(detached);
             detachments.Add(detached);
         }
+        if (atWar && plans.Count > 0 && detachments.Count > 0)
+        {
+            var detachmentPlans = new List<AiFrontPlan>();
+            for (int i = 0; i < detachments.Count; i++)
+                detachmentPlans.Add(plans[Math.Min(i, plans.Count - 1)]);
+            RebalanceAiDetachments(nation, main, detachments, detachmentPlans, plans,
+                maxShipsPerDetachment, reserveFraction);
+        }
         if (main.IsMain)
         {
             if (!atWar || plans.Count == 0)
@@ -361,9 +369,11 @@ public sealed partial class CampaignSimulation
             {
                 float DeficitOf(AiFrontPlan plan) => MathF.Max(0f, plan.NeededTonnage -
                     detachments.Where(t => TaskForceCoversArea(t, plan.AreaId)).Sum(TaskForceTonnage));
-                var mainPlan = plans.Where(p => p.IsInvasion).OrderByDescending(DeficitOf)
+                var candidatePlans = plans.Where(p => !p.IsHomePatrol).ToList();
+                if (candidatePlans.Count == 0) candidatePlans = plans;
+                var mainPlan = candidatePlans.Where(p => p.IsInvasion).OrderByDescending(DeficitOf)
                     .ThenBy(p => p.AreaId, StringComparer.Ordinal).FirstOrDefault()
-                    ?? plans.OrderByDescending(DeficitOf).ThenBy(p => p.AreaId, StringComparer.Ordinal).First();
+                    ?? candidatePlans.OrderByDescending(DeficitOf).ThenBy(p => p.AreaId, StringComparer.Ordinal).First();
                 string mainTarget = mainPlan.AreaId;
                 main.RoleIndex = mainPlan.RoleIndex;
                 main.PatrolAreaId = mainTarget;
