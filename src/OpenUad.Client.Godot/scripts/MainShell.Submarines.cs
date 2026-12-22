@@ -228,6 +228,9 @@ public partial class MainShell
                 opsBox.AddChild(Ui.Label(activeBattle.MissionText, 11, UiTheme.TextSecondary));
             opsBox.AddChild(new SubmarineActionPlot(activeBattle, _sim.SubmarineClass(activeBattle.SubmarineClassId),
                 human.DisplayName, enemyName) { SizeFlagsHorizontal = SizeFlags.ExpandFill });
+            opsBox.AddChild(Ui.Label($"Tactical posture: {SubmarinePlotGeometry.TacticalPosture(activeBattle)} - " +
+                $"depth {SubmarinePlotGeometry.DepthMeters(activeBattle):F0} m - war score {activeBattle.VictoryPointsGained:F1} - " +
+                $"transport damage {activeBattle.TransportDamage:P0}", 12, UiTheme.Accent));
             opsBox.AddChild(Ui.Label($"Boat hull {activeBattle.SubmarineHull:F0} - escort hull {activeBattle.EscortHull:F0} - " +
                 $"transports left {activeBattle.Transports} (sunk {activeBattle.TransportsSunk}) - " +
                 $"torpedo hits {activeBattle.TorpedoHits} / escort hits {activeBattle.EscortHits} - " +

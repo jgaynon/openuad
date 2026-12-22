@@ -213,6 +213,35 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void SubmarinePlotGeometryModelsDepthContactsAndPosture()
+    {
+        var attack = new SubmarineBattleState
+        {
+            Round = 2, LastAction = "Attack", Active = true, Transports = 7, TransportsSunk = 2,
+            EscortNames = { "E1", "E2" },
+        };
+        var evade = new SubmarineBattleState { Round = 2, LastAction = "Evade", Active = true, Transports = 7 };
+        Check.That(SubmarinePlotGeometry.DepthFraction(evade) > SubmarinePlotGeometry.DepthFraction(attack),
+            "evading drives the boat deeper than an attack run");
+        Check.That(SubmarinePlotGeometry.DepthMeters(evade) > SubmarinePlotGeometry.DepthMeters(attack) &&
+            SubmarinePlotGeometry.DepthMeters(attack) > 0f, "depth meter conversion tracks depth fraction");
+        var t0 = SubmarinePlotGeometry.TransportPoint(0, 100f, 1);
+        var t1 = SubmarinePlotGeometry.TransportPoint(1, 100f, 1);
+        Check.That(t1.X > t0.X && SubmarinePlotGeometry.VisibleTransports(attack, 12) == 7 &&
+            SubmarinePlotGeometry.VisibleTransports(attack, 4) == 4, "convoy transport slots and visibility cap are deterministic");
+        var e0 = SubmarinePlotGeometry.EscortPoint(0, 2, 800f, 100f, 1);
+        var e1 = SubmarinePlotGeometry.EscortPoint(1, 2, 800f, 100f, 1);
+        Check.That(e1.X > e0.X && e0.X >= 800f * 0.56f - 5f, "escort slots spread along the surface line");
+        Check.That(SubmarinePlotGeometry.TacticalPosture(attack) == "Torpedo attack run" &&
+            SubmarinePlotGeometry.TacticalPosture(evade) == "Evading depth charges" &&
+            SubmarinePlotGeometry.TacticalPosture(new SubmarineBattleState { Active = false, Result = "Victory" }) == "Victory" &&
+            SubmarinePlotGeometry.TacticalPosture(null) == "No action",
+            "tactical posture labels cover active, evading, resolved and empty states");
+        Check.That(Math.Abs(SubmarinePlotGeometry.BarFraction(25f, 100f) - 0.25f) < 0.001f &&
+            SubmarinePlotGeometry.BarFraction(25f, 0f) == 0f, "hull bar fractions clamp safely");
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");
