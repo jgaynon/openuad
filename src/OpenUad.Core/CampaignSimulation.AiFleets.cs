@@ -125,7 +125,7 @@ public sealed partial class CampaignSimulation
             if (shipClass is null) break;
 
             string name = NextAiShipName(nation, shipClass);
-            var designed = AiShipDesigner.DesignShip(data, catalog, nation.Id, shipClass, year, name, random);
+            var designed = BuildAiShipForClass(nation, data, catalog, shipClass, year, name, random);
             if (designed is not { } result) break;
 
             var (ship, cost) = result;

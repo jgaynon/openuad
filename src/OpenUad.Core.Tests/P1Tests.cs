@@ -37,6 +37,7 @@ internal static class P1Tests
         yield return ("Medium/minor nations grow, research, build fleets, aid allies and dissolve when landless", MinorNationProgression);
         yield return ("Local saved designs persist, obsolete designs block orders and save round-trips", DesignPersistenceAndObsolete);
         yield return ("AI admiral names, personality fleet strategy and legacy save conversion work and persist", AiAdmiralsStrategyAndSaveMigration);
+        yield return ("AI task forces deploy on the map and AI design libraries record/save plans", AiTaskForceDeploymentAndDesignLibrary);
     }
 
     private static void Assert(bool cond, string msg)
@@ -750,6 +751,55 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void AiTaskForceDeploymentAndDesignLibrary()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var sim = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 321);
+        sim.BattleRules = new BattleRules(data.Params, PenetrationTable.FromGameData(data));
+        sim.BattleTypes = Array.Empty<CampaignBattleType>();
+        sim.AssignPersonalities(data);
+        sim.GenerateStartingFleets(data, catalog, skipHuman: true, maxShipsPerNation: 6);
+        sim.ConfigureAiShipbuilding(data, catalog, maxShipsPerNation: 8, maxConcurrentBuilds: 2);
+        var places = new List<CampaignPlace>();
+        var stations = new List<FleetStation>();
+        int index = 0;
+        foreach (var nation in sim.Nations)
+        {
+            string home = $"home-{nation.Id}";
+            places.Add(new CampaignPlace(home, $"{nation.DisplayName} port", CampaignPlaceKind.Port, index++ * 4, 50, nation.Id));
+            stations.Add(new FleetStation(nation.Id, $"{nation.DisplayName} port")
+            {
+                HomePortId = home, PatrolAreaId = "sea1", LocationId = home,
+            });
+        }
+        places.Add(new CampaignPlace("sea1", "Sea one", CampaignPlaceKind.SeaArea, 20, 55));
+        places.Add(new CampaignPlace("sea2", "Sea two", CampaignPlaceKind.SeaArea, 30, 60));
+        var passages = sim.Nations.Select(n => new SeaPassage($"home-{n.Id}", "sea1", 1))
+            .Append(new SeaPassage("sea1", "sea2", 1)).ToArray();
+        sim.ConfigureFleetTheatre(new CampaignMap(places, passages), stations);
+        var war = sim.Relations.FirstOrDefault(r =>
+            (r.NationA == "britain" && r.NationB == "germany") || (r.NationA == "germany" && r.NationB == "britain"));
+        if (war is not null) { war.AtWar = true; war.Tension = -100f; }
+        var germany = sim.Nations.First(n => n.Id == "germany");
+        Assert(germany.Designs.Count > 0, "AI orders record reusable design plans");
+        sim.NextTurn();
+        sim.NextTurn();
+        Assert(sim.TaskForces.Any(t => t.NationId == "germany" && !t.IsMain && t.ShipNames.Count > 0),
+            "AI forms a detached squadron on the map");
+        var detached = sim.TaskForces.First(t => t.NationId == "germany" && !t.IsMain && t.ShipNames.Count > 0);
+        Assert(detached.Route.Count > 0 || detached.InTransit || detached.IsAtSea || detached.LocationId == "sea1" || detached.LocationId == "sea2",
+            "AI detached squadron receives a map deployment order");
+        Assert(germany.Designs.All(d => d.HullPartName.Length > 0 && d.Name.Length > 0), "AI design library entries are complete");
+        string folder = Directory.CreateTempSubdirectory("openuad-ai-tf-").FullName;
+        string path = Path.Combine(folder, "ai-tf.openuad");
+        OpenUadCampaignSave.Write(path, sim);
+        var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+        Assert(loaded.TaskForces.Any(t => t.NationId == "germany" && !t.IsMain && t.ShipNames.Count > 0) &&
+            loaded.Nations.First(n => n.Id == "germany").Designs.Count > 0,
+            "AI task forces and design library persist through save/load");
     }
 
     private static void AiAdmiralsStrategyAndSaveMigration()

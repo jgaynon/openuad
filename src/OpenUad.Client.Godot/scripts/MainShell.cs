@@ -1458,12 +1458,11 @@ public partial class MainShell : Control
         int current = _tabs.GetCurrentTab();
         if (current < 0 || _tabs.GetChild(current).Name != "3D Ship Constructor") return;
         if (!(key.CtrlPressed || key.MetaPressed)) return;
-        string action = GameSettings.Current.ActionFor(key.Keycode);
         bool handled = true;
-        if (action == "ConstructorUndo" && key.ShiftPressed) RedoDesignerChange();
-        else if (action == "ConstructorUndo") UndoDesignerChange();
-        else if (action == "ConstructorRedo") RedoDesignerChange();
-        else if (action == "ConstructorSave") SaveCurrentDesign();
+        if (key.Keycode == GameSettings.Current.KeyFor("ConstructorUndo") && key.ShiftPressed) RedoDesignerChange();
+        else if (key.Keycode == GameSettings.Current.KeyFor("ConstructorUndo")) UndoDesignerChange();
+        else if (key.Keycode == GameSettings.Current.KeyFor("ConstructorRedo")) RedoDesignerChange();
+        else if (key.Keycode == GameSettings.Current.KeyFor("ConstructorSave")) SaveCurrentDesign();
         else handled = false;
         if (handled) GetViewport().SetInputAsHandled();
     }

@@ -58,7 +58,9 @@ public sealed partial class CampaignSimulation
         if (nation.Personality is not { } personality) return;
         bool atWar = Relations.Any(r => r.AtWar && (r.NationA == nation.Id || r.NationB == nation.Id));
         AssignAiRoles(nation, personality, atWar);
+        DeployAiTaskForces(nation, personality, atWar);
         if (_aiData is null || _aiCatalog is null) return;
+        MaintainAiDesignLibrary(nation, personality);
         ScrapExcessAiShips(nation);
         bool home = FleetTheatre?.StationFor(nation.Id) is null or { Position: FleetPosition.HomePort };
         if (!home)
@@ -149,17 +151,35 @@ public sealed partial class CampaignSimulation
         int index = nation.Fleet.FindIndex(s => ReferenceEquals(s, ship));
         if (index < 0) return;
         int year = CurrentDate.Year;
-        var designed = AiShipDesigner.DesignShip(_aiData, _aiCatalog, nation.Id, ship.ShipClass, year,
-            $"{ship.Name} refit", random);
-        if (designed is not { } result) return;
-        var (target, designCost) = result;
-        if (!double.IsFinite(designCost) || designCost <= 0d) return;
+        FleetShip? target = null;
+        float designCost = 0f;
+        var saved = nation.Designs.Where(d => !nation.ObsoleteDesigns.Contains(d.Name, StringComparer.Ordinal) &&
+            DesignClass(_aiCatalog, d) == ship.ShipClass).ToList();
+        if (saved.Count > 0)
+        {
+            var savedDesign = saved[random.Index(saved.Count)];
+            if (BlueprintFleetBuilder.Build(_aiData, _aiCatalog, savedDesign, nation.Id, year, 0, ship.Name, random) is { } built)
+            {
+                target = built;
+                designCost = built.DesignCost ?? built.Spec.Price;
+            }
+        }
+        if (target is null)
+        {
+            var designed = AiShipDesigner.DesignShip(_aiData, _aiCatalog, nation.Id, ship.ShipClass, year,
+                $"{ship.Name} refit", random);
+            if (designed is not { } result) return;
+            target = result.Ship;
+            designCost = result.Cost;
+            RecordAiShipDesign(nation, _aiCatalog, target, ship.ShipClass, year);
+        }
+        if (target is null || !double.IsFinite(designCost) || designCost <= 0d) return;
         float refitCost = (float)(designCost * Params.GetFloat("refit_cost_fraction", 0.4f));
         if (nation.Cash - refitCost < reserve) return;
         int months = Math.Max(1, ConstructionMonths(ship.Spec.Tonnage) / 2);
         nation.Cash -= refitCost;
         var targetSpec = target.Spec with { Name = ship.Name };
-        var targetBlueprint = (target.Blueprint ?? ship.Blueprint) is { } blueprint ? blueprint with { Name = ship.Name } : null;
+        var targetBlueprint = ship.Blueprint;
         nation.Fleet[index] = ship with
         {
             Refitting = true, RefitProgress = 0f, RefitPaused = false, RefitMonths = months,
@@ -167,5 +187,218 @@ public sealed partial class CampaignSimulation
             RefitHullPartName = target.HullPartName, RefitDesignCost = target.DesignCost ?? (float)designCost,
         };
         Report("Fleet", $"{nation.DisplayName} begins refitting {ship.Name} ({months} months, ${refitCost:N0}).");
+    }
+
+    /// <summary>Builds an AI ship from a non-obsolete saved design when one matches the class, else designs and records a new one.</summary>
+    private (FleetShip Ship, double Cost)? BuildAiShipForClass(NationState nation, LoadedGameData data, ShipCatalog catalog,
+        string shipClass, int year, string shipName, BattleRandom random)
+    {
+        var saved = nation.Designs.Where(d => !nation.ObsoleteDesigns.Contains(d.Name, StringComparer.Ordinal) &&
+            DesignClass(catalog, d) == shipClass).ToList();
+        if (saved.Count > 0)
+        {
+            var design = saved[random.Index(saved.Count)];
+            if (BlueprintFleetBuilder.Build(data, catalog, design, nation.Id, year, 0, shipName, random) is { } built)
+            {
+                double savedCost = built.DesignCost is float price && price > 0f ? price : Math.Max(100_000d, built.Spec.Tonnage * 200d);
+                // AI-built ships stay headless (no prefab Blueprint); the reusable plan lives in nation.Designs.
+                return (built with { Blueprint = null, Name = shipName, Spec = built.Spec with { Name = shipName, Side = 0 } }, savedCost);
+            }
+        }
+        var designed = AiShipDesigner.DesignShip(data, catalog, nation.Id, shipClass, year, shipName, random);
+        if (designed is not { } result) return null;
+        RecordAiShipDesign(nation, catalog, result.Ship, shipClass, year);
+        return result;
+    }
+
+    private void MaintainAiDesignLibrary(NationState nation, AiPersonality personality)
+    {
+        if (_aiData is null || _aiCatalog is null) return;
+        // Seed a plan for each surface class the nation builds when its library is empty, then manage obsolete plans.
+        if (nation.Designs.Count == 0)
+        {
+            int year = CurrentDate.Year;
+            var random = new BattleRandom(AiPersonality.Mix($"ai-design-library/{nation.Id}/{year}", RandomSeed));
+            foreach (string shipClass in AiShipDesigner.SurfaceClasses)
+            {
+                float ratio = personality.BuildRatios.TryGetValue(shipClass, out float weight) ? weight : 0f;
+                if (ratio <= 0f) continue;
+                string name = $"{nation.DisplayName} {shipClass.ToUpperInvariant()} {year} Design";
+                if (AiShipDesigner.DesignShip(_aiData, _aiCatalog, nation.Id, shipClass, year, name, random) is { } designed)
+                    RecordAiShipDesign(nation, _aiCatalog, designed.Ship, shipClass, year);
+            }
+        }
+        // Keep the newest two plans per class active; older plans become obsolete, and the library stays bounded.
+        foreach (string shipClass in AiShipDesigner.SurfaceClasses)
+        {
+            var sameClass = nation.Designs.Where(d => DesignClass(_aiCatalog, d) == shipClass)
+                .OrderByDescending(d => DesignYear(d.Name)).ToList();
+            foreach (var old in sameClass.Skip(2))
+                if (!nation.ObsoleteDesigns.Contains(old.Name, StringComparer.Ordinal)) nation.ObsoleteDesigns.Add(old.Name);
+            foreach (var old in sameClass.Where(d => DesignYear(d.Name) > 0 && CurrentDate.Year - DesignYear(d.Name) > 15))
+                if (!nation.ObsoleteDesigns.Contains(old.Name, StringComparer.Ordinal)) nation.ObsoleteDesigns.Add(old.Name);
+        }
+        if (nation.Designs.Count > 16)
+        {
+            foreach (var extra in nation.Designs.Skip(16).ToArray()) nation.Designs.Remove(extra);
+        }
+    }
+
+    private static string DesignClass(ShipCatalog catalog, ShipBlueprint design) =>
+        catalog.Parts.TryGetValue(design.HullPartName, out var hull) ? hull.Params.ShipType : "";
+
+    private static int DesignYear(string name)
+    {
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 0 && int.TryParse(parts.Last(), out int year) ? year : 0;
+    }
+
+    private void RecordAiShipDesign(NationState nation, ShipCatalog catalog, FleetShip ship, string shipClass, int year)
+    {
+        var blueprint = ship.Blueprint ?? new ShipBlueprint(
+            ship.Name, ship.HullPartName ?? "", MathF.Max(100f, ship.Spec.Tonnage), ship.Spec.MaxSpeedKnots,
+            ship.Spec.Armor, Array.Empty<string>(), Array.Empty<PlacedPart>())
+        {
+            Tech = _aiData is null ? new DesignTech() : DesignTech.ForYear(_aiData, year),
+            CitadelLength = MathF.Max(1f, ship.Spec.CitadelMaxZ - ship.Spec.CitadelMinZ),
+            OperatingRange = 2, Survivability = 2, Quarters = 1, InCampaign = true,
+        };
+        RecordAiDesign(nation, catalog, shipClass, year, blueprint, ship.HullPartName);
+    }
+
+    private void RecordAiDesign(NationState nation, ShipCatalog catalog, string shipClass, int year, ShipBlueprint? blueprint,
+        string? hullPartName)
+    {
+        if (blueprint is null) return;
+        string name = $"{nation.DisplayName} {shipClass.ToUpperInvariant()} {year} Design";
+        var design = blueprint with
+        {
+            Name = name,
+            HullPartName = string.IsNullOrWhiteSpace(blueprint.HullPartName) ? hullPartName ?? "" : blueprint.HullPartName,
+        };
+        if (string.IsNullOrWhiteSpace(design.HullPartName)) return;
+        int existing = nation.Designs.FindIndex(d => string.Equals(d.Name, name, StringComparison.Ordinal));
+        if (existing >= 0) nation.Designs[existing] = design;
+        else nation.Designs.Insert(0, design);
+        // Older plans of the same class become obsolete once a newer plan is recorded.
+        var sameClass = nation.Designs.Where(d => DesignClass(catalog, d) == shipClass)
+            .OrderByDescending(d => DesignYear(d.Name)).ToList();
+        foreach (var old in sameClass.Skip(2))
+            if (!nation.ObsoleteDesigns.Contains(old.Name, StringComparer.Ordinal)) nation.ObsoleteDesigns.Add(old.Name);
+    }
+
+    /// <summary>
+    /// AI map deployment: detached task forces are formed for sea control or invasion support and given patrol/route
+    /// orders; the main task force follows invasion targets or enemy sea areas, and returns home when no enemy remains.
+    /// </summary>
+    private void DeployAiTaskForces(NationState nation, AiPersonality personality, bool atWar)
+    {
+        if (FleetTheatre is not { } theatre) return;
+        EnsureTaskForces();
+        var forces = TaskForces.Where(t => t.NationId == nation.Id).ToList();
+        var main = forces.FirstOrDefault(t => t.IsMain);
+        if (main is null) return;
+        string? invasionArea = null;
+        var conquest = ConquestEvents.FirstOrDefault(c => c.Active && c.AttackerId == nation.Id);
+        if (conquest is not null)
+        {
+            var enemy = Nation(conquest.DefenderId);
+            invasionArea = FindAiTargetSeaArea(nation, enemy, conquest.ProvinceId, theatre);
+            if (invasionArea is null && enemy is not null) invasionArea = FindAiTargetSeaArea(nation, enemy, null, theatre);
+        }
+        var warEnemy = atWar ? Relations.Where(r => r.AtWar && (r.NationA == nation.Id || r.NationB == nation.Id))
+            .Select(r => Nation(r.NationA == nation.Id ? r.NationB : r.NationA)).FirstOrDefault(n => n is not null) : null;
+        string? targetArea = invasionArea ?? (atWar ? FindAiTargetSeaArea(nation, warEnemy, null, theatre) : null);
+        if (atWar && main.ShipNames.Count >= 4 && !forces.Any(f => !f.IsMain && f.ShipNames.Count > 0))
+        {
+            // Form one detached squadron from the main fleet, leaving the main body a viable reserve.
+            int take = Math.Clamp(main.ShipNames.Count / 2, 1, 3);
+            var ships = main.ShipNames.OrderBy(n => n, StringComparer.Ordinal).Take(take).ToList();
+            main.ShipNames.RemoveAll(ships.Contains);
+            _taskForceCounter++;
+            var detached = new TaskForceState
+            {
+                Id = $"tf-{nation.Id}-ai-{CurrentTurn}-{_taskForceCounter}",
+                Name = $"{nation.DisplayName} Squadron {_taskForceCounter}",
+                NationId = nation.Id,
+                HomePortId = main.HomePortId,
+                LocationId = main.LocationId,
+                PatrolAreaId = targetArea ?? main.PatrolAreaId,
+                RoleIndex = personality.InvadeProbability >= personality.SeaControlProbability ? 3 : 1,
+                RepairPriority = main.RepairPriority,
+                CreatedTurn = CurrentTurn,
+            };
+            detached.ShipNames.AddRange(ships);
+            TaskForces.Add(detached);
+            forces.Add(detached);
+        }
+        foreach (var force in forces)
+        {
+            if (force.IsMain)
+            {
+                if (!atWar)
+                {
+                    if (force.LocationId != force.HomePortId && force.Route.Count == 0 && !force.InTransit)
+                        QueueAiTaskForceMove(nation, force, force.HomePortId);
+                    continue;
+                }
+                if (targetArea is not null && force.LocationId != targetArea && force.Route.Count == 0 && !force.InTransit)
+                    QueueAiTaskForceMove(nation, force, targetArea);
+                else if (force.RoleIndex == 0) force.RoleIndex = personality.SeaControlProbability >= 0.5f ? 1 : 3;
+                continue;
+            }
+            if (!atWar)
+            {
+                if (force.LocationId != force.HomePortId && force.Route.Count == 0 && !force.InTransit)
+                    QueueAiTaskForceMove(nation, force, force.HomePortId);
+                continue;
+            }
+            string? detTarget = invasionArea ?? targetArea;
+            if (detTarget is not null && force.LocationId != detTarget && force.Route.Count == 0 && !force.InTransit)
+                QueueAiTaskForceMove(nation, force, detTarget);
+            else if (force.PatrolAreaId is null && detTarget is not null) force.PatrolAreaId = detTarget;
+        }
+    }
+
+    private static string? FindAiTargetSeaArea(NationState nation, NationState? enemy, string? targetProvince,
+        FleetTheatre theatre)
+    {
+        var areas = theatre.Map.Places.Where(p => p.Kind == CampaignPlaceKind.SeaArea).ToList();
+        if (enemy is not null && theatre.StationFor(enemy.Id) is { } enemyStation)
+        {
+            if (enemyStation.PatrolAreaId is { } patrol && areas.Any(a => a.Id == patrol))
+                return patrol;
+        }
+        if (areas.Count == 0) return null;
+        // Prefer an enemy-held port's connected sea area when a specific invasion province is active.
+        var enemyPort = theatre.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.Port && enemy is not null &&
+            (p.OwnerId == enemy.Id || theatre.StationFor(enemy.Id)?.HomePortId == p.Id));
+        if (targetProvince is not null) enemyPort ??= theatre.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.Port && p.OwnerId is not null && p.OwnerId != nation.Id);
+        if (enemyPort is not null)
+        {
+            foreach (var area in areas)
+                if (FindRoute(theatre, enemyPort.Id, area.Id) is not null) return area.Id;
+        }
+        // Otherwise choose the nearest passable area from the nation's current home/station.
+        string origin = theatre.StationFor(nation.Id)?.LocationId ?? areas[0].Id;
+        return areas.Where(a => a.Id != origin && FindRoute(theatre, origin, a.Id) is not null)
+            .OrderBy(a => FindRoute(theatre, origin, a.Id)!.Months).Select(a => a.Id).FirstOrDefault()
+            ?? areas.FirstOrDefault(a => a.Id != origin)?.Id;
+    }
+
+    private static SeaRoute? FindRoute(FleetTheatre theatre, string from, string to) => theatre.Map.FindRoute(from, to);
+
+    private bool QueueAiTaskForceMove(NationState nation, TaskForceState force, string destinationId)
+    {
+        if (FleetTheatre is not { } theatre || !IsAtTurnBoundary) return false;
+        if (force.IsMain && theatre.StationFor(nation.Id) is { Position: not FleetPosition.InTransit })
+            if (!TrySetAiStationOrder(nation.Id, destinationId)) return false;
+        var route = FindPassableRoute(nation.Id, force.LocationId, destinationId);
+        if (route is null || route.Count == 0) return false;
+        force.Route = route;
+        force.LegMonthsRemaining = theatre.Map.FindPassage(force.LocationId, route[0])?.Months ?? 1;
+        force.InTransit = true;
+        if (theatre.Map.FindPlace(destinationId)?.Kind == CampaignPlaceKind.SeaArea) force.PatrolAreaId = destinationId;
+        return true;
     }
 }

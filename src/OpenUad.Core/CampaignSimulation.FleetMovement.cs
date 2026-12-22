@@ -169,6 +169,20 @@ public sealed partial class CampaignSimulation
         return true;
     }
 
+    /// <summary>Queues an AI station's route directly (used by AI task-force deployment instead of the legacy routine).</summary>
+    private bool TrySetAiStationOrder(string nationId, string destinationId)
+    {
+        if (!IsAtTurnBoundary || FleetTheatre is not { } theatre ||
+            theatre.StationFor(nationId) is not { Position: not FleetPosition.InTransit } station ||
+            station.LocationId == destinationId) return false;
+        var destination = theatre.Map.FindPlace(destinationId);
+        if (destination is null) return false;
+        if (destination.Kind == CampaignPlaceKind.Port && !FleetTheatre.CanDock(station, destination)) return false;
+        if (theatre.Map.FindRoute(station.LocationId!, destinationId) is null) return false;
+        SetDestination(nationId, destinationId);
+        return true;
+    }
+
     private bool CanRouteTo(string nationId, string destinationId, string? waypointId = null)
     {
         if (!IsAtTurnBoundary || FleetTheatre is not { } theatre ||
@@ -234,7 +248,7 @@ public sealed partial class CampaignSimulation
             if (station.Position != FleetPosition.InTransit)
             {
                 bool ready = HasReadyShips(nation);
-                if (!nation.IsHuman)
+                if (!nation.IsHuman && station.Route is null)
                 {
                     string goal = RivalDestination(theatre.Map, station, ready, nations, stations);
                     if (goal == station.LocationId) continue;
