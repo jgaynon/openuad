@@ -41,7 +41,7 @@ public partial class SubmarineActionPlot : Control
             DrawDepthBands(drawer, size, showRuler: false);
             if (font is not null)
                 DrawString(font, new Vector2(16, size.Y * 0.5f),
-                    "No active submarine action. Launch an attack to open the tactical plot.",
+                    Loc.T("submarines.plot.noAction", "No active submarine action. Launch an attack to open the tactical plot."),
                     HorizontalAlignment.Left, size.X - 32f, 14, new Color("#9fb7c2"));
             return;
         }
@@ -49,20 +49,25 @@ public partial class SubmarineActionPlot : Control
         DrawDepthBands(drawer, size, showRuler: true);
 
         // Header, round/action badge and depth posture.
-        string title = string.IsNullOrWhiteSpace(_battle.MissionTitle) ? "Submarine action" : _battle.MissionTitle;
-        string posture = SubmarinePlotGeometry.TacticalPosture(_battle);
+        string title = string.IsNullOrWhiteSpace(_battle.MissionTitle)
+            ? Loc.T("submarines.plot.title", "Submarine action") : _battle.MissionTitle;
+        string posture = SubmarinePlotGeometry.LocalizedPosture(_battle);
         if (font is not null)
         {
             DrawString(font, new Vector2(12, 20),
                 $"{title}  -  {_attacker} {_battle.SubmarineName} vs {_defender}",
                 HorizontalAlignment.Left, Math.Max(140f, size.X - 250f), 14, new Color("#e6f1f5"));
-            DrawString(font, new Vector2(size.X - 224f, 20), $"Round {Math.Max(1, _battle.Round)}",
+            DrawString(font, new Vector2(size.X - 224f, 20),
+                Loc.Format("submarines.plot.round", "Round {0}", Math.Max(1, _battle.Round)),
                 HorizontalAlignment.Left, 90f, 12, new Color("#9bd8f0"));
             DrawString(font, new Vector2(size.X - 142f, 20), _battle.LastAction.Length > 0 ? _battle.LastAction : posture,
                 HorizontalAlignment.Left, 136f, 12, new Color("#ffd27a"));
-            DrawString(font, new Vector2(12, surface - 8f), "SURFACE", HorizontalAlignment.Left, 120f, 10, new Color("#7fb2c8"));
-            DrawString(font, new Vector2(12, surface + 14f), "PERISCOPE DEPTH", HorizontalAlignment.Left, 150f, 9, new Color(0.55f, 0.72f, 0.8f, 0.65f));
-            DrawString(font, new Vector2(12, size.Y - 62f), "DEEP WATER", HorizontalAlignment.Left, 120f, 9, new Color(0.42f, 0.58f, 0.68f, 0.55f));
+            DrawString(font, new Vector2(12, surface - 8f), Loc.T("submarines.plot.surface", "SURFACE"),
+                HorizontalAlignment.Left, 120f, 10, new Color("#7fb2c8"));
+            DrawString(font, new Vector2(12, surface + 14f), Loc.T("submarines.plot.periscope", "PERISCOPE DEPTH"),
+                HorizontalAlignment.Left, 150f, 9, new Color(0.55f, 0.72f, 0.8f, 0.65f));
+            DrawString(font, new Vector2(12, size.Y - 62f), Loc.T("submarines.plot.deep", "DEEP WATER"),
+                HorizontalAlignment.Left, 120f, 9, new Color(0.42f, 0.58f, 0.68f, 0.55f));
         }
         drawer.Line(new Vector2(0, surface), new Vector2(size.X, surface), new Color("#4b8ca8"), 2f);
 
@@ -100,7 +105,8 @@ public partial class SubmarineActionPlot : Control
         }
         if (font is not null)
             DrawString(font, new Vector2(12, size.Y - 46),
-                $"Transports left {_battle.Transports}  sunk {_battle.TransportsSunk}  damage {_battle.TransportDamage:P0}",
+                Loc.Format("submarines.plot.transports", "Transports left {0}  sunk {1}  damage {2}",
+                    _battle.Transports, _battle.TransportsSunk, $"{_battle.TransportDamage:P0}"),
                 HorizontalAlignment.Left, 320f, 11, new Color("#d7e6ec"));
 
         // Escorts on the surface: hulls, wakes, sonar sweeps and depth-charge rings.
@@ -132,7 +138,9 @@ public partial class SubmarineActionPlot : Control
         }
         if (font is not null)
             DrawString(font, new Vector2(size.X - 284f, size.Y - 46),
-                $"Escorts {_battle.EscortNames.Count}  DC hits {_battle.DepthChargeHits}/{_battle.DepthChargeHits + _battle.DepthChargesMissed}",
+                Loc.Format("submarines.plot.escorts", "Escorts {0}  DC hits {1}/{2}",
+                    _battle.EscortNames.Count, _battle.DepthChargeHits,
+                    _battle.DepthChargeHits + _battle.DepthChargesMissed),
                 HorizontalAlignment.Left, 276f, 11, new Color("#d7e6ec"));
 
         // Torpedo tracks when attacking or after successful hits.
@@ -183,7 +191,8 @@ public partial class SubmarineActionPlot : Control
             new Vector2(subPoint.X - hullWidth * 0.68f, subPoint.Y + 8f), new Color(0.55f, 0.8f, 0.9f, 0.5f), 2f);
         if (font is not null)
             DrawString(font, new Vector2(subPoint.X - 90f, subPoint.Y + 34f),
-                $"{_battle.SubmarineName}  {SubmarinePlotGeometry.DepthMeters(_battle):F0} m  {posture}",
+                $"{_battle.SubmarineName}  " +
+                Loc.Format("submarines.plot.depth", "{0} m", $"{SubmarinePlotGeometry.DepthMeters(_battle):F0}") + $"  {posture}",
                 HorizontalAlignment.Center, 180f, 10, new Color("#bfe4ef"));
 
         // Bottom hull bars and tactical readout.
@@ -197,12 +206,16 @@ public partial class SubmarineActionPlot : Control
         drawer.Rect(new Rect2(size.X - 202f, size.Y - 34f, 190f * escShare, 10f), new Color("#e2b45c"));
         if (font is not null)
         {
-            DrawString(font, new Vector2(12, size.Y - 38f), $"Boat hull {_battle.SubmarineHull:F0} / {maxHull:F0}",
+            DrawString(font, new Vector2(12, size.Y - 38f),
+                Loc.Format("submarines.plot.boatHull", "Boat hull {0} / {1}",
+                    $"{_battle.SubmarineHull:F0}", $"{maxHull:F0}"),
                 HorizontalAlignment.Left, 190f, 10, new Color("#b9d6df"));
-            DrawString(font, new Vector2(size.X - 202f, size.Y - 38f), $"Escort hull {_battle.EscortHull:F0}",
+            DrawString(font, new Vector2(size.X - 202f, size.Y - 38f),
+                Loc.Format("submarines.plot.escortHull", "Escort hull {0}", $"{_battle.EscortHull:F0}"),
                 HorizontalAlignment.Left, 190f, 10, new Color("#b9d6df"));
             DrawString(font, new Vector2(size.X - 480f, size.Y - 10f),
-                $"Posture: {posture}  War score {_battle.VictoryPointsGained:F1}",
+                Loc.Format("submarines.plot.posture", "Posture: {0}  War score {1}",
+                    posture, $"{_battle.VictoryPointsGained:F1}"),
                 HorizontalAlignment.Right, 468f, 11, new Color("#9bd8f0"));
         }
         if (!_battle.Active)
@@ -213,7 +226,8 @@ public partial class SubmarineActionPlot : Control
                 DrawString(font, new Vector2(size.X * 0.30f, size.Y * 0.40f + 20f), _battle.Result,
                     HorizontalAlignment.Center, size.X * 0.40f, 17, new Color("#ffd27a"));
                 DrawString(font, new Vector2(size.X * 0.30f, size.Y * 0.40f + 37f),
-                    $"{_battle.TransportsSunk} transport(s) sunk, {_battle.VictoryPointsGained:F1} war score",
+                    Loc.Format("submarines.plot.resultSummary", "{0} transport(s) sunk, {1} war score",
+                        _battle.TransportsSunk, $"{_battle.VictoryPointsGained:F1}"),
                     HorizontalAlignment.Center, size.X * 0.40f, 10, new Color("#cfe3ea"));
             }
         }

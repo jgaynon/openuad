@@ -49,7 +49,7 @@ public static class SubmarinePlotGeometry
     public static int VisibleTransports(SubmarineBattleState? battle, int cap = 12) =>
         Math.Clamp(battle?.Transports ?? 0, 0, Math.Max(0, cap));
 
-    /// <summary>Short label for the boat's current tactical posture or battle outcome.</summary>
+    /// <summary>Short canonical English label for the boat's current tactical posture or battle outcome.</summary>
     public static string TacticalPosture(SubmarineBattleState? battle)
     {
         if (battle is null) return "No action";
@@ -60,6 +60,28 @@ public static class SubmarinePlotGeometry
             "Evade" => "Evading depth charges",
             "Withdraw" => "Withdrawing",
             _ => "Shadowing convoy",
+        };
+    }
+
+    /// <summary>Localized tactical posture/result label using the Loc catalog with English fallback.</summary>
+    public static string LocalizedPosture(SubmarineBattleState? battle)
+    {
+        string posture = TacticalPosture(battle);
+        if (battle is not null && !battle.Active)
+            return posture switch
+            {
+                "Victory" => Loc.T("submarines.result.victory", posture),
+                "Defeat" => Loc.T("submarines.result.defeat", posture),
+                "Withdrawn" => Loc.T("submarines.result.withdrawn", posture),
+                _ => Loc.T("submarines.posture.resolved", posture),
+            };
+        return posture switch
+        {
+            "Torpedo attack run" => Loc.T("submarines.posture.attack", posture),
+            "Evading depth charges" => Loc.T("submarines.posture.evade", posture),
+            "Withdrawing" => Loc.T("submarines.posture.withdraw", posture),
+            "Shadowing convoy" => Loc.T("submarines.posture.shadow", posture),
+            _ => Loc.T("submarines.posture.noAction", posture),
         };
     }
 }

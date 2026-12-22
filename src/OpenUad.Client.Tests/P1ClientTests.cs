@@ -242,6 +242,44 @@ public class P1ClientTests : TestClass
     }
 
     [Test]
+    public void SubmarineUiStringsAndPostureLocalize()
+    {
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "en";
+            var battle = new SubmarineBattleState { Active = true, LastAction = "Evade", Round = 2 };
+            Check.That(SubmarinePlotGeometry.LocalizedPosture(battle) == "Evading depth charges" &&
+                Loc.T("submarines.title", "Submarines") == "Submarines",
+                "English submarine labels use canonical fallback text");
+            foreach (string lang in new[] { "de", "fr", "es" })
+            {
+                Loc.Language = lang;
+                Check.That(Loc.T("submarines.title", "Submarines") != "Submarines" &&
+                    Loc.T("submarines.opsTitle", "Submarine operations") != "Submarine operations" &&
+                    Loc.T("submarines.plot.periscope", "PERISCOPE DEPTH") != "PERISCOPE DEPTH" &&
+                    Loc.T("submarines.footnote", "Submarines raid enemy shipping each month (cutting transport capacity and scoring war score); Defend boats guard home waters, Restricted/Unrestricted boats raid, and minelaying boats lay fields at sea.") !=
+                        "Submarines raid enemy shipping each month (cutting transport capacity and scoring war score); Defend boats guard home waters, Restricted/Unrestricted boats raid, and minelaying boats lay fields at sea." &&
+                    Loc.Format("submarines.postureLine",
+                        "Tactical posture: {0} - depth {1} m - war score {2} - transport damage {3}",
+                        "x", 1, 2, "3%").Contains("x"),
+                    $"{lang} submarine panel, footer and plot labels are translated");
+                Check.That(SubmarinePlotGeometry.LocalizedPosture(battle) != "Evading depth charges",
+                    $"{lang} tactical posture uses the localized label");
+            }
+            Loc.Language = "de";
+            var finished = new SubmarineBattleState { Active = false, Result = "Victory" };
+            Check.That(SubmarinePlotGeometry.LocalizedPosture(finished) != "Victory" &&
+                SubmarinePlotGeometry.TacticalPosture(finished) == "Victory",
+                "resolved outcome keeps a canonical label and a localized presentation label");
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
+    [Test]
     public void MissionFlagsDefineDistinctDeterministic3DTokens()
     {
         var union = MissionFlags.StripesFor("union");
