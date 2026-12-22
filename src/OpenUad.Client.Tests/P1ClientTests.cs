@@ -630,6 +630,41 @@ public class P1ClientTests : TestClass
         }
     }
 
+    [Test]
+    public void TaskForceAndBlockadeDynamicLabelsLocalize()
+    {
+        string previous = Loc.Language;
+        try
+        {
+            Loc.Language = "en";
+            Check.That(Loc.Format("taskforces.sailMessage", "{0} sails for {1}.", "TF 1", "North Sea") ==
+                "TF 1 sails for North Sea." && Loc.T("taskforces.cannotReturn", "Cannot return.") == "Cannot return.",
+                "English task-force dynamic strings use their fallback text");
+            Loc.Language = "de";
+            Check.That(Loc.Format("taskforces.sailMessage", "{0} sails for {1}.", "TF 1", "Nordsee") ==
+                "TF 1 segelt nach Nordsee." &&
+                Loc.Format("taskforces.underway", "under way to {0} ({1} legs, next {2} mo)", "Nordsee", 2, 1) ==
+                "unterwegs nach Nordsee (2 Etappen, nächste 1 Mon.)" &&
+                Loc.Format("taskforces.minePolygonSuffix", " (polygon {0} pts)", 4) == " (Polygon 4 Punkte)" &&
+                Loc.Format("taskforces.powerVs", "{0} vs {1}", "10", "5") == "10 gegen 5",
+                "German task-force summary, route and minefield labels localize");
+            Loc.Language = "fr";
+            Check.That(Loc.T("taskforces.cannotReturn", "Cannot return.") == "Impossible de rentrer." &&
+                Loc.Format("taskforces.formed", "Formed {0}.", "TF 1") == "TF 1 formé." &&
+                Loc.Format("taskforces.canalOpens", "opens {0}", 1905) == "ouvre en 1905",
+                "French task-force action and canal labels localize");
+            Loc.Language = "es";
+            Check.That(Loc.T("taskforces.blockadeEnded", "ended") == "finalizado" &&
+                Loc.Format("taskforces.moved", "{0} moved to {1}.", "A", "B") == "A trasladado a B." &&
+                Loc.Format("taskforces.allianceBloc", " (alliance bloc: {0})", "A, B").Contains("bloque de alianza"),
+                "Spanish task-force and blockade labels localize");
+        }
+        finally
+        {
+            Loc.Language = previous;
+        }
+    }
+
     private static IEnumerable<Button> Buttons(Node root) =>
         root.GetChildren().SelectMany(Descendants).OfType<Button>();
 
