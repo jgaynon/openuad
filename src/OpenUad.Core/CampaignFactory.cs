@@ -142,8 +142,21 @@ public static class CampaignFactory
             int provinceCount = development.TryGetValue(id, out var owned) ? owned.Count : 0;
             double income = owned is not null
                 ? owned.Sum(dev => Math.Max(0.01, dev * incomePerDevelopment * modifier)) : 0;
+            var ownedStates = sim.Provinces.Where(p => string.Equals(p.ControllerId, id, StringComparison.Ordinal)).ToList();
+            if (ownedStates.Count > 0)
+            {
+                double ownedIncome = 0;
+                foreach (var province in ownedStates)
+                {
+                    double annual = Math.Max(0.01, province.Development * incomePerDevelopment * modifier);
+                    province.AnnualIncome = annual;
+                    ownedIncome += annual;
+                }
+                income = ownedIncome;
+                provinceCount = ownedStates.Count;
+            }
             sim.MinorNations.Add(new MinorNation(id, string.IsNullOrWhiteSpace(display) ? id : display, income,
-                withPorts.Contains(id)) { ProvinceCount = provinceCount });
+                withPorts.Contains(id)) { ProvinceCount = provinceCount, HasProvinceObjects = ownedStates.Count > 0 });
         }
     }
 
@@ -238,6 +251,7 @@ public static class CampaignFactory
         var researchTypes = data.GetTable("techTypes");
         int researchTypeCount = researchTypes?.Order.Count(id => id != "default") ?? 0;
         var nationMap = new Dictionary<string, NationState>(StringComparer.Ordinal);
+        var enabledPlayerIds = new HashSet<string>(StringComparer.Ordinal);
         if (playersTable is not null)
         {
             foreach (string id in playersTable.Order)
@@ -246,6 +260,7 @@ public static class CampaignFactory
                 var row = playersTable.Rows[id];
                 string enabled = row.GetValueOrDefault("enabled", "").Trim();
                 if (enabled is "0" or "-1") continue;
+                enabledPlayerIds.Add(id);
                 string ptype = row.GetValueOrDefault("type", "major").Trim();
                 if (majorNationsOnly && !ptype.Equals("major", StringComparison.OrdinalIgnoreCase) && id != humanPlayerId)
                 {
@@ -315,7 +330,8 @@ public static class CampaignFactory
                 {
                     controller = row.GetValueOrDefault("controller", "").Trim();
                 }
-                if (string.IsNullOrEmpty(controller) || !nationMap.ContainsKey(controller))
+                if (string.IsNullOrEmpty(controller) ||
+                    (!nationMap.ContainsKey(controller) && !enabledPlayerIds.Contains(controller)))
                 {
                     continue;
                 }
@@ -333,7 +349,8 @@ public static class CampaignFactory
                     AnnualIncome = contrib,
                 });
 
-                budgetByNation[controller] = budgetByNation.GetValueOrDefault(controller) + contrib;
+                if (nationMap.ContainsKey(controller))
+                    budgetByNation[controller] = budgetByNation.GetValueOrDefault(controller) + contrib;
             }
         }
 

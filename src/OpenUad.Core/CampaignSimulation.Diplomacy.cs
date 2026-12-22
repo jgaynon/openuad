@@ -18,6 +18,18 @@ public sealed partial class CampaignSimulation
 
     public NationState? Nation(string? id) => id is null ? null : Nations.FirstOrDefault(n => n.Id == id);
 
+    /// <summary>Looks up a simulated medium/minor nation by id.</summary>
+    public MinorNation? MinorNationById(string? id) =>
+        id is null ? null : MinorNations.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.Ordinal));
+
+    /// <summary>Display name of any campaign owner, major or minor.</summary>
+    public string OwnerDisplayName(string? id) =>
+        Nation(id)?.DisplayName ?? MinorNationById(id)?.DisplayName ?? id ?? "";
+
+    /// <summary>Real province objects currently controlled by a simulated medium/minor nation.</summary>
+    public IReadOnlyList<ProvinceState> MinorProvinces(string minorId) =>
+        Provinces.Where(p => string.Equals(p.ControllerId, minorId, StringComparison.Ordinal)).ToArray();
+
     public bool AreAllied(string firstId, string secondId) => FindRelation(firstId, secondId)?.IsAlliance == true;
 
     private BattleRandom DiplomacyRandom(string key, int turn) =>

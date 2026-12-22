@@ -242,6 +242,7 @@ public sealed partial class CampaignSimulation
 
         UpdateMinorAlliances(byId);
         AdvanceMinorNations();
+        AdvanceMinorDiplomacy();
         AdvanceMinorTaskForces();
         RunAiSubmarineConstruction();
         ProcessAiDiplomacy();
@@ -250,6 +251,7 @@ public sealed partial class CampaignSimulation
         AdvanceImportedTaskForcePaths();
         AdvanceFleetOrders(byId);
         AdvanceTaskForces(byId);
+        ResolveMinorTaskForceBattles();
         AdvanceSubmarineRoutes();
         AdvanceMineWarfare();
         _turn = new TurnProgress(interactive, byId, nationSnapshots);

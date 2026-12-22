@@ -68,8 +68,36 @@ public sealed partial class CampaignSimulation
             var force = TaskForces.FirstOrDefault(t => t.NationId == minor.Id);
             if (force is null || force.Route.Count > 0 || force.InTransit) continue;
             string? target = null;
+            if (minor.WarTargetId is { Length: > 0 } warTarget)
+            {
+                if (Nation(warTarget) is { IsDisabled: false } enemy)
+                {
+                    var enemyStation = theatre.StationFor(enemy.Id);
+                    if (enemyStation?.PatrolAreaId is { } enemyPatrol && areas.Any(a => a.Id == enemyPatrol))
+                        target = enemyPatrol;
+                    else if (enemyStation?.HomePortId is { } enemyHome)
+                        target = areas.Where(a => FindPassableRoute(minor.Id, force.LocationId, a.Id) is { Count: > 0 })
+                            .OrderBy(a => theatre.Map.FindPassage(enemyHome, a.Id)?.Months ?? 99).Select(a => a.Id).FirstOrDefault();
+                }
+                else if (MinorNationById(warTarget) is { IsDissolved: false } enemyMinor)
+                {
+                    var enemyForce = TaskForces.FirstOrDefault(t => t.NationId == warTarget);
+                    if (enemyForce is not null && areas.Any(a => a.Id == enemyForce.LocationId))
+                        target = enemyForce.LocationId;
+                    else if (enemyForce is not null && areas.Any(a => a.Id == enemyForce.PatrolAreaId))
+                        target = enemyForce.PatrolAreaId;
+                    else
+                    {
+                        string? enemyHome = theatre.Map.Places.FirstOrDefault(p => p.Kind == CampaignPlaceKind.Port &&
+                            string.Equals(p.OwnerId, warTarget, StringComparison.Ordinal))?.Id;
+                        if (enemyHome is not null)
+                            target = areas.Where(a => FindPassableRoute(minor.Id, force.LocationId, a.Id) is { Count: > 0 })
+                                .OrderBy(a => theatre.Map.FindPassage(enemyHome, a.Id)?.Months ?? 99).Select(a => a.Id).FirstOrDefault();
+                    }
+                }
+            }
             var alliance = MinorAlliances.FirstOrDefault(a => a.Minor == minor.Id);
-            if (alliance is not null && Nation(alliance.Major) is { IsDisabled: false } ally)
+            if (target is null && alliance is not null && Nation(alliance.Major) is { IsDisabled: false } ally)
             {
                 var enemy = Relations.Where(r => r.AtWar && (r.NationA == ally.Id || r.NationB == ally.Id))
                     .Select(r => Nation(r.NationA == ally.Id ? r.NationB : r.NationA))

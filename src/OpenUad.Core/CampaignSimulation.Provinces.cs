@@ -10,11 +10,22 @@ public sealed partial class CampaignSimulation
     /// <summary>Whether any province carries port data; when none does (synthetic fixtures), every province may be invaded.</summary>
     private bool HasProvincePortData => Provinces.Any(p => p.HasPort);
 
-    /// <summary>Transfers a province to a new owner, moving its yearly income between the two state budgets.</summary>
-    public bool TransferProvince(ProvinceState province, NationState newOwner, NationState? oldOwner, string reason)
+    /// <summary>Transfers a province to a new major owner, moving its yearly income between the two state budgets.</summary>
+    public bool TransferProvince(ProvinceState province, NationState newOwner, NationState? oldOwner, string reason) =>
+        TransferProvinceToOwner(province, newOwner.Id, oldOwner?.Id ?? province.ControllerId, reason);
+
+    /// <summary>Transfers a province to any owner id (major or simulated medium/minor nation).</summary>
+    public bool TransferProvinceToOwner(ProvinceState province, string newOwnerId, string reason = "transfer") =>
+        TransferProvinceToOwner(province, newOwnerId, province.ControllerId, reason);
+
+    private bool TransferProvinceToOwner(ProvinceState province, string newOwnerId, string oldOwnerId, string reason)
     {
-        if (!Provinces.Contains(province) || province.ControllerId == newOwner.Id) return false;
-        oldOwner ??= Nation(province.ControllerId);
+        if (!Provinces.Contains(province) || province.ControllerId != oldOwnerId || oldOwnerId == newOwnerId) return false;
+        var oldNation = Nation(oldOwnerId);
+        var oldMinor = MinorNationById(oldOwnerId);
+        var newNation = Nation(newOwnerId);
+        var newMinor = MinorNationById(newOwnerId);
+        if (newNation is null && (newMinor is null || newMinor.IsDissolved)) return false;
         double income = province.AnnualIncome;
         if (income <= 0d)
         {
@@ -23,27 +34,66 @@ public sealed partial class CampaignSimulation
                 (1 + (Params.GetFloat("province_income_max_modifier", 4f) - 1) * yearFraction));
             province.AnnualIncome = income;
         }
-        if (oldOwner is not null)
+        if (oldNation is not null)
         {
-            oldOwner.StateBudget = Math.Max(1d, oldOwner.StateBudget - income);
-            if (oldOwner.ImportedAnnualIncomeEstimate is double oldIncome)
-                oldOwner.ImportedAnnualIncomeEstimate = Math.Max(0d, oldIncome - income);
+            oldNation.StateBudget = Math.Max(1d, oldNation.StateBudget - income);
+            if (oldNation.ImportedAnnualIncomeEstimate is double oldIncome)
+                oldNation.ImportedAnnualIncomeEstimate = Math.Max(0d, oldIncome - income);
         }
-        province.PreviousOwner = province.ControllerId;
-        province.ControllerId = newOwner.Id;
+        else if (oldMinor is not null)
+        {
+            AdjustMinorOwnership(oldOwnerId, -income, -1);
+        }
+        province.PreviousOwner = oldOwnerId;
+        province.ControllerId = newOwnerId;
         province.RevoltCooldown = 24;
         province.RevoltChance = 0.02f;
-        if (string.IsNullOrWhiteSpace(province.Claimant)) province.Claimant = oldOwner?.Id;
-        newOwner.StateBudget += income;
-        if (newOwner.ImportedAnnualIncomeEstimate is double newIncome)
-            newOwner.ImportedAnnualIncomeEstimate = newIncome + income;
+        if (string.IsNullOrWhiteSpace(province.Claimant)) province.Claimant = oldOwnerId;
+        if (newNation is not null)
+        {
+            newNation.StateBudget += income;
+            if (newNation.ImportedAnnualIncomeEstimate is double newIncome)
+                newNation.ImportedAnnualIncomeEstimate = newIncome + income;
+        }
+        else if (newMinor is not null)
+        {
+            AdjustMinorOwnership(newOwnerId, income, +1);
+        }
+        if (oldMinor is not null && MinorNationById(oldOwnerId) is { IsDissolved: false } &&
+            !Provinces.Any(p => string.Equals(p.ControllerId, oldOwnerId, StringComparison.Ordinal)))
+        {
+            TryDissolveMinorNation(oldOwnerId, "lost all home provinces");
+        }
         // An invasion or land battle over the province is settled by the transfer.
         foreach (var conquest in ConquestEvents.Where(c => c.Active && c.ProvinceId == province.Id))
             conquest.Active = false;
         foreach (var battle in ProvinceBattles.Where(b => b.Active && b.ProvinceId == province.Id))
             battle.Active = false;
-        Report("Provinces", $"{newOwner.DisplayName} took {province.Id} from {oldOwner?.DisplayName ?? "its owner"} ({reason}).");
+        Report("Provinces", $"{OwnerDisplayName(newOwnerId)} took {province.Id} from {OwnerDisplayName(oldOwnerId)} ({reason}).");
         return true;
+    }
+
+    private void AdjustMinorOwnership(string minorId, double incomeDelta, int provinceDelta)
+    {
+        int index = MinorNations.FindIndex(m => string.Equals(m.Id, minorId, StringComparison.Ordinal));
+        if (index < 0) return;
+        var minor = MinorNations[index];
+        double oldIncome = minor.ProvinceIncome;
+        double newIncome = Math.Max(0, oldIncome + incomeDelta);
+        int newCount = Math.Max(0, minor.ProvinceCount + provinceDelta);
+        MinorNations[index] = minor with { ProvinceIncome = newIncome, ProvinceCount = newCount };
+        if (Math.Abs(newIncome - oldIncome) <= 1e-9) return;
+        for (int i = 0; i < MinorAlliances.Count; i++)
+        {
+            var alliance = MinorAlliances[i];
+            if (!string.Equals(alliance.Minor, minorId, StringComparison.Ordinal)) continue;
+            double ratio = oldIncome > 1e-9 ? newIncome / oldIncome : 0;
+            double newShare = Math.Max(0, alliance.BudgetShare * ratio);
+            double diff = newShare - alliance.BudgetShare;
+            if (Nation(alliance.Major) is { } major)
+                major.StateBudget = Math.Max(0, major.StateBudget + diff);
+            MinorAlliances[i] = alliance with { BudgetShare = newShare };
+        }
     }
 
     private float DeployableTonnage(NationState nation) =>

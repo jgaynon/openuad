@@ -1618,7 +1618,7 @@ public partial class MainShell : Control
         if (SelectedHull is not null) OnHullSelected();
     }
 
-    private string NationName(string id) => _sim.Nations.FirstOrDefault(n => n.Id == id)?.DisplayName ?? id;
+    private string NationName(string id) => _sim.Nation(id)?.DisplayName ?? _sim.MinorNationById(id)?.DisplayName ?? id;
 
     private void RebuildOverview(TurnSummary? lastSnap)
     {
@@ -1673,14 +1673,21 @@ public partial class MainShell : Control
             if (minorPowers.Count > 0)
             {
                 list.AddChild(Ui.SectionHeader("Minor powers"));
-                var minors = new SimpleTable("Nation", "Income/yr", "Provinces", "Research", "Ships", "Fleet", "Ally");
+                var minors = new SimpleTable("Nation", "Income/yr", "Provinces", "Research", "Ships", "Fleet", "Ally", "Diplomacy");
                 foreach (var minor in minorPowers)
                 {
                     var alliance = _sim.MinorAlliances.FirstOrDefault(a => a.Minor == minor.Id);
                     string ally = alliance is null ? "-" : NationName(alliance.Major) + (alliance.Major == human?.Id ? " (you)" : "");
+                    string diplomacy = minor.WarTargetId is { Length: > 0 } war
+                        ? $"War vs {NationName(war)} ({Math.Max(0, _sim.CurrentTurn - minor.WarStartTurn)} mo)"
+                        : minor.RivalId is { Length: > 0 } rival
+                            ? $"Rival {NationName(rival)} ({minor.Tension:F0})"
+                            : "-";
+                    if (minor.BattlesFought > 0)
+                        diplomacy += $"; {minor.BattlesFought} battle(s), {minor.ShipsLost} ship(s) lost";
                     minors.AddRow(minor.DisplayName, $"${Ui.Money(minor.ProvinceIncome)}", minor.ProvinceCount.ToString(),
                         $"Lv {minor.ResearchLevel} ({minor.ResearchProgress:P0})", minor.Ships.ToString(),
-                        $"{minor.FleetPower:N0}", ally);
+                        $"{minor.FleetPower:N0}", ally, diplomacy);
                 }
                 list.AddChild(minors);
                 int dissolved = _sim.MinorNations.Count(m => m.IsDissolved);

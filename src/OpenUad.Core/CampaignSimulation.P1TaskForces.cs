@@ -384,15 +384,19 @@ public sealed partial class CampaignSimulation
     public float TaskForcePower(TaskForceState taskForce)
     {
         var nation = Nation(taskForce.NationId);
-        if (nation is null) return 0f;
-        return nation.Fleet.Where(s => !s.IsSunk && taskForce.ShipNames.Contains(s.Name)).Sum(ShipPower);
+        if (nation is not null)
+            return nation.Fleet.Where(s => !s.IsSunk && taskForce.ShipNames.Contains(s.Name)).Sum(ShipPower);
+        var minor = MinorNationById(taskForce.NationId);
+        return minor is { IsDissolved: false } ? minor.FleetPower : 0f;
     }
 
     public float TaskForceTonnage(TaskForceState taskForce)
     {
         var nation = Nation(taskForce.NationId);
-        if (nation is null) return 0f;
-        return nation.Fleet.Where(s => !s.IsSunk && taskForce.ShipNames.Contains(s.Name)).Sum(s => s.Spec.Tonnage);
+        if (nation is not null)
+            return nation.Fleet.Where(s => !s.IsSunk && taskForce.ShipNames.Contains(s.Name)).Sum(s => s.Spec.Tonnage);
+        var minor = MinorNationById(taskForce.NationId);
+        return minor is { IsDissolved: false } ? minor.Ships * 1500f : 0f;
     }
 
     private float NationSeaPower(string nationId, string? locationId = null)

@@ -21,9 +21,12 @@ public sealed partial class CampaignSimulation
         {
             var minor = MinorNations[i];
             if (minor.IsDissolved) continue;
-            if (minor.ProvinceCount <= 0 || minor.Unrest >= 100f)
+            int provinceCount = minor.ProvinceCount;
+            if (minor.HasProvinceObjects)
+                provinceCount = Provinces.Count(p => string.Equals(p.ControllerId, minor.Id, StringComparison.Ordinal));
+            if (provinceCount <= 0 || minor.Unrest >= 100f)
             {
-                DissolveMinorNationCore(i, minor.ProvinceCount <= 0 ? "lost all home provinces" : "collapsed in unrest");
+                DissolveMinorNationCore(i, provinceCount <= 0 ? "lost all home provinces" : "collapsed in unrest");
                 continue;
             }
             double income = Math.Max(0, minor.ProvinceIncome) * (1 + growth + minor.ResearchLevel * 0.0005);
@@ -47,6 +50,7 @@ public sealed partial class CampaignSimulation
             MinorNations[i] = minor with
             {
                 ProvinceIncome = income,
+                ProvinceCount = provinceCount,
                 ResearchLevel = level,
                 ResearchProgress = progress,
                 Ships = ships,

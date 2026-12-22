@@ -45,6 +45,7 @@ internal static class P1Tests
         yield return ("Polygon minefield areas and tactical pre-battle mine damage work", PolygonAndTacticalMinefields);
         yield return ("Alliance blocs stack blockade power, ally lists and coalition blockade detection", BlockadeAllianceBlocs);
         yield return ("Mission range, damage, move_aside, random_pos and difficulty limits apply", MissionRangeDamageMoveAsideRandomPosAndDifficultyLimits);
+        yield return ("Medium/minor nations own real provinces, run independent diplomacy and fight task-force battles", MinorProvincesDiplomacyAndTaskForceCombat);
     }
 
     private static void Assert(bool cond, string msg)
@@ -761,6 +762,108 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MinorProvincesDiplomacyAndTaskForceCombat()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var real = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 777);
+        var landed = real.MinorNations.FirstOrDefault(m => !m.IsDissolved && m.HasProvinceObjects &&
+            real.MinorProvinces(m.Id).Count >= 2);
+        Assert(landed is not null, "real campaign medium nations own ProvinceState objects");
+        var owned = real.MinorProvinces(landed!.Id);
+        Assert(landed.ProvinceCount == owned.Count &&
+            Math.Abs(landed.ProvinceIncome - owned.Sum(p => p.AnnualIncome)) < 0.01,
+            "minor province count and income match its real province objects");
+        var major = real.Nations.First(n => n.IsMajorPower);
+        var ceded = owned[0];
+        double beforeBudget = major.StateBudget, beforeIncome = landed.ProvinceIncome;
+        int beforeCount = landed.ProvinceCount;
+        Assert(real.TransferProvinceToOwner(ceded, major.Id, "test cession"), "a province transfers to a major owner");
+        var afterCession = real.MinorNationById(landed.Id)!;
+        Assert(ceded.ControllerId == major.Id && afterCession.ProvinceCount == beforeCount - 1 &&
+            Math.Abs(afterCession.ProvinceIncome - (beforeIncome - ceded.AnnualIncome)) < 0.01 &&
+            Math.Abs(major.StateBudget - (beforeBudget + ceded.AnnualIncome)) < 0.01,
+            "minor province transfer moves income and ownership");
+        foreach (var remaining in real.MinorProvinces(landed.Id).ToList())
+            Assert(real.TransferProvinceToOwner(remaining, major.Id, "test cession"), "remaining minor province transfers");
+        Assert(real.MinorNationById(landed.Id)!.IsDissolved && real.MinorProvinces(landed.Id).Count == 0 &&
+            real.MinorAlliances.All(a => a.Minor != landed.Id), "a minor with no provinces left dissolves");
+
+        var p = Params(("minor_diplomacy_event_chance", "1"), ("minor_tension_gain", "100"),
+            ("minor_war_tension_threshold", "100"), ("minor_peace_chance", "0"), ("minor_war_min_months", "1"),
+            ("minor_nation_income_growth", "0"), ("minor_nation_research_rate", "0"),
+            ("minor_nation_fleet_build_months", "999"), ("minor_nation_max_ships", "8"));
+        var sim = Sim(p);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        sim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+            { ProvinceCount = 2, Ships = 3, FleetPower = 1200, HasProvinceObjects = false });
+        sim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, true)
+            { ProvinceCount = 2, Ships = 3, FleetPower = 1200 });
+        var places = new List<CampaignPlace>();
+        var stations = new List<FleetStation>();
+        int index = 0;
+        foreach (var nation in sim.Nations)
+        {
+            string home = $"home-{nation.Id}";
+            places.Add(new CampaignPlace(home, $"{nation.DisplayName} port", CampaignPlaceKind.Port, index++ * 3, 50, nation.Id));
+            stations.Add(new FleetStation(nation.Id, $"{nation.DisplayName} port")
+            {
+                HomePortId = home, PatrolAreaId = "sea", LocationId = home,
+            });
+        }
+        places.Add(new CampaignPlace("home-m1", "Minor One port", CampaignPlaceKind.Port, 10, 50, "m1"));
+        places.Add(new CampaignPlace("home-m2", "Minor Two port", CampaignPlaceKind.Port, 13, 50, "m2"));
+        places.Add(new CampaignPlace("sea", "Sea", CampaignPlaceKind.SeaArea, 20, 55));
+        var passages = sim.Nations.Select(n => new SeaPassage($"home-{n.Id}", "sea", 1))
+            .Append(new SeaPassage("home-m1", "sea", 1)).Append(new SeaPassage("home-m2", "sea", 1)).ToArray();
+        sim.ConfigureFleetTheatre(new CampaignMap(places, passages), stations);
+        sim.NextTurn();
+        var warMinor = sim.MinorNations.FirstOrDefault(m => m.WarTargetId is { Length: > 0 });
+        Assert(warMinor is not null && sim.IsMinorAtWarWith(warMinor.Id, warMinor.WarTargetId!),
+            "a minor chooses a rival, raises tension and declares its own war");
+        // Put both minor squadrons at sea at war with each other; they fight an abstract surface action.
+        sim.MinorNations[0] = sim.MinorNations[0] with
+        {
+            RivalId = "m2", Tension = 100f, WarTargetId = "m2", WarStartTurn = sim.CurrentTurn,
+        };
+        sim.MinorNations[1] = sim.MinorNations[1] with
+        {
+            RivalId = "m1", Tension = 100f, WarTargetId = "m1", WarStartTurn = sim.CurrentTurn,
+        };
+        sim.EnsureTaskForces();
+        foreach (string id in new[] { "m1", "m2" })
+        {
+            var force = sim.TaskForces.First(t => t.NationId == id);
+            force.LocationId = "sea";
+            force.PatrolAreaId = "sea";
+            force.Route.Clear();
+            force.InTransit = false;
+            Assert(sim.TaskForcePower(force) > 0f && sim.TaskForceTonnage(force) > 0f,
+                "minor task forces expose power and tonnage");
+        }
+        sim.NextTurn();
+        var m1 = sim.MinorNationById("m1")!;
+        var m2 = sim.MinorNationById("m2")!;
+        Assert(m1.BattlesFought + m2.BattlesFought >= 1 && m1.ShipsLost + m2.ShipsLost >= 1,
+            "minor squadrons fight task-force battles and lose ships");
+        string folder = Directory.CreateTempSubdirectory("openuad-minor-diplo-").FullName;
+        string path = Path.Combine(folder, "minor-diplo.openuad");
+        OpenUadCampaignSave.Write(path, sim);
+        var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+        Assert(loaded.MinorNations.SequenceEqual(sim.MinorNations), "minor diplomacy and battle records persist through save/load");
+
+        var peaceSim = Sim(Params(("minor_diplomacy_event_chance", "0"), ("minor_peace_chance", "1"),
+            ("minor_war_min_months", "1")));
+        peaceSim.MinorNations.Add(new MinorNation("m3", "Minor Three", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 1, FleetPower = 400, WarTargetId = "a", RivalId = "a", Tension = 100f,
+            WarStartTurn = 0,
+        });
+        peaceSim.NextTurn();
+        Assert(peaceSim.MinorNationById("m3")!.WarTargetId is null,
+            "a minor at war can make its own peace after the minimum war length");
     }
 
     private static void MissionRangeDamageMoveAsideRandomPosAndDifficultyLimits()

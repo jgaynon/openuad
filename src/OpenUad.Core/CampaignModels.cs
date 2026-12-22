@@ -113,6 +113,20 @@ public sealed record MinorNation(string Id, string DisplayName, double ProvinceI
     public bool IsDissolved { get; init; }
     /// <summary>Last campaign turn on which monthly progression ran.</summary>
     public int LastProgressTurn { get; init; }
+    /// <summary>True when the minor's provinces are real <see cref="ProvinceState"/> entries in the campaign.</summary>
+    public bool HasProvinceObjects { get; init; }
+    /// <summary>The nation or minor this minor has chosen as its diplomatic rival.</summary>
+    public string? RivalId { get; init; }
+    /// <summary>Tension (0 to 100) between the minor and its rival.</summary>
+    public float Tension { get; init; }
+    /// <summary>The nation or minor this minor is independently at war with, if any.</summary>
+    public string? WarTargetId { get; init; }
+    /// <summary>Campaign turn on which the current minor war began.</summary>
+    public int WarStartTurn { get; init; }
+    /// <summary>Abstract task-force battles fought by this minor.</summary>
+    public int BattlesFought { get; init; }
+    /// <summary>Ships lost in those battles.</summary>
+    public int ShipsLost { get; init; }
 }
 
 /// <summary>A major's alliance with a minor nation and the yearly income it added to the major's state budget.</summary>
