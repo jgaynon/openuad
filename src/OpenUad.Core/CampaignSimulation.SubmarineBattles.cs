@@ -363,12 +363,13 @@ public sealed partial class CampaignSimulation
     }
 
     /// <summary>Lets the computer navies research-gated submarines build slowly during normal campaigns.</summary>
-    private void RunAiSubmarineConstruction()
+    private void RunAiSubmarineConstruction(IReadOnlySet<string>? skipNations = null)
     {
         if (_submarineClasses.Count == 0) return;
         foreach (var nation in Nations)
         {
-            if (nation.IsHuman || nation.IsDisabled || !nation.IsMajorPower || nation.ImportedEconomy is not null) continue;
+            if (nation.IsHuman || nation.IsDisabled || !nation.IsMajorPower || nation.ImportedEconomy is not null ||
+                skipNations?.Contains(nation.Id) == true) continue;
             if (nation.Submarines.Count + nation.SubmarineQueue.Count >= 6) continue;
             var available = AvailableSubmarineClasses(nation);
             if (available.Count == 0) continue;

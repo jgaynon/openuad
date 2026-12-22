@@ -37,7 +37,7 @@ public sealed partial class CampaignSimulation
             double chance = baseChance + (major.LikedNations.Contains(minor.Id, StringComparer.Ordinal) ? likedChance : 0);
             if (NextCampaignUnit() > chance) continue;
             double share = incomeShare * minor.ProvinceIncome;
-            MinorAlliances.Add(new MinorAllianceState(major.Id, minor.Id, CurrentTurn, share));
+            MinorAlliances.Add(new MinorAllianceState(major.Id, minor.Id, Math.Max(0, CurrentTurn), share));
             major.StateBudget += share;
             Report("Diplomacy", $"{minor.DisplayName} joined {major.DisplayName}'s sphere of influence.");
         }

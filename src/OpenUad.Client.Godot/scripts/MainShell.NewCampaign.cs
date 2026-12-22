@@ -270,7 +270,11 @@ public partial class MainShell
             _fleetCreationScreen = null;
         }
         RefreshAllViews();
-        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} - New campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation} ({difficulty}).");
+        string prep = _preparationSummary is { Months: > 0 } summary
+            ? $" Preparation {summary.Months} mo: {summary.ShipsOrdered} ships ordered, {summary.ShipsCommissioned} commissioned, " +
+              $"{summary.SubmarinesOrdered} submarines, {summary.TechnologiesCompleted} technologies, {summary.EventsResolved} events."
+            : "";
+        ResetMapLog($"{_sim.CurrentDate:MMMM yyyy} - New campaign: {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation} ({difficulty}).{prep}");
         SetCampaignFileStatus($"New campaign: {year}, {_sim.Nations.FirstOrDefault(n => n.IsHuman)?.DisplayName ?? nation}, {difficulty}");
         HideMainMenu();
         ShowCampaignMap();

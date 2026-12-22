@@ -56,7 +56,7 @@ public sealed partial class CampaignSimulation
                 Ships = ships,
                 FleetBuildProgress = build,
                 FleetPower = fleetPower,
-                LastProgressTurn = CurrentTurn,
+                LastProgressTurn = Math.Max(0, CurrentTurn),
             };
         }
     }

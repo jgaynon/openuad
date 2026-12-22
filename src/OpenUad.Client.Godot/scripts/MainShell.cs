@@ -33,6 +33,7 @@ public partial class MainShell : Control
     private OutfittedShip? _ship;
     private static readonly string[] ShipClassOrder = { "bb", "bc", "ca", "cl", "dd", "tb", "tr" };
     private string _dataSourceLabel = "Synthetic Demo";
+    private PreparationSummary? _preparationSummary;
 
     // HUD widgets
     private Label _dateLabel = null!;
@@ -782,6 +783,7 @@ public partial class MainShell : Control
 
     private void PrepareFleets(bool skipHumanFleet = false, int? preparationYears = null)
     {
+        _preparationSummary = null;
         if (_demoCampaign)
         {
             PrepareDemoCampaign();
@@ -802,12 +804,14 @@ public partial class MainShell : Control
         if (enemyHulls.Count == 0) return;
         if (!skipHumanFleet && humanHulls.Count > 0) AddFleetShips(human, humanHulls, 0, humanHulls.Count, side: 0);
         AddFleetShips(_enemyNation, enemyHulls, 0, enemyHulls.Count, side: 1);
-        // Other major nations get pre-warmed fleets via §21; player and primary rival keep their 3D-outfitted squadrons
-        // at turn 0 while live AI building is enabled for every AI major (including the primary rival).
-        var skip = new HashSet<string>(StringComparer.Ordinal) { _enemyNation.Id };
+        // Simulate the selected preparation period month by month (economy, research, shipyard/AI building, minors and
+        // events) before turn 0. The player and primary rival keep their 3D-outfitted squadrons on top of that.
+        float prepYears = preparationYears ?? _sim.Params.GetFloat("fleet_generation_years", 5f);
+        int prepMonths = Math.Max(0, (int)(prepYears * 12f));
+        var skipPrepFleet = new HashSet<string>(StringComparer.Ordinal) { _enemyNation.Id };
+        _preparationSummary = _sim.SimulatePreparationMonths(_gameData, _shipCatalog, prepMonths,
+            maxShipsPerNation: 12, maxConcurrentBuilds: 3, skipFleetNations: skipPrepFleet, skipNations: skipPrepFleet);
         _sim.ConfigureAiShipbuilding(_gameData, _shipCatalog);
-        _sim.GenerateStartingFleets(_gameData, _shipCatalog, skipHuman: true, preparationYears: preparationYears,
-            maxShipsPerNation: 12, skipNations: skip);
         ConfigureDefaultFleetTheatre(_sim);
         ApplyTheatrePortCapacities(_sim);
         RefreshFleetView();

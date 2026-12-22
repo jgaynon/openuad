@@ -48,6 +48,7 @@ internal static class P1Tests
         yield return ("Medium/minor nations own real provinces, run independent diplomacy and fight task-force battles", MinorProvincesDiplomacyAndTaskForceCombat);
         yield return ("AI needed-tonnage planning sizes detachments per front and adapts to enemy strength", AiNeededTonnageFrontPlanning);
         yield return ("Mission acc weather, flags and Hard/Legendary limits parse and apply", MissionAccFlagsAndHigherDifficultyLimits);
+        yield return ("Full preparation months simulate economy, research, AI fleets, minor progression and events before turn 0", FullPreparationMonthsSimulation);
     }
 
     private static void Assert(bool cond, string msg)
@@ -764,6 +765,53 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void FullPreparationMonthsSimulation()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var baseline = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 909);
+        var prepared = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 909);
+        var zero = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 909);
+        var zeroSummary = zero.SimulatePreparationMonths(data, catalog, 0);
+        Assert(zeroSummary.Months == 0 && zero.CurrentTurn == 0 && zero.Nations.All(n => n.Fleet.Count == 0),
+            "zero preparation months leaves a fresh campaign unchanged");
+        var summary = prepared.SimulatePreparationMonths(data, catalog, 24, maxShipsPerNation: 8, maxConcurrentBuilds: 2);
+        Assert(summary.Months == 24 && summary.ShipsOrdered > 0 && prepared.CurrentTurn == 0 &&
+            prepared.CurrentDate.Year == 1900 && prepared.CurrentDate.Month == 1,
+            $"preparation runs 24 months and restores turn 0 (ordered={summary.ShipsOrdered})");
+        Assert(prepared.Nations.Where(n => !n.IsHuman).Any(n => n.Fleet.Count > 0 || n.Shipyard.Count > 0) &&
+            summary.ShipsCommissioned + summary.ShipsOrdered > 0,
+            "preparation simulates AI shipbuilding and shipyard commissioning");
+        double baseBudget = baseline.Nations.Where(n => n.IsMajorPower).Sum(n => n.StateBudget);
+        double prepBudget = prepared.Nations.Where(n => n.IsMajorPower).Sum(n => n.StateBudget);
+        Assert(Math.Abs(prepBudget - baseBudget) > 1.0,
+            $"preparation economy ticks change state budgets ({baseBudget} -> {prepBudget})");
+        double baseProgress = baseline.Nations.Sum(n => n.Technologies.Sum(t => (double)t.Progress));
+        double prepProgress = prepared.Nations.Sum(n => n.Technologies.Sum(t => (double)t.Progress));
+        Assert(Math.Abs(prepProgress - baseProgress) > 0.01 || summary.TechnologiesCompleted > 0,
+            "preparation research ticks change technology progress");
+        Assert(prepared.MinorNations.Any(m => baseline.MinorNationById(m.Id) is { } b && Math.Abs(m.ProvinceIncome - b.ProvinceIncome) > 0.01),
+            "preparation progresses medium/minor nation income");
+        Assert(summary.EventsResolved > 0 &&
+            prepared.Nations.Any(n => n.UsedEvents.Count > baseline.Nation(n.Id)!.UsedEvents.Count),
+            $"preparation auto-resolves random events (resolved={summary.EventsResolved})");
+
+        var twin = CampaignFactory.CreateFromData(data, 1900, "britain", CampaignDifficulty.Normal, seed: 909);
+        var twinSummary = twin.SimulatePreparationMonths(data, catalog, 24, maxShipsPerNation: 8, maxConcurrentBuilds: 2);
+        Assert(twinSummary.ShipsOrdered == summary.ShipsOrdered &&
+            twin.Nations.Select(n => n.Fleet.Count).SequenceEqual(prepared.Nations.Select(n => n.Fleet.Count)) &&
+            twin.Nations.All(n => Math.Abs(n.StateBudget - prepared.Nation(n.Id)!.StateBudget) < 1e-6),
+            "preparation is deterministic for the same seed and campaign data");
+
+        string folder = Directory.CreateTempSubdirectory("openuad-prep-").FullName;
+        string path = Path.Combine(folder, "prepared.openuad");
+        OpenUadCampaignSave.Write(path, prepared);
+        var loaded = OpenUadCampaignSave.Read(path, prepared.Params, prepared.BattleRules);
+        Assert(loaded.CurrentTurn == 0 && loaded.Nations.All(n => n.Fleet.Count == prepared.Nation(n.Id)!.Fleet.Count &&
+            n.Technologies.Count(t => t.IsResearched) == prepared.Nation(n.Id)!.Technologies.Count(t => t.IsResearched)),
+            "prepared campaigns save and reload cleanly at turn 0");
     }
 
     private static void MissionAccFlagsAndHigherDifficultyLimits()

@@ -96,7 +96,7 @@ public sealed partial class CampaignSimulation
                 minor = minor with { Tension = tension };
                 if (tension >= threshold)
                 {
-                    minor = minor with { WarTargetId = rival, WarStartTurn = CurrentTurn, Tension = 100f };
+                    minor = minor with { WarTargetId = rival, WarStartTurn = Math.Max(0, CurrentTurn), Tension = 100f };
                     Report("Diplomacy", $"{minor.DisplayName} declared war on {OwnerDisplayName(rival)}.");
                 }
             }

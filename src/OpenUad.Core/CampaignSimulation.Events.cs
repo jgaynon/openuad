@@ -127,12 +127,14 @@ public sealed partial class CampaignSimulation
     }
 
     /// <summary>Rolls this month's events for every major nation; the player's are left pending in interactive play.</summary>
-    private void RollEventsForTurn(bool interactive)
+    private int RollEventsForTurn(bool interactive, IReadOnlySet<string>? skipNations = null)
     {
-        if (_events.Count == 0 || Nations.Count == 0) return;
+        if (_events.Count == 0 || Nations.Count == 0) return 0;
         float chance = Params.GetFloat("event_chance_happen_one", 50f);
-        if (chance <= 0f) return;
-        foreach (var nation in Nations.Where(n => n.IsMajorPower && !n.IsDisabled).ToList())
+        if (chance <= 0f) return 0;
+        int fired = 0;
+        foreach (var nation in Nations.Where(n => n.IsMajorPower && !n.IsDisabled &&
+                     skipNations?.Contains(n.Id) != true).ToList())
         {
             if (nation.IsHuman && _pendingEvents.Any(e => e.NationId == nation.Id)) continue;
             var random = new BattleRandom(AiPersonality.Mix($"events/{nation.Id}/{CurrentTurn}", RandomSeed));
@@ -169,8 +171,10 @@ public sealed partial class CampaignSimulation
             }
             var answer = instance.Answers[random.Index(instance.Answers.Count)];
             string message = ApplyEventAnswer(nation, instance, answer);
+            fired++;
             Report("Event", $"{nation.DisplayName}: {instance.Title} — {message}");
         }
+        return fired;
     }
 
     private bool EventAllowed(EventTemplate template, NationState nation)
