@@ -10,7 +10,7 @@ namespace OpenUad.Core.Battle;
 /// follow the game's formulas through <see cref="BattleRules"/>, and so do shell flight, the choice of shell and torpedoes.
 /// Ship handling, target choice, aiming progress, where on the ship a shell lands and gun hit points are OpenUAD's own simple rules.
 /// </summary>
-public sealed class BattleSimulation
+public sealed partial class BattleSimulation
 {
     public const float TickSeconds = 0.25f;
     private const float UpkeepSeconds = 3f;
@@ -153,6 +153,61 @@ public sealed class BattleSimulation
 
     /// <summary>Whether any division of <paramref name="side"/> can lay smoke now.</summary>
     public bool CanLaySmoke(int side) => _divisions.Any(d => d.Side == side && CanLaySmoke(d));
+
+    /// <summary>Sets the shell choice for one ship in this battle.</summary>
+    public bool SetShellOrder(BattleShip ship, BattleShellOrder order)
+    {
+        if (!_ships.Contains(ship) || ship.IsSunk) return false;
+        ship.ShellOrder = order;
+        return true;
+    }
+
+    /// <summary>Sets the fire discipline for one ship; Off stops fire, the others change when and how far it fires.</summary>
+    public bool SetShootMode(BattleShip ship, BattleShootMode mode)
+    {
+        if (!_ships.Contains(ship) || ship.IsSunk) return false;
+        ship.ShootMode = mode;
+        return true;
+    }
+
+    /// <summary>Sets the guard, follow or independent order of one division.</summary>
+    public bool SetDivisionGuard(BattleDivision division, DivisionGuardOrder order)
+    {
+        if (!_divisions.Contains(division) || division.Leader is null) return false;
+        if (order == DivisionGuardOrder.None)
+        {
+            Guard(division, null);
+            StopFollowing(division);
+            return true;
+        }
+        var own = _divisions.Where(d => d.Side == division.Side && d != division && d.Leader is not null)
+            .OrderByDescending(d => d.Ships.Any(s => s.Spec.IsFlagship && !s.IsSunk)).ThenBy(d => d.Id).ToArray();
+        if (own.Length == 0) return false;
+        var guarded = own[0];
+        if (order == DivisionGuardOrder.Follow)
+        {
+            var target = guarded.Ships.LastOrDefault(s => !s.IsSunk) ?? guarded.Leader;
+            return target is not null && FollowShip(division, target);
+        }
+        Guard(division, guarded, scouting: order == DivisionGuardOrder.Scout);
+        return division.Guards == guarded;
+    }
+
+    /// <summary>Sets the spread of one division.</summary>
+    public bool SetDivisionSpread(BattleDivision division, DivisionSpread spread)
+    {
+        if (!_divisions.Contains(division)) return false;
+        division.Spread = spread;
+        return true;
+    }
+
+    /// <summary>Sets a single division's formation.</summary>
+    public bool SetDivisionFormation(BattleDivision division, DivisionFormation formation)
+    {
+        if (!_divisions.Contains(division)) return false;
+        division.Formation = formation;
+        return true;
+    }
 
     /// <summary>Sets the formation of every division of <paramref name="side"/>.</summary>
     public void SetFormation(int side, DivisionFormation formation)
@@ -1292,7 +1347,11 @@ public sealed class BattleSimulation
             // Train by way of the rest bearing, never through the dead arc behind it.
             float from = Angles.Delta(gun.Bearing - gun.Spec.RestBearing), to = Angles.Delta(wanted - gun.Spec.RestBearing);
             gun.Bearing = Angles.Delta(gun.Spec.RestBearing + Angles.Approach(from, to, (gun.Spec.IsMain ? 3f : 8f) * TickSeconds));
-            if (ship.HoldFire || !bears || MathF.Abs(from - to) > 1.5f || gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
+            float aimTolerance = ship.ShootMode == BattleShootMode.Aggressive ? 5f : 1.5f;
+            if (ship.HoldFire || ship.ShootMode == BattleShootMode.Off || !bears || MathF.Abs(from - to) > aimTolerance ||
+                gun.ReloadLeft > 0f || gun.Ammo <= 0) continue;
+            // "Save" fire holds fire at long range (beyond three quarters of the gun's reach) to conserve ammunition.
+            if (ship.ShootMode == BattleShootMode.Save && !gun.Spec.IsCasemate && distance > mark.RangeMeters * 0.75f) continue;
             if (!(gun.ReloadInterval > 0f && float.IsFinite(gun.ReloadInterval))) continue;
             if (gun.AimProgress < 1f && gun.FiringSpec.Gun.AimSalvoDelay > 0f)
             {
@@ -1416,7 +1475,12 @@ public sealed class BattleSimulation
         // The game solves the flight for an AP shell and keeps it when it then picks HE.
         var arc = _rules.Arc(spec.Gun, spec.Mark, ShellType.AP, distance) ?? BattleArc.Instant(distance);
         var armor = target.Spec.Armor;
-        var shell = arc.IsInstant ? ShellType.AP : _rules.ChooseShell(spec.Gun, spec.Mark, arc, armor.BeltInches * 25.4f, armor.DeckInches * 25.4f, dx);
+        var shell = ship.ShellOrder switch
+        {
+            BattleShellOrder.Ap => ShellType.AP,
+            BattleShellOrder.He => ShellType.HE,
+            _ => arc.IsInstant ? ShellType.AP : _rules.ChooseShell(spec.Gun, spec.Mark, arc, armor.BeltInches * 25.4f, armor.DeckInches * 25.4f, dx),
+        };
         float lead = MovingMps(target) * arc.FlightTime;
         int shots = Math.Min(gun.Spec.Barrels, gun.Ammo);
         for (int i = 0; i < shots; i++)
@@ -2191,6 +2255,9 @@ public sealed class BattleSimulation
             Add((ulong)((s.Target?.Id ?? -1) + 1));
             Add(s.ManualHelm ? 1UL : 0UL);
             Add((s.HoldFire ? 1UL : 0UL) | (s.HoldTorpedoes ? 2UL : 0UL));
+            // Hashed only off the defaults, so replays recorded before shell and fire orders keep their checksums.
+            if (s.ShellOrder != BattleShellOrder.Auto) Add(0x5E11UL + (ulong)s.ShellOrder);
+            if (s.ShootMode != BattleShootMode.Normal) Add(0xF12EUL + (ulong)s.ShootMode);
             // An order naming a ship from another battle is ignored, so it hashes as no order.
             Add((ulong)((s.OrderedTarget is { } ordered && _ships.Contains(ordered) ? ordered.Id : -1) + 1));
             Add(s.IsSunk ? 1UL : 0UL);

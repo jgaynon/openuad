@@ -21,6 +21,19 @@ public sealed class BattleArc
     public float ImpactVelocity { get; private init; }
     public float ApexMeters { get; private init; }
 
+    /// <summary>Everything needed to continue a shell's flight after a save.</summary>
+    internal (double K, double Terminal, double Vx, double Vy) SaveCoefficients => (_k, _terminal, _vx, _vy);
+
+    /// <summary>Rebuilds a shell's flight from saved values.</summary>
+    internal static BattleArc Restore(bool isInstant, float distanceMeters, float launchDegrees, float descentDegrees,
+        float flightTime, float impactVelocity, float apexMeters, double k, double terminal, double vx, double vy) =>
+        new()
+        {
+            IsInstant = isInstant, DistanceMeters = distanceMeters, LaunchDegrees = launchDegrees,
+            DescentDegrees = descentDegrees, FlightTime = flightTime, ImpactVelocity = impactVelocity,
+            ApexMeters = apexMeters, _k = k, _terminal = terminal, _vx = vx, _vy = vy,
+        };
+
     /// <summary>The flatter of the two paths to a target at the same height, or null when the gun cannot reach it.</summary>
     public static BattleArc? Solve(double muzzleVelocity, double drag, double terminalVelocity, double distanceMeters)
     {

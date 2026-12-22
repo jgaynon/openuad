@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+
+namespace OpenUad.Core;
+
+/// <summary>The three submarine roles in the original's campaign window.</summary>
+public enum SubmarineRole { Defend = 0, Restricted = 1, Unrestricted = 2 }
+
+/// <summary>A row of the game's <c>submarines</c> table.</summary>
+public sealed record SubmarineClassSpec(
+    string Id,
+    string Name,
+    string Tooltip,
+    string Type,
+    float Displacement,
+    float Cost,
+    float Crew,
+    float Attack,
+    float Stealth,
+    float RaidingPower,
+    float HullStrength,
+    float Speed,
+    float RangeKm,
+    float Mines,
+    IReadOnlySet<string> SpecialTypes,
+    IReadOnlySet<string> Countries);
+
+/// <summary>One submarine afloat. Boats are a separate arm from surface ships, as in the original.</summary>
+public sealed record SubmarineState(
+    string Id,
+    string Name,
+    string ClassId,
+    int Role = 0,
+    bool Mothballed = false,
+    float Condition = 1f,
+    float Fuel = 100f,
+    float Training = 0f,
+    double Upkeep = 0)
+{
+    public SubmarineRole SubRole => (SubmarineRole)Math.Clamp(Role, 0, 2);
+}
+
+/// <summary>An unfinished submarine in a nation's submarine construction queue.</summary>
+public sealed record SubmarineOrder(string ClassId, string Name, double PaidCost, int MonthsRemaining);
+
+/// <summary>A minefield laid either by ships or submarines at a map location.</summary>
+public sealed class MinefieldState
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string OwnerId { get; set; } = "";
+    /// <summary>Map place id (sea area or port) the field lies in.</summary>
+    public string LocationId { get; set; } = "";
+    public float RadiusKm { get; set; }
+    /// <summary>Field strength in mine-laying value units; 0 when swept.</summary>
+    public float Strength { get; set; }
+    public int CreatedTurn { get; set; }
+    public bool Active { get; set; } = true;
+    /// <summary>Submarines lay deep-water fields that also count as raiding zones.</summary>
+    public bool SubmarineLaid { get; set; }
+}
+
+/// <summary>A blockade of one nation (and its allies) by another and its allies, with a countdown when it ends.</summary>
+public sealed class BlockadeState
+{
+    public string BlockaderId { get; set; } = "";
+    public string BlockedId { get; set; } = "";
+    public List<string> BlockaderAllies { get; set; } = new();
+    public List<string> BlockedAllies { get; set; } = new();
+    public float BlockaderPower { get; set; }
+    public float BlockedPower { get; set; }
+    public int StartTurn { get; set; }
+    public bool Active { get; set; } = true;
+    public bool Ending { get; set; }
+    public int EndingTurnsLeft { get; set; }
+    /// <summary>0 to 1: share of the blocked nation's trade the blockader controls.</summary>
+    public float Influence { get; set; }
+    public string Key => $"{BlockaderId}|{BlockedId}";
+}
+
+/// <summary>A row of the game's <c>canals</c> table.</summary>
+public sealed record CanalSpec(
+    string Id,
+    string Name,
+    string ProvinceId,
+    int AvailabilityYear,
+    double Longitude,
+    double Latitude);
+
+/// <summary>A canal's campaign state: it opens once the year reaches its availability and its province exists.</summary>
+public sealed class CanalState
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string ProvinceId { get; set; } = "";
+    public int AvailabilityYear { get; set; }
+    public double Longitude { get; set; }
+    public double Latitude { get; set; }
+    public bool Open { get; set; }
+    public int OpenedTurn { get; set; } = -1;
+}
+
+/// <summary>
+/// A task force on the campaign map. New campaigns start with one national fleet; players can split ships
+/// into more task forces, merge them, set role and repair priority, and give patrol, move or dock orders.
+/// </summary>
+public sealed class TaskForceState
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string NationId { get; set; } = "";
+    /// <summary>Names of the ships assigned to this task force (a ship belongs to at most one).</summary>
+    public List<string> ShipNames { get; set; } = new();
+    public string HomePortId { get; set; } = "";
+    public string LocationId { get; set; } = "";
+    public string? PatrolAreaId { get; set; }
+    /// <summary>Remaining place ids on the route (destination last); empty when in port or on station.</summary>
+    public List<string> Route { get; set; } = new();
+    public int LegMonthsRemaining { get; set; }
+    /// <summary>True when the force's current location is a sea area and it is under way.</summary>
+    public bool InTransit { get; set; }
+    /// <summary>0 in being, 1 sea control, 2 limited, 3 invade, 4 protect, 5 defend.</summary>
+    public int RoleIndex { get; set; }
+    public int RepairPriority { get; set; } = 1;
+    public bool HasSupply { get; set; } = true;
+    public int CreatedTurn { get; set; }
+    /// <summary>True for the original single national fleet, whose movement also drives the old theatre station.</summary>
+    public bool IsMain { get; set; }
+
+    public bool IsAtSea => !string.IsNullOrEmpty(LocationId) && Route.Count == 0 && LocationId != HomePortId;
+}
+
+/// <summary>A scripted mission row parsed from the game's <c>missions</c> table.</summary>
+public sealed record MissionSpec(
+    string Id,
+    string Name,
+    bool Enabled,
+    bool Playable,
+    string Briefing,
+    string DetailedBriefing,
+    float TimeLimitMinutes,
+    float MoneyLimit,
+    string VictoryCondition,
+    string AllowedHulls,
+    int ShipLimit,
+    string AllyHulls,
+    int PlayerYear,
+    string EnemyHulls,
+    int EnemyYear,
+    float Distance,
+    float Spread,
+    string CustomParams,
+    IReadOnlyList<string> Choices)
+{
+    public string Picture { get; init; } = "";
+    /// <summary>Enemy ships as (hull token or name, amount, size ratio).</summary>
+    public IReadOnlyList<MissionHullEntry> EnemyHullEntries { get; init; } = Array.Empty<MissionHullEntry>();
+    public IReadOnlyList<MissionHullEntry> PlayerHullEntries { get; init; } = Array.Empty<MissionHullEntry>();
+}
+
+public sealed record MissionHullEntry(string Hull, int Amount, float SizeRatio);
+
+/// <summary>Skirmish setup choices shared by the tactical setup panel and the mission builder.</summary>
+public sealed class SkirmishSetup
+{
+    public string PlayerNation { get; set; } = "britain";
+    public string EnemyNation { get; set; } = "germany";
+    public int PlayerYear { get; set; } = 1900;
+    public int EnemyYear { get; set; } = 1900;
+    public Dictionary<string, int> PlayerShips { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, int> EnemyShips { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public float DistanceMeters { get; set; } = 8000f;
+    public float PlayerSpread { get; set; } = 1f;
+    public float EnemySpread { get; set; } = 1f;
+    /// <summary>One of the weather table's names, or empty for a rolled condition.</summary>
+    public string Weather { get; set; } = "";
+    public int DaytimeIndex { get; set; } = -1;
+    public ulong Seed { get; set; } = 42UL;
+}
+
+/// <summary>The ship shell preference in a tactical battle.</summary>
+public enum BattleShellOrder { Auto = 0, Ap = 1, He = 2 }
+
+/// <summary>The fire discipline of a ship's guns.</summary>
+public enum BattleShootMode { Off = 0, Save = 1, Normal = 2, Aggressive = 3 }
+
+/// <summary>Guard orders a division can be given in battle.</summary>
+public enum DivisionGuardOrder { None = 0, Screen = 1, Follow = 2, Scout = 3 }

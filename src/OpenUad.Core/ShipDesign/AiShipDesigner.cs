@@ -70,9 +70,23 @@ public static class AiShipDesigner
         string shipName,
         BattleRandom random)
     {
-        if (!catalog.ShipTypes.TryGetValue(shipClass, out var shipType)) return null;
         var hull = PickHull(catalog, nationId, shipClass, year, random);
         if (hull is null) return null;
+        return DesignShipOnHull(data, catalog, hull, nationId, year, shipName, random);
+    }
+
+    /// <summary>Designs a battle-ready surface warship on a specified hull, for scripted missions and skirmishes.</summary>
+    public static (FleetShip Ship, float Cost)? DesignShipOnHull(
+        LoadedGameData data,
+        ShipCatalog catalog,
+        PartSpec hull,
+        string nationId,
+        int year,
+        string shipName,
+        BattleRandom random)
+    {
+        string shipClass = hull.Params.ShipType;
+        if (!catalog.ShipTypes.TryGetValue(shipClass, out var shipType)) return null;
 
         float minTons = hull.TonnageMin > 0f ? hull.TonnageMin : hull.TonnageMax * 0.5f;
         float maxTons = MathF.Max(minTons, hull.TonnageMax);

@@ -197,7 +197,10 @@ public partial class MainShell
                     rival.Fleet.Clear(); rival.Fleet.AddRange(keepR);
                     if (encounter is not null)
                     {
-                        _battle.StartFleetBattle(encounter, _fleetOutfits);
+                        _battle.BattleKind = "campaign";
+        _battle.StandaloneEngagement = false;
+        _battle.CanSaveBattle = false;
+        _battle.StartFleetBattle(encounter, _fleetOutfits);
                         _tabs.CurrentTab = _battle.GetIndex();
                         _battle.AdvanceFleetBattle(30f);
                         GD.Print($"[OpenUAD] Vanilla battle opened: {human.DisplayName} vs {rival.DisplayName} ({encounter.Fleet.Count} ships)");

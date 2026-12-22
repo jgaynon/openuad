@@ -299,6 +299,7 @@ public sealed partial class CampaignSimulation
         relation.PeaceOfferCooldownTurns = 0;
         relation.ActionCooldowns = new int[6];
         relation.Tension = Math.Max(relation.Tension, -50f);
+        RemoveBlockadesForPair(relation);
         var first = relation.NationA; var second = relation.NationB;
         CallToArms.RemoveAll(c => (c.AllyId == first && c.EnemyId == second) || (c.AllyId == second && c.EnemyId == first));
     }

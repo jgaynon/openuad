@@ -144,6 +144,8 @@ public partial class MainShell
         controls.AddChild(_mapCancel);
         _mapRival = ChartLabel(controls);
         _mapBlockades = ChartLabel(controls);
+        BuildTaskForceManagement(controls);
+        BuildBlockadeManagement(controls);
 
         _importedPanel = new VBoxContainer { Visible = false };
         _importedPanel.AddThemeConstantOverride("separation", 8);
@@ -359,6 +361,10 @@ public partial class MainShell
             _mapInfoBox.AddChild(breakdown);
         }
         _mapInfoBox.AddChild(Ui.KeyValueRow("Building", human.Shipyard.Count(o => o.MonthsRemaining > 0).ToString()));
+        var fleetSummary = _sim.FleetSummary(human);
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Task forces", $"{fleetSummary.TaskForces} ({fleetSummary.NavyPower:N0} power)"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Submarines", $"{fleetSummary.Submarines} ({fleetSummary.SubmarinesBuilding} building)"));
+        _mapInfoBox.AddChild(Ui.KeyValueRow("Blockade", human.IsBlockaded ? "Trade blockaded" : fleetSummary.Blockades > 0 ? "Waging blockade" : "None"));
         int researched = human.Technologies.Count(t => t.IsResearched);
         _mapInfoBox.AddChild(Ui.KeyValueRow("Technology", human.Technologies.Count > 0
             ? $"{100f * researched / human.Technologies.Count:F0}% researched" : "—"));
@@ -884,7 +890,10 @@ public partial class MainShell
         _enemyNation = opponent;
         try
         {
-            _battle.StartFleetBattle(encounter, _fleetOutfits);
+            _battle.BattleKind = "campaign";
+        _battle.StandaloneEngagement = false;
+        _battle.CanSaveBattle = false;
+        _battle.StartFleetBattle(encounter, _fleetOutfits);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)
         {

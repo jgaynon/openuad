@@ -166,8 +166,15 @@ public sealed class NationState
     public float ShipyardExpansionAmount { get; set; }
     /// <summary>Designs the player saved in this campaign.</summary>
     public List<OpenUad.Core.ShipDesign.ShipBlueprint> Designs { get; } = new();
+    /// <summary>The nation's submarines afloat.</summary>
+    public List<SubmarineState> Submarines { get; } = new();
+    /// <summary>Unfinished submarine orders, in construction order.</summary>
+    internal List<SubmarineOrder> SubmarineQueue { get; } = new();
+    public IReadOnlyList<SubmarineOrder> SubmarineOrders => SubmarineQueue;
     /// <summary>Random events this nation has already seen, so each fires once per campaign.</summary>
     public List<string> UsedEvents { get; } = new();
+    /// <summary>Set each month while the nation's trade is under an enemy blockade; not saved.</summary>
+    public bool IsBlockaded { get; set; }
     public double ShipMaintenanceExpense { get; set; }
     /// <summary>
     /// Whether the nation's own (theatre) fleet is away from port. Kept current by the simulation from the fleet's

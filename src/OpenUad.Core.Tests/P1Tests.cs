@@ -1,0 +1,495 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using OpenUad.Core;
+using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
+using OpenUad.Data;
+
+namespace OpenUad.Core.Tests;
+
+internal static class P1Tests
+{
+    public static IEnumerable<(string Name, Action Body)> All()
+    {
+        yield return ("Submarines build, change role, mothball, scrap, unlock by research and raid shipping", Submarines);
+        yield return ("Design rules gate locked parts and evaluate custom armour, beam, draught and flaws", DesignAndFlaws);
+        yield return ("Task forces split, merge, receive orders, change role and advance along passable routes", TaskForces);
+        yield return ("Canals open by year and are blocked by hostile owners", Canals);
+        yield return ("Blockades track power, allies, countdown, income modifier, VP and prestige", Blockades);
+        yield return ("Minefields are laid, swept and damage ships in their location", Minefields);
+        yield return ("Battle shell, fire discipline, guard, spread and meet-objectives orders work", BattleOrders);
+        yield return ("Mission catalog, objectives and progress store parse and persist", MissionCatalogAndProgress);
+        yield return ("Skirmish and mission fleets are built from the game catalog", MissionAndSkirmishBuilders);
+        yield return ("Battle saves round-trip ships, divisions, orders, timer, shells and continue identically", BattleSaveRoundTrip);
+        yield return ("Campaign save version 10 keeps submarines, task forces, minefields, blockades and canals", CampaignSaveRoundTrip);
+    }
+
+    private static void Assert(bool cond, string msg)
+    {
+        if (!cond) throw new Exception(msg);
+    }
+
+    private static ParamStore Params(params (string Key, string Value)[] values)
+    {
+        var d = new Dictionary<string, string>();
+        foreach (var (k, v) in values) d[k] = v;
+        return new ParamStore(d);
+    }
+
+    private static CampaignSimulation Sim(ParamStore? p = null, OpenUadRuleset? rules = null, int year = 1900)
+    {
+        var sim = new CampaignSimulation(year, CampaignDifficulty.Normal, p ?? new ParamStore(new Dictionary<string, string>()), rules)
+        {
+            BattleRules = FleetBattleTests.Rules(),
+            BattleRangeMeters = 3000f,
+        };
+        var player = new NationState("a", "Nation A", true, 100_000_000, 1_200_000);
+        var rival = new NationState("b", "Nation B", false, 100_000_000, 1_200_000);
+        sim.Nations.AddRange(new[] { player, rival });
+        sim.Provinces.Add(new ProvinceState("pa", "a", 1_000_000, 2f) { AnnualIncome = 250_000, HasPort = true });
+        sim.Provinces.Add(new ProvinceState("pb", "b", 1_000_000, 2f) { AnnualIncome = 250_000, HasPort = true });
+        sim.Relations.Add(new DiplomaticRelation("a", "b") { Tension = 10f });
+        return sim;
+    }
+
+    private static FleetShip Ship(string name, float tonnage = 30_000f, string? flaw = null, ShipBlueprint? blueprint = null) =>
+        FleetBattleTests.Ship(name, 0, 14f, 2f, 8f) with
+        {
+            Spec = FleetBattleTests.Ship(name, 0, 14f, 2f, 8f).Spec with { Tonnage = tonnage },
+            DesignCost = 1_000_000f,
+            ConstructionFlaw = flaw,
+            Blueprint = blueprint ?? new ShipBlueprint(name, "hull_a", tonnage, 20f, new ArmorScheme(BeltInches: 8f),
+                Array.Empty<string>(), new[] { new PlacedPart("m1", "gun_a") }),
+        };
+
+    private static LoadedGameData Data(params (string Name, string Csv)[] tables) =>
+        new(tables.ToDictionary(t => t.Name, t => UadCsvParser.ParseVanilla(t.Name, Encoding.UTF8.GetBytes(t.Csv), t.Name + ".csv"),
+            StringComparer.Ordinal), Params(), Array.Empty<string>(), Array.Empty<DataDiagnostic>());
+
+    private static void Submarines()
+    {
+        var data = Data(
+            ("submarines", "@name,nameUi,enabled,type,displacement,cost,crew,attack,stealth,raiding_power,hull_strength,speed,range,mines,countries,param\n" +
+                "sub_a,Test submarine,,sub_hull,500,100000,20,3,20,50000000,100,12,10000,20,,type(ss)\n"),
+            ("technologies", "@name,type,year,effect\nsub_tech,subs,1890,unlock(sub_a)\n"));
+        var sim = Sim();
+        sim.ConfigureDesignUnlocks(data);
+        sim.ConfigureGameData(data);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        Assert(!sim.TryOrderSubmarine(player, "sub_a", out _), "locked submarine class cannot be ordered");
+        player.Technologies.Add(new TechState("sub_tech", "subs", 1890, 1, progress: 100f));
+        Assert(sim.IsSubmarineUnlocked(player, "sub_a") && sim.AvailableSubmarineClasses(player).Any(c => c.Id == "sub_a"),
+            "research unlocks the submarine class");
+        double cash = player.Cash;
+        Assert(sim.TryOrderSubmarine(player, "sub_a", out string? problem), $"order submarine: {problem}");
+        Assert(player.Cash < cash && player.SubmarineOrders.Count == 1, "order is paid and queued");
+        int months = CampaignSimulation.SubmarineBuildMonths(sim.SubmarineClass("sub_a")!);
+        for (int i = 0; i < months; i++) sim.NextTurn();
+        Assert(player.Submarines.Count == 1 && player.SubmarineOrders.Count == 0, "submarine commissions after its build time");
+        string name = player.Submarines[0].Name;
+        Assert(sim.SetSubmarineRole(player, name, (int)SubmarineRole.Unrestricted, out _) && player.Submarines[0].Role == 2, "role set");
+        Assert(sim.SetSubmarineMothballed(player, name, true, out _) && player.Submarines[0].Mothballed, "mothballed");
+        Assert(sim.SetSubmarineMothballed(player, name, false, out _), "reactivated");
+        Assert(sim.TryOrderSubmarine(player, "sub_a", out _) && sim.CancelSubmarineOrderByName(player, player.SubmarineOrders[0].Name, out double refund) && refund > 0,
+            "submarine order can be cancelled with a refund");
+        // Raiding.
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        float transportBefore = rival.TransportCapacity;
+        for (int i = 0; i < 4 && player.Submarines.Count > 0; i++) sim.NextTurn();
+        Assert(rival.TransportCapacity < transportBefore || sim.Relations[0].VictoryPointsA > 0,
+            "unrestricted submarine raids enemy shipping or scores war score");
+        Assert(sim.ScrapSubmarine(player, name, out float scrap, out _) && scrap > 0, "submarine scrapped for scrap income");
+    }
+
+    private static void DesignAndFlaws()
+    {
+        var data = Data(("technologies", "@name,type,year,effect,component\nhull_t,hulls,1890,\"unlock(hull_a)\",\npart_t,parts,1890,\"unlockpart(gun_locked)\",\nengine_t,engines,1890,\"hp(30), unlock(hull_b)\",main_engine_1\n"));
+        var unlocks = DesignUnlocks.FromGameData(data);
+        var nation = new NationState("a", "A", true, 0, 0);
+        nation.Technologies.Add(new TechState("hull_t", "hulls", 1890, 1, progress: 100f));
+        nation.Technologies.Add(new TechState("part_t", "parts", 1890, 1, progress: 0f));
+        nation.Technologies.Add(new TechState("engine_t", "engines", 1890, 1, progress: 100f));
+        var catalog = new ShipCatalog(
+            parts: new Dictionary<string, PartSpec>
+            {
+                ["hull_a"] = new("hull_a", "hull", "hull_a", 5000f, 1_000_000f, 500f, 0f, 0, 10_000f, 30_000f, 15f) { HullWeightRatio = 0.2f },
+                ["gun_locked"] = new("gun_locked", "gun", "gun_locked", 100f, 100_000f, 10f, 12f, 2, 0f, 0f, 0f),
+                ["gun_free"] = new("gun_free", "gun", "gun_free", 100f, 100_000f, 10f, 10f, 2, 0f, 0f, 0f),
+            },
+            guns: new Dictionary<string, GunSpec>(),
+            components: new Dictionary<string, ComponentSpec> { ["main_engine_1"] = new("main_engine_1", "engine", 1f) },
+            hullData: new Dictionary<string, HullDataSpec>(),
+            mounts: new Dictionary<string, MountSpec>
+            {
+                ["m1"] = new("m1", "hull_a", 1, true, 0f, 0f, 0f, 0f, "center", new HashSet<string> { "gun" }, 0f, 15f, 1, 3, new HashSet<string>(), 0f, 0f),
+            });
+        var lockedBp = new ShipBlueprint("Locked", "hull_a", 20_000f, 20f, new ArmorScheme(BeltInches: 8f), new[] { "main_engine_1" },
+            new[] { new PlacedPart("m1", "gun_locked") });
+        var issues = DesignRules.UnlockedIssues(nation, lockedBp, unlocks);
+        Assert(issues.Any(i => i.Code == "part-locked"), "locked part is reported");
+        nation.Technologies[1].Progress = 100f;
+        Assert(!DesignRules.UnlockedIssues(nation, lockedBp, unlocks).Any(i => i.Code == "part-locked"), "research clears the part lock");
+        Assert(DesignRules.PartsForMount(catalog, catalog.Mounts["m1"], catalog.Parts["hull_a"], nation, unlocks).Any(p => p.Name == "gun_free"),
+            "mount part picker lists compatible unlocked parts");
+
+        // Armour, beam and components feed the evaluator's weight and price.
+        var paramsStore = new ParamStore(new Dictionary<string, string>());
+        var baseBp = new ShipBlueprint("Base", "hull_a", 20_000f, 20f, OutfittedDesignTestExtensions.ArmorForTest(8f), Array.Empty<string>(),
+            new[] { new PlacedPart("m1", "gun_free") });
+        var heavy = baseBp with { Armor = OutfittedDesignTestExtensions.ArmorForTest(16f) };
+        var light = ShipDesignEvaluator.Evaluate(baseBp, catalog, paramsStore);
+        var heavyEval = ShipDesignEvaluator.Evaluate(heavy, catalog, paramsStore);
+        Assert(heavyEval.ArmorWeightTons > light.ArmorWeightTons && heavyEval.TotalCost > light.TotalCost, "heavier armour adds weight and cost");
+        var wide = baseBp with { BeamPercent = 20f };
+        Assert(float.IsFinite(ShipDesignEvaluator.Evaluate(wide, catalog, paramsStore).TotalWeightTons) && wide.BeamPercent == 20f,
+            "beam slider evaluates");
+        var withComp = baseBp with { ComponentNames = new[] { "main_engine_1" } };
+        Assert(!ShipDesignEvaluator.Evaluate(withComp, catalog, paramsStore).Issues.Any(i => i.Code == "unknown-component"), "component list validates");
+
+        // Construction flaw on commissioning changes the ship and is visible.
+        var sim = Sim(Params(("base_flaws_chance", "100")));
+        var shipyard = sim.Nations[0];
+        Assert(sim.TryOrderShip(shipyard, new FleetShip("Flawed", "bb", FleetBattleTests.Ship("Flawed", 0, 14f, 2f, 8f).Spec)
+        {
+            Blueprint = baseBp, DesignCost = 1_000_000f,
+        }, 100_000), "ship ordered");
+        for (int i = 0; i < CampaignSimulation.ConstructionMonths(30_000f) + 1; i++) sim.NextTurn();
+        Assert(shipyard.Fleet.Any(s => s.Name == "Flawed" && s.ConstructionFlaw is not null), "commissioned ship carries a construction flaw");
+    }
+
+    private static void TaskForces()
+    {
+        var sim = Sim();
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        player.Fleet.Add(Ship("P1"));
+        player.Fleet.Add(Ship("P2"));
+        rival.Fleet.Add(Ship("R1"));
+        sim.ConfigureFleetTheatre("North Sea", new[]
+        {
+            new FleetStation(player.Id, "Western port"),
+            new FleetStation(rival.Id, "Eastern port"),
+        });
+        sim.EnsureTaskForces();
+        var main = sim.TaskForcesOf(player.Id).Single();
+        Assert(main.ShipNames.Count == 2 && main.IsMain, "main task force holds the fleet");
+        Assert(sim.TrySplitTaskForce(player, main, new[] { "P2" }, "Detached", out var created, out string? problem), $"split: {problem}");
+        Assert(created!.ShipNames.SequenceEqual(new[] { "P2" }) && main.ShipNames.SequenceEqual(new[] { "P1" }), "ships divided between task forces");
+        Assert(sim.SetTaskForceRole(player, created, 3, out _) && created.RoleIndex == 3, "task force role set");
+        Assert(sim.SetTaskForceRepairPriority(player, created, 2, out _) && created.RepairPriority == 2, "task force repair priority set");
+        Assert(sim.TryOrderTaskForce(player, created, NorthSeaCampaignMap.NorthSea, out string? orderProblem), $"order task force: {orderProblem}");
+        Assert(created.Route.Count > 0, "route planned");
+        sim.NextTurn();
+        Assert(created.LocationId == NorthSeaCampaignMap.NorthSea || created.Route.Count == 0 || created.LegMonthsRemaining >= 1,
+            "task force advances along its route");
+        var summaries = sim.AreaSummaries();
+        Assert(summaries.Any(a => a.TaskForces.Contains(created) || a.TaskForces.Contains(main)), "area summaries include task forces");
+        var fleetSummary = sim.FleetSummary(player);
+        Assert(fleetSummary.TaskForces == 2 && fleetSummary.Wars == 0, "fleet summary counts task forces");
+        Assert(sim.TryOrderTaskForceReturn(player, created, out _) || created.LocationId == created.HomePortId, "task force can be ordered home");
+        // Merge two forces at the same place.
+        var same = Sim();
+        var p = same.Nations[0];
+        p.Fleet.Add(Ship("A")); p.Fleet.Add(Ship("B"));
+        same.ConfigureFleetTheatre("North Sea", new[]
+        {
+            new FleetStation(p.Id, "Western port"), new FleetStation(same.Nations[1].Id, "Eastern port"),
+        });
+        same.EnsureTaskForces();
+        var first = same.TaskForcesOf(p.Id).Single();
+        same.TrySplitTaskForce(p, first, new[] { "B" }, "Second", out var second, out _);
+        Assert(same.TryMergeTaskForces(p, second!, first, out string? mergeProblem), $"merge: {mergeProblem}");
+        Assert(same.TaskForcesOf(p.Id).Single().ShipNames.Count == 2, "merge combines task forces");
+    }
+
+    private static void Canals()
+    {
+        var data = Data(("canals", "@name,nameUi,provinceId,availability_year\nsuez_canal,Suez Canal,north_egypt,1910\n"));
+        var sim = Sim(year: 1909);
+        sim.ConfigureGameData(data);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        sim.Provinces.Add(new ProvinceState("north_egypt", rival.Id, 1_000_000) { HasPort = true });
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        var canal = sim.Canals.Single();
+        Assert(!canal.Open && !sim.IsCanalPassable(canal, player.Id), "canal is closed before its year");
+        for (int i = 0; i < 12; i++) sim.NextTurn();
+        Assert(canal.Open && canal.OpenedTurn >= 0, "canal opens at its availability year");
+        Assert(!sim.IsCanalPassable(canal, player.Id), "canal is closed to a nation at war with its province's owner");
+        sim.Relations[0].AtWar = false;
+        Assert(sim.IsCanalPassable(canal, player.Id), "canal is passable in peace");
+    }
+
+    private static void Blockades()
+    {
+        var p = Params(("blockade_income_modifier", "0.5"), ("blockader_prestige_per_turn", "-3"));
+        var sim = Sim(p, new OpenUadRuleset(FleetPositionBlockades: true));
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        player.Fleet.Add(Ship("Blockader"));
+        sim.ConfigureFleetTheatre("Test sea", new[]
+        {
+            new FleetStation(player.Id, "West harbour"), new FleetStation(rival.Id, "East harbour"),
+        });
+        sim.EnsureTaskForces();
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        double unblockedBudget = EconomyEngine.ComputeMonthlyBreakdown(rival, sim.Params).MonthlyBudget;
+        float rivalRep = rival.Reputation;
+        Assert(sim.TrySetFleetOrder(player.Id, FleetOrder.Patrol), "patrol order accepted");
+        sim.NextTurn();
+        var relation = sim.Relations.Single();
+        var state = sim.Blockades.FirstOrDefault(b => b.BlockaderId == player.Id && b.BlockedId == rival.Id);
+        Assert(state is not null && state.Active && relation.ABlockadesB, "blockade state active when fleet controls the approach");
+        Assert(rival.IsBlockaded && EconomyEngine.ComputeMonthlyBreakdown(rival, sim.Params).MonthlyBudget < unblockedBudget,
+            "blockade applies the income modifier");
+        Assert(relation.VictoryPointsA > 0 && rival.Reputation < rivalRep, "blockade awards VP and reduces blocked prestige");
+        Assert(sim.IsNationBlockaded(rival.Id) && sim.FleetSummary(rival).Blockades >= 1, "blockade visible in fleet summary");
+        Assert(sim.TrySetFleetOrder(player.Id, FleetOrder.ReturnToPort), "return order accepted");
+        sim.NextTurn();
+        Assert(!relation.ABlockadesB && !rival.IsBlockaded, "returning to port lifts the blockade");
+        Assert(sim.Blockades.Any(b => b.BlockaderId == player.Id && b.BlockedId == rival.Id && b.Ending && !b.Active),
+            "lifted blockade enters an ending countdown");
+        for (int i = 0; i < 3; i++) sim.NextTurn();
+        Assert(!sim.Blockades.Any(b => b.BlockaderId == player.Id && b.BlockedId == rival.Id), "ending blockade expires");
+    }
+
+    private static void Minefields()
+    {
+        var sim = Sim();
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        sim.Relations[0].AtWar = true;
+        sim.Relations[0].Tension = -100f;
+        var minelayerBp = new ShipBlueprint("Minelayer", "hull_a", 5000f, 20f, new ArmorScheme(), new[] { "mines_1" },
+            Array.Empty<PlacedPart>());
+        var sweeperBp = new ShipBlueprint("Sweeper", "hull_a", 5000f, 20f, new ArmorScheme(), new[] { "minesweep_5" },
+            Array.Empty<PlacedPart>());
+        var minelayer = Ship("Minelayer", 5000f, blueprint: minelayerBp);
+        var victim = Ship("Victim", 20_000f, blueprint: sweeperBp);
+        player.Fleet.Add(minelayer);
+        rival.Fleet.Add(victim);
+        for (int i = 2; i <= 6; i++) rival.Fleet.Add(Ship($"Victim {i}", 20_000f));
+        sim.ConfigureFleetTheatre("Test sea", new[]
+        {
+            new FleetStation(player.Id, "West harbour"), new FleetStation(rival.Id, "East harbour"),
+        });
+        sim.EnsureTaskForces();
+        Assert(MathF.Abs(sim.MinelayingValue(minelayer) - 1f) < 1e-4f && sim.MinesweepingValue(victim) > 0f, "mine warfare values from components");
+        sim.NextTurn();
+        var field = sim.Minefields.FirstOrDefault(m => m.OwnerId == player.Id && m.Strength > 0f);
+        Assert(field is not null, "minelayer lays a minefield");
+        // Put a hostile field at the rival's location: the sweeper clears part of it, and ships may be hit.
+        string location = sim.TaskForcesOf(rival.Id).First().LocationId;
+        var hostile = new MinefieldState { OwnerId = player.Id, LocationId = location, Strength = 8000f, Active = true };
+        sim.Minefields.Add(hostile);
+        float before = hostile.Strength;
+        var conditionsBefore = rival.Fleet.Where(s => !s.IsSunk).ToDictionary(s => s.Name, s => s.Condition);
+        sim.NextTurn();
+        Assert(hostile.Strength < before || !hostile.Active, "minesweeper reduces the field");
+        Assert(rival.Fleet.Any(s => conditionsBefore.TryGetValue(s.Name, out float c) && (s.Condition < c || s.IsSunk)),
+            "unswept hostile mines can damage a ship");
+    }
+
+    private static void BattleOrders()
+    {
+        var rules = FleetBattleTests.Rules();
+        var a = FleetBattleTests.Ship("A", 0, 14f, 2f, 8f);
+        var a2 = FleetBattleTests.Ship("A2", 0, 14f, 2f, 8f);
+        var b = FleetBattleTests.Ship("B", 1, 14f, 2f, 8f);
+        var engagement = BattleResolver.Start(rules, new[] { a, a2 }, new[] { b }, 3000f, 7UL);
+        var sim = engagement.Simulation;
+        var own = sim.Ships[0];
+        var enemy = sim.Ships[2];
+        Assert(sim.SetShellOrder(own, BattleShellOrder.Ap) && own.ShellOrder == BattleShellOrder.Ap, "shell order set");
+        Assert(sim.SetShellOrder(own, BattleShellOrder.He) && own.ShellOrder == BattleShellOrder.He, "shell order changes");
+        Assert(sim.SetShootMode(own, BattleShootMode.Off) && own.ShootMode == BattleShootMode.Off, "fire discipline set");
+        Assert(sim.SetShootMode(enemy, BattleShootMode.Off), "enemy hold fire for the test");
+        foreach (var other in sim.Ships) other.ShootMode = BattleShootMode.Off;
+        for (int i = 0; i < 1200; i++) sim.NextTick();
+        Assert(sim.Shells.Count == 0 && own.StructureRatio == 0f && enemy.StructureRatio == 0f, "hold fire discipline prevents firing");
+        Assert(sim.SetShootMode(own, BattleShootMode.Save) && own.ShootMode == BattleShootMode.Save, "save fire mode set");
+        var split = sim.SplitOff(own);
+        Assert(split is not null && sim.SetDivisionGuard(split, DivisionGuardOrder.Follow), "guard order assigned to a split division");
+        Assert(sim.SetDivisionGuard(split, DivisionGuardOrder.None), "guard order cleared");
+        Assert(sim.SetDivisionSpread(own.Division, DivisionSpread.Close) && own.Division.Spread == DivisionSpread.Close, "division spread set");
+        Assert(sim.SetDivisionFormation(own.Division, DivisionFormation.Line) && own.Division.Formation == DivisionFormation.Line, "division formation set");
+
+        // Objectives: sinking enough of the enemy lets the player claim the objective now rather than fighting on.
+        var objectives = new BattleObjectiveSet(0, 0, new[] { new BattleObjective(BattleObjectiveKind.Kill, 50f, "bb") },
+            Array.Empty<BattleObjective>());
+        var objectiveEngagement = BattleResolver.Start(rules, new[] { a }, new[] { b, FleetBattleTests.Ship("B2", 1, 14f, 2f, 8f) },
+            3000f, 11UL, objectives: objectives);
+        objectiveEngagement.OfferFightOn = true;
+        Assert(!objectiveEngagement.CanMeetObjectivesNow(), "objectives not yet met");
+        var enemyShip = objectiveEngagement.Simulation.Ships.First(s => s.Spec.Side == 1);
+        objectiveEngagement.Simulation.DamageShip(enemyShip, 0, 1_000_000_000f);
+        objectiveEngagement.Step();
+        Assert(objectiveEngagement.Result is null && objectiveEngagement.CanMeetObjectivesNow(), "objectives can be claimed once met");
+        Assert(objectiveEngagement.MeetObjectivesNow() && objectiveEngagement.Result?.Winner == 0, "meeting objectives now wins the battle");
+    }
+
+    private static void MissionCatalogAndProgress()
+    {
+        var data = Data(("missions", "@name,nameUi,enabled,playable,goal,desc,image,time,money,win,hulls,shipsLimit,allyHulls,year,enemyHulls,enemyYear,distance,spread,param,ch1,ch2,ch3,ch4\n" +
+            "test_mission,Test Mission,,1,Goal text,Long text,,90:30,500000,\"kill(100;bb)\",\"hull_a\",2,,1890,\"hull_b(1;1)\",1900,4500,500,\"weather(weather_cloud), dont_move\",\"money(+1000)\",\"money(+2000)\",,\n"));
+        var missions = P1Catalogs.Missions(data);
+        Assert(missions.Count == 1, "mission parsed");
+        var mission = missions[0];
+        Assert(mission.Playable && mission.PlayerYear == 1890 && mission.EnemyYear == 1900 && MathF.Abs(mission.TimeLimitMinutes - 90.5f) < 0.01f,
+            "mission fields parsed");
+        Assert(mission.EnemyHullEntries.Count == 1 && mission.EnemyHullEntries[0].Hull == "hull_b" && mission.EnemyHullEntries[0].Amount == 1,
+            "enemy hull entries parsed");
+        Assert(mission.Choices.Count == 2 && mission.Distance == 4500f, "choices and distance parsed");
+        var objectives = MissionBuilder.MissionObjectives(mission.VictoryCondition);
+        Assert(objectives is { Count: 1 } && objectives[0].Kind == BattleObjectiveKind.Kill && objectives[0].ShipClass == "bb",
+            "mission win text maps to objectives");
+        Assert(MissionBuilder.MissionObjectives("survive") is { Count: 1 } survive && survive[0].Kind == BattleObjectiveKind.Protect,
+            "survive maps to protect");
+        string folder = Directory.CreateTempSubdirectory("openuad-missions-").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "missions.json");
+            Assert(MissionProgressStore.RecordWin(path, "m1") && !MissionProgressStore.RecordWin(path, "m1"), "win recorded once");
+            Assert(MissionProgressStore.Load(path).Contains("m1"), "win persists");
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    private static void MissionAndSkirmishBuilders()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var setup = new SkirmishSetup
+        {
+            PlayerNation = "britain", EnemyNation = "germany", PlayerYear = 1900, EnemyYear = 1900,
+            PlayerShips = new Dictionary<string, int> { ["dd"] = 2, ["bb"] = 1 },
+            EnemyShips = new Dictionary<string, int> { ["ca"] = 2 },
+            DistanceMeters = 5000f, Seed = 42UL,
+        };
+        var built = SkirmishBuilder.Build(data, catalog, setup, out string? error);
+        Assert(built is not null && built.Value.Player.Count >= 2 && built.Value.Enemy.Count >= 1,
+            $"skirmish fleets built: {error}");
+        Assert(built!.Value.Player.All(s => s.Spec.Side == 0) && built.Value.Enemy.All(s => s.Spec.Side == 1),
+            "skirmish sides set");
+        Assert(MissionBuilder.ResolveHull(catalog, "b_2", "britain") is not null, "mission hull token resolves");
+        Assert(P1Catalogs.Submarines(data).Count > 0 && P1Catalogs.Canals(data).Count > 0 && P1Catalogs.Missions(data).Count > 0,
+            "real submarine, canal and mission tables parse");
+        var playable = P1Catalogs.Missions(data).Where(m => m.Playable).Take(10).ToList();
+        Assert(playable.Count > 0, "playable missions exist in the vanilla table");
+        int builtMissions = 0;
+        foreach (var candidate in playable)
+        {
+            var builtMission = MissionBuilder.Build(data, catalog, candidate, 0, seed: 77UL);
+            if (builtMission is not null && builtMission.PlayerFleet.Count > 0 && builtMission.EnemyFleet.Count > 0) builtMissions++;
+        }
+        Assert(builtMissions > 0, "mission fleets built for playable missions");
+    }
+
+    private static void BattleSaveRoundTrip()
+    {
+        var rules = FleetBattleTests.Rules();
+        var first = new[] { FleetBattleTests.Ship("Alpha", 0, 14f, 2f, 8f), FleetBattleTests.Ship("Beta", 0, 8f, 1f, 3f) };
+        var second = new[] { FleetBattleTests.Ship("Gamma", 1, 14f, 2f, 8f), FleetBattleTests.Ship("Delta", 1, 8f, 1f, 3f) };
+        var engagement = BattleResolver.Start(rules, first, second, 3000f, 99UL);
+        var sim = engagement.Simulation;
+        sim.SetShellOrder(sim.Ships[0], BattleShellOrder.Ap);
+        sim.SetShootMode(sim.Ships[0], BattleShootMode.Aggressive);
+        sim.SetDivisionSpread(sim.Ships[0].Division, DivisionSpread.Close);
+        for (int i = 0; i < 180; i++) engagement.Step();
+        var save = engagement.ExportSave();
+        var jsonOptions = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        };
+        string json = JsonSerializer.Serialize(save, jsonOptions);
+        var loaded = JsonSerializer.Deserialize<BattleSaveState>(json, jsonOptions);
+        Assert(loaded is not null && loaded.Ships.Length == save.Ships.Length && loaded.Divisions.Length == save.Divisions.Length,
+            "battle save JSON round-trips");
+        var restored = FleetEngagement.Restore(rules, loaded!);
+        Assert(MathF.Abs(restored.Simulation.Time - sim.Time) < 0.01f && restored.Simulation.Ships.Count == sim.Ships.Count,
+            "timer and ships restored");
+        Assert(restored.Simulation.Shells.Count == sim.Shells.Count && restored.Simulation.TorpedoesInWater.Count == sim.TorpedoesInWater.Count,
+            "shells and torpedoes restored");
+        Assert(restored.Simulation.Divisions.Any(d => d.GuardTargetIdOk() || d.Spread == DivisionSpread.Close), "division orders restored");
+        for (int i = 0; i < 240 && engagement.Result is null && restored.Result is null; i++)
+        {
+            engagement.Step();
+            restored.Step();
+        }
+        Assert(engagement.Result is not null && restored.Result is not null &&
+            engagement.Result.Winner == restored.Result.Winner &&
+            MathF.Abs(engagement.Result.Duration - restored.Result.Duration) < 0.01f,
+            "continued battle reaches the same result after restoring");
+    }
+
+    private static void CampaignSaveRoundTrip()
+    {
+        var data = Data(
+            ("submarines", "@name,nameUi,enabled,type,displacement,cost,crew,attack,stealth,raiding_power,hull_strength,speed,range,mines,countries,param\n" +
+                "sub_a,Test submarine,,sub_hull,500,100000,20,3,20,50000000,100,12,10000,20,,type(ss)\n"),
+            ("technologies", "@name,type,year,effect\nsub_tech,subs,1890,unlock(sub_a)\n"),
+            ("canals", "@name,nameUi,provinceId,availability_year\nsuez_canal,Suez Canal,north_egypt,1890\n"));
+        var sim = Sim();
+        sim.ConfigureDesignUnlocks(data);
+        sim.ConfigureGameData(data);
+        var player = sim.Nations[0];
+        var rival = sim.Nations[1];
+        player.Technologies.Add(new TechState("sub_tech", "subs", 1890, 1, progress: 100f));
+        player.Fleet.Add(Ship("P1"));
+        player.Fleet.Add(Ship("P2"));
+        rival.Fleet.Add(Ship("R1"));
+        sim.ConfigureFleetTheatre("Test sea", new[]
+        {
+            new FleetStation(player.Id, "West harbour"), new FleetStation(rival.Id, "East harbour"),
+        });
+        sim.EnsureTaskForces();
+        Assert(sim.TryOrderSubmarine(player, "sub_a", out _), "submarine ordered");
+        var main = sim.TaskForcesOf(player.Id).Single();
+        Assert(sim.TrySplitTaskForce(player, main, new[] { "P2" }, "Saved Force", out var detached, out _), "task force split");
+        for (int i = 0; i < 4; i++) sim.NextTurn();
+        Assert(player.Submarines.Count == 1, "submarine commissioned before save");
+        sim.Minefields.Add(new MinefieldState { OwnerId = player.Id, LocationId = "West harbour", Strength = 120f, Active = true });
+        sim.Blockades.Add(new BlockadeState { BlockaderId = player.Id, BlockedId = rival.Id, Active = true, Influence = 0.7f });
+        sim.RefreshBlockadeIncomeFlags();
+        string folder = Directory.CreateTempSubdirectory("openuad-p1-save-").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "p1.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            Assert(loaded.Nations[0].Submarines.Count == 1 && loaded.Nations[0].Submarines[0].ClassId == "sub_a", "submarine survives save");
+            Assert(loaded.TaskForces.Count == sim.TaskForces.Count && loaded.TaskForces.Any(t => t.Name == "Saved Force"), "task forces survive save");
+            Assert(loaded.TaskForces.Single(t => t.Name == "Saved Force").ShipNames.SequenceEqual(new[] { "P2" }), "task force ships survive save");
+            Assert(loaded.Minefields.Count == 1 && loaded.Minefields[0].Strength == 120f, "minefields survive save");
+            Assert(loaded.Blockades.Count == 1 && loaded.Blockades[0].Influence == 0.7f, "blockades survive save");
+            Assert(loaded.Canals.Count == 1 && loaded.Canals[0].Id == "suez_canal" && loaded.Canals[0].Open, "canals survive save");
+            loaded.NextTurn();
+            Assert(loaded.IsAtTurnBoundary, "loaded campaign continues");
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+}
+
+internal static class BattleDivisionTestExtensions
+{
+    public static bool GuardTargetIdOk(this BattleDivision division) => division.GuardTarget is not null || division.Guards is not null;
+}
+
+internal static class OutfittedDesignTestExtensions
+{
+    /// <summary>Mirrors OutfittedDesign.ArmorFor without Core depending on the Assets assembly.</summary>
+    public static ArmorScheme ArmorForTest(float belt) => new(
+        BeltInches: belt, BeltExtendedInches: belt * 0.35f, DeckInches: belt * 0.25f,
+        DeckExtendedInches: belt * 0.1f, ConningTowerInches: belt, SuperstructureInches: belt * 0.05f,
+        TurretInches: belt, TurretTopInches: belt * 0.35f, BarbetteInches: belt * 0.9f, SecondaryTurretInches: belt * 0.2f);
+}

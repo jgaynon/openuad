@@ -82,7 +82,26 @@ public sealed partial class CampaignSimulation
         var random = new BattleRandom(AiPersonality.Mix($"{nation.Id}/{ship.Name}/flaws/{CurrentTurn}", RandomSeed));
         if (random.NextFloat() >= chance) return ship;
         string flaw = ConstructionFlaws[random.Index(ConstructionFlaws.Length)];
-        return ship with { ConstructionFlaw = flaw };
+        var flawed = ship with { ConstructionFlaw = flaw };
+        var spec = flawed.Spec;
+        float cost = flawed.DesignCost ?? (spec.Price > 0f ? spec.Price : 0f);
+        return flaw switch
+        {
+            // The original's four flaw families change weight/cost, hull strength or gunnery.
+            "overweight" => flawed with
+            {
+                DesignCost = cost > 0f ? cost * 1.1f : null,
+                Spec = spec with { MaxSpeedKnots = spec.MaxSpeedKnots * 0.95f },
+            },
+            "underweight" => flawed with { DesignCost = cost > 0f ? cost * 0.95f : null },
+            "hull_defects" => flawed with
+            {
+                Condition = MathF.Min(flawed.Condition, 0.9f),
+                Spec = spec with { Survivability = spec.Survivability * 0.9f },
+            },
+            "weapon_defects" => flawed with { Spec = spec with { Accuracy = spec.Accuracy * 0.9f } },
+            _ => flawed,
+        };
     }
 
     private void AdvanceImportedShipyard(NationState nation)

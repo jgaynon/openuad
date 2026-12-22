@@ -107,8 +107,11 @@ public partial class MainShell
         if (at < 0) at = 0;
         SelectHullPartIndex(at);
         _selectedComponents.Clear();
+        _customParts.Clear();
+        _beamPercent = _draughtPercent = 0f;
         OnHullSelected();
         RefreshComponentsPanel();
+        RefreshArmourAndPartsPanel();
     }
 
     private void SaveCurrentDesign()
@@ -138,9 +141,16 @@ public partial class MainShell
         _displacementSlider.SetValueNoSignal(design.TargetDisplacementTons);
         _selectedComponents.Clear();
         foreach (string component in design.ComponentNames) _selectedComponents.Add(component);
+        _customParts.Clear();
+        foreach (var placed in design.PlacedParts) _customParts[placed.MountKey] = placed;
+        _armorScheme = design.Armor;
+        _beamPercent = design.BeamPercent;
+        _draughtPercent = design.DraughtPercent;
+        RefreshArmourAndPartsPanel();
+        _beltSlider.SetValueNoSignal(design.Armor.BeltInches);
+        SetArmorSchemeFromDesign(design);
         Rebuild3DShipPreview();
         _speedSlider.SetValueNoSignal(design.DesignSpeedKnots);
-        _beltSlider.SetValueNoSignal(design.Armor.BeltInches);
         _rangeSlider.SetValueNoSignal(design.OperatingRange);
         _bulkheadsSlider.SetValueNoSignal(design.Survivability);
         _quartersSlider.SetValueNoSignal(design.Quarters);

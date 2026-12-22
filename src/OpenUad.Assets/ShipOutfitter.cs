@@ -101,6 +101,59 @@ public sealed class ShipOutfitter
     }
 
     /// <summary>
+    /// Rebuilds an outfit from a blueprint's placed parts: parts on mounts keep their prefab spots when unchanged, and
+    /// new parts are placed at their mount's position and rotation. Used by the constructor's part layout editor.
+    /// </summary>
+    public OutfittedShip? ApplyBlueprint(OutfittedShip baseShip, ShipBlueprint design, string country = "")
+    {
+        string nation = country.Length > 0 ? country : baseShip.Hull.Countries.FirstOrDefault() ?? "";
+        int grade = Math.Clamp(baseShip.Hull.Params.Generation, 1, 5);
+        var existing = baseShip.Fittings.GroupBy(f => f.MountKey, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var fittings = new List<ShipFitting>();
+        foreach (var placed in design.PlacedParts)
+        {
+            if (!_catalog.Parts.TryGetValue(placed.PartName, out var part)) continue;
+            if (existing.TryGetValue(placed.MountKey, out var same) && same.Part.Name == placed.PartName)
+            {
+                fittings.Add(same);
+                continue;
+            }
+            ShipModel? model = null;
+            GunModelGrade? gunGrade = null;
+            FittingRole role;
+            if (part.Type == "gun")
+            {
+                var found = _catalog.FindGunModel(part.Name, nation, baseShip.Hull.Params.ShipType, grade);
+                if (found is not null) { gunGrade = found; model = _builder.BuildPart(found.Model, found.Scale); }
+                model ??= _builder.BuildPart(part.Model, part.Scale);
+                role = part.MountPoints.Contains("casemate") ? FittingRole.Casemate : FittingRole.MainGun;
+            }
+            else
+            {
+                model = _builder.BuildPart(part.Model, part.Scale);
+                role = part.Type switch
+                {
+                    "tower_main" => FittingRole.MainTower, "tower_sec" => FittingRole.SecondaryTower,
+                    "funnel" => FittingRole.Funnel, "barbette" => FittingRole.Barbette,
+                    "torpedo" => FittingRole.Torpedo, _ => FittingRole.MainTower,
+                };
+            }
+            if (model is null) continue;
+            System.Numerics.Matrix4x4 world;
+            if (existing.TryGetValue(placed.MountKey, out var old))
+                world = old.World;
+            else if (_catalog.Mounts.TryGetValue(placed.MountKey, out var mount))
+                world = System.Numerics.Matrix4x4.CreateRotationY(mount.Rotation * MathF.PI / 180f) *
+                        System.Numerics.Matrix4x4.CreateTranslation(mount.PosX, mount.PosY, mount.PosZ);
+            else
+                continue;
+            fittings.Add(new ShipFitting(role, part, model, placed.MountKey, world, gunGrade));
+        }
+        return new OutfittedShip(baseShip.Hull, baseShip.Tonnage, baseShip.HullModel, fittings);
+    }
+
+    /// <summary>
     /// Reconstructs a real prefab-backed <see cref="OutfittedShip"/> directly from an imported vanilla save's
     /// hull and saved part placements <c>(Name, X, Y, Z, Yaw)</c>.
     /// </summary>

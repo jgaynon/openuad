@@ -149,7 +149,8 @@ public static class OutfittedDesign
         if (!catalog.ShipTypes.TryGetValue(ship.Hull.Params.ShipType, out var type))
             throw new ArgumentException($"Hull '{ship.Hull.Name}' has no known ship type.", nameof(ship));
         var (min, max) = Citadel(ship);
-        return new BattleShipSpec(name ?? ship.Hull.DisplayName, side, type, design.TargetDisplacementTons, ship.HullModel.Size.Z, ship.HullModel.Size.X,
+        float beam = ship.HullModel.Size.X * MathF.Max(0.5f, 1f + design.BeamPercent / 100f);
+        return new BattleShipSpec(name ?? ship.Hull.DisplayName, side, type, design.TargetDisplacementTons, ship.HullModel.Size.Z, beam,
             design.DesignSpeedKnots, design.Armor, min, max,
             Guns(ship, catalog, design.Tech.WeaponDamageBonus, design.Tech).Select(g => g.Spec).ToArray())
         {

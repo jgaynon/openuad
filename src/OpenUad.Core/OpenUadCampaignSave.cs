@@ -11,7 +11,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 9;
+    private const int Version = 10;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -41,6 +41,10 @@ public static class OpenUadCampaignSave
             ConquestEvents = campaign.ConquestEvents.Count > 0 ? campaign.ConquestEvents.ToArray() : null,
             ProvinceBattles = campaign.ProvinceBattles.Count > 0 ? campaign.ProvinceBattles.ToArray() : null,
             PendingEvents = campaign.PendingEvents.Count > 0 ? campaign.PendingEvents.ToArray() : null,
+            Minefields = campaign.Minefields.Count > 0 ? campaign.Minefields.ToArray() : null,
+            Blockades = campaign.Blockades.Count > 0 ? campaign.Blockades.ToArray() : null,
+            Canals = campaign.Canals.Count > 0 ? campaign.Canals.ToArray() : null,
+            TaskForces = campaign.TaskForces.Count > 0 ? campaign.TaskForces.ToArray() : null,
             Outcome = campaign.Outcome,
             FleetMovement = campaign.FleetTheatre is { } theatre
                 ? new FleetMovementSnapshot(null, theatre.Stations.ToArray(),
@@ -106,6 +110,11 @@ public static class OpenUadCampaignSave
         if (snapshot.ConquestEvents is not null) campaign.ConquestEvents.AddRange(snapshot.ConquestEvents);
         if (snapshot.ProvinceBattles is not null) campaign.ProvinceBattles.AddRange(snapshot.ProvinceBattles);
         if (snapshot.PendingEvents is not null) campaign.RestorePendingEvents(snapshot.PendingEvents);
+        if (snapshot.Minefields is not null) campaign.Minefields.AddRange(snapshot.Minefields);
+        if (snapshot.Blockades is not null) campaign.Blockades.AddRange(snapshot.Blockades);
+        if (snapshot.Canals is not null) campaign.Canals.AddRange(snapshot.Canals);
+        if (snapshot.TaskForces is not null) campaign.TaskForces.AddRange(snapshot.TaskForces);
+        campaign.RefreshBlockadeIncomeFlags();
         campaign.Outcome = snapshot.Outcome;
         if (number >= 2 && snapshot.FleetMovement is { } movement)
         {
@@ -214,8 +223,16 @@ public static class OpenUadCampaignSave
                 !double.IsFinite(a.BudgetShare) || a.BudgetShare < 0) == true ||
             snapshot.MinorAlliances?.GroupBy(a => a.Minor).Any(g => g.Count() > 1) == true)
             throw new InvalidDataException("A campaign minor nation or minor alliance is invalid.");
-        if (snapshot.Nations.Any(n => n.LikedNations?.Any(name => name is null) == true))
+        if (snapshot.Nations.Any(n => n.LikedNations?.Any(name => name is null) == true ||
+                n.Submarines?.Any(sub => sub is null || sub.Id is null || sub.Name is null || sub.ClassId is null) == true ||
+                n.SubmarineOrders?.Any(order => order is null || order.ClassId is null || order.Name is null || order.PaidCost < 0 || order.MonthsRemaining < 0) == true))
             throw new InvalidDataException("A campaign nation or its fleet is invalid.");
+        if (snapshot.Minefields?.Any(m => m is null || m.OwnerId is null || m.LocationId is null) == true ||
+            snapshot.Blockades?.Any(b => b is null || b.BlockaderId is null || b.BlockedId is null || b.BlockaderAllies is null || b.BlockedAllies is null) == true ||
+            snapshot.Canals?.Any(c => c is null || c.Id is null || c.Name is null || c.ProvinceId is null) == true ||
+            snapshot.TaskForces?.Any(t => t is null || t.NationId is null || t.Name is null || t.ShipNames is null ||
+                t.Route is null || t.ShipNames.Any(n => n is null) || t.Route.Any(r => r is null)) == true)
+            throw new InvalidDataException("A campaign naval state is invalid.");
     }
 
     private static bool ValidShipyard(NationSnapshot nation)
@@ -271,6 +288,10 @@ public static class OpenUadCampaignSave
         public ConquestEvent[]? ConquestEvents { get; init; }
         public ProvinceBattle[]? ProvinceBattles { get; init; }
         public ActiveEvent[]? PendingEvents { get; init; }
+        public MinefieldState[]? Minefields { get; init; }
+        public BlockadeState[]? Blockades { get; init; }
+        public CanalState[]? Canals { get; init; }
+        public TaskForceState[]? TaskForces { get; init; }
         public CampaignOutcome? Outcome { get; init; }
         public SavedTaskForce[]? ImportedTaskForces { get; init; }
         public SavedPort[]? ImportedPorts { get; init; }
@@ -298,7 +319,8 @@ public static class OpenUadCampaignSave
         int LastElectionsTurn = 0, float GovernmentChangePenalty = 0, bool InRevolution = false, bool IsDisabled = false,
         float TransportCapacityBudget = 0, float ShipyardTons = 0, int ShipyardExpansionMonthsLeft = 0,
         int ShipyardExpansionTotalMonths = 0, float ShipyardExpansionAmount = 0, ShipBlueprint[]? Designs = null,
-        string[]? UsedEvents = null, int ShipsBuilt = 0, int ShipsLost = 0)
+        string[]? UsedEvents = null, int ShipsBuilt = 0, int ShipsLost = 0,
+        SubmarineState[]? Submarines = null, SubmarineOrder[]? SubmarineOrders = null)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -316,7 +338,9 @@ public static class OpenUadCampaignSave
             nation.TransportCapacityBudget, nation.ShipyardTons, nation.ShipyardExpansionMonthsLeft,
             nation.ShipyardExpansionTotalMonths, nation.ShipyardExpansionAmount,
             nation.Designs.Count > 0 ? nation.Designs.ToArray() : null,
-            nation.UsedEvents.Count > 0 ? nation.UsedEvents.ToArray() : null, nation.ShipsBuilt, nation.ShipsLost);
+            nation.UsedEvents.Count > 0 ? nation.UsedEvents.ToArray() : null, nation.ShipsBuilt, nation.ShipsLost,
+            nation.Submarines.Count > 0 ? nation.Submarines.ToArray() : null,
+            nation.SubmarineQueue.Count > 0 ? nation.SubmarineQueue.ToArray() : null);
 
         internal NationState Restore()
         {
@@ -352,6 +376,8 @@ public static class OpenUadCampaignSave
             if (Shipyard is not null) nation.ShipyardQueue.AddRange(Shipyard);
             if (Designs is not null) nation.Designs.AddRange(Designs);
             if (UsedEvents is not null) nation.UsedEvents.AddRange(UsedEvents);
+            if (Submarines is not null) nation.Submarines.AddRange(Submarines);
+            if (SubmarineOrders is not null) nation.SubmarineQueue.AddRange(SubmarineOrders);
             return nation;
         }
     }

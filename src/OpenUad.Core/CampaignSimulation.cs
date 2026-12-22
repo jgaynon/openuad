@@ -195,6 +195,8 @@ public sealed partial class CampaignSimulation
         var byId = Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
         CurrentTurn++;
         _reports = new List<string>();
+        AdvanceCanals();
+        RefreshBlockadeIncomeFlags();
         var diffMult = EconomyEngine.ReadDifficultyMultipliers(Difficulty, Params);
         double maxMajorBudget = Nations.Where(n => n.IsMajorPower).Select(n => n.StateBudget).DefaultIfEmpty().Max();
 
@@ -238,6 +240,8 @@ public sealed partial class CampaignSimulation
         ReplenishImportedFuelInPorts();
         AdvanceImportedTaskForcePaths();
         AdvanceFleetOrders(byId);
+        AdvanceTaskForces(byId);
+        AdvanceMineWarfare();
         _turn = new TurnProgress(interactive, byId, nationSnapshots);
         try
         {
@@ -312,10 +316,12 @@ public sealed partial class CampaignSimulation
             TrainCrews(nation);
             RunAiShipbuilding(nation);
             AdvanceShipyard(nation);
+            AdvanceSubmarineOrders(nation);
             AdvanceShipsInService(nation);
         }
         AdvanceProvinceChanges();
         AdvanceInternalPolitics();
+        AdvanceSubmarineWarfare();
 
         var dt = CurrentDate;
         var peace = new List<(string, string, PeaceTriggerReason)>();
@@ -324,14 +330,7 @@ public sealed partial class CampaignSimulation
             if (!turn.Nations.TryGetValue(relation.NationA, out var first) ||
                 !turn.Nations.TryGetValue(relation.NationB, out var second)) continue;
             if (first.IsDisabled || second.IsDisabled) continue;
-            if (Ruleset.FleetPositionBlockades && FleetTheatre is { } theatre)
-            {
-                // Score control after all engagements, including withdrawals and sinking losses.
-                bool atWar = relation.AtWar && first.Id != second.Id;
-                relation.ABlockadesB = atWar && CanBlockade(theatre, first, second);
-                relation.BBlockadesA = atWar && CanBlockade(theatre, second, first);
-                DiplomacyEngine.TickWarAndBlockades(relation, first, second, Params);
-            }
+            AdvanceBlockadePhaseForRelation(relation, first, second, turn.Nations);
             var reason = EvaluatePeace(relation, first, second);
             if (reason != PeaceTriggerReason.None)
             {
@@ -342,10 +341,12 @@ public sealed partial class CampaignSimulation
                     relation.AtWar = false;
                     relation.ABlockadesB = relation.BBlockadesA = false;
                     relation.PeaceOfferCooldownTurns = 0;
+                    RemoveBlockadesForPair(relation);
                     Report("Diplomacy", $"Peace between {first.DisplayName} and {second.DisplayName}.");
                 }
             }
         }
+        ApplyBlockadeFlags();
         CheckCampaignEnd();
         var reports = _reports?.ToArray() ?? Array.Empty<string>();
         _turn = null;

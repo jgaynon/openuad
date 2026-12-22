@@ -91,7 +91,8 @@ public partial class MainShell : Control
     private readonly List<DesignerState> _undoStack = new(), _redoStack = new();
     private DesignerState _lastDesignerState = new(0, 0f, 0f, 0f, 0, 0, 0, true, -1);
     private sealed record DesignerState(int HullIndex, float Displacement, float Speed, float Belt, int Range, int Bulkheads,
-        int Quarters, bool Fittings, int ComponentType);
+        int Quarters, bool Fittings, int ComponentType, string Components = "", string Parts = "", string Armor = "",
+        float Beam = 0f, float Draught = 0f);
     private static readonly string[] LevelNames = { "Very Low", "Low", "Medium", "High", "Very High" };
     private static readonly string[] QuarterNames = { "Cramped", "Standard", "Spacious" };
     private Node3D _shipRoot = null!;
@@ -234,6 +235,7 @@ public partial class MainShell : Control
         _menu.ContinuePressed += ContinueMostRecent;
         _menu.LoadGamePressed += ShowLoadGameScreen;
         _menu.FeedbackPressed += OpenFeedbackDialog;
+        _menu.MissionsPressed += ShowMissionsScreen;
         _menu.QuitPressed += () => GetTree().Quit();
     }
 
@@ -543,47 +545,6 @@ public partial class MainShell : Control
         RefreshChrome();
     }
 
-    private Control BuildSubmarinesTab()
-    {
-        var (scroll, box) = Ui.Scroll();
-        var (card, content) = Ui.Panel("Submarines");
-        card.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        box.AddChild(card);
-        content.AddChild(Ui.Label(
-            "Submarine classes from the game's submarines table. Submarine construction orders are not wired into this build yet.",
-            13, UiTheme.TextSecondary));
-        var table = _gameData?.GetTable("submarines");
-        if (table is null || table.Rows.Count <= 1)
-        {
-            content.AddChild(Ui.Label("No vanilla submarine table loaded (synthetic campaign).", 14, UiTheme.TextSecondary));
-            return scroll;
-        }
-        var grid = new SimpleTable("Submarine", "Class", "Tons", "Cost", "Crew", "Attack", "Stealth", "Speed");
-        grid.AddThemeConstantOverride("h_separation", 18);
-        static string Number(string text, bool money = false)
-        {
-            if (long.TryParse(text, out long value)) return money ? $"${value:N0}" : $"{value:N0}";
-            return text;
-        }
-        foreach (var id in table.Order)
-        {
-            if (id == "default" || !table.Rows.TryGetValue(id, out var row)) continue;
-            string name = row.GetValueOrDefault("nameUi", "").Trim();
-            if (name.Length == 0) name = id;
-            grid.AddRow(
-                name,
-                row.GetValueOrDefault("type", "").Replace("sub_", ""),
-                Number(row.GetValueOrDefault("displacement", "")),
-                Number(row.GetValueOrDefault("cost", ""), money: true),
-                Number(row.GetValueOrDefault("crew", "")),
-                row.GetValueOrDefault("attack", ""),
-                row.GetValueOrDefault("stealth", ""),
-                row.GetValueOrDefault("speed", ""));
-        }
-        content.AddChild(grid);
-        return scroll;
-    }
-
     /// <summary>Index of the tab whose internal name matches, or -1.</summary>
     private int FindTab(string name)
     {
@@ -684,7 +645,13 @@ public partial class MainShell : Control
         sim.TechnologyEffects = _demoCampaign || _gameData is null ? null : CampaignSimulation.TechnologyEffectsFromGameData(_gameData);
         sim.TransportFactory = _demoCampaign ? null : BuildTransport;
         // Personalities come from the game data, so a loaded campaign takes them again.
-        if (!_demoCampaign && _gameData is not null) sim.AssignPersonalities(_gameData);
+        if (!_demoCampaign && _gameData is not null)
+        {
+            sim.ConfigureDesignUnlocks(_gameData);
+            sim.ConfigureGameData(_gameData);
+            sim.ConfigureEvents(_gameData);
+            sim.AssignPersonalities(_gameData);
+        }
         // BattleView now renders ships without prefab outfits via procedural stand-in hulls, so every AI major can build.
         sim.ConfigureAiShipbuilding(_demoCampaign ? null : _gameData, _demoCampaign ? null : _shipCatalog);
     }
@@ -859,6 +826,11 @@ public partial class MainShell : Control
             var outfits = new Dictionary<BattleShipSpec, OutfittedShip>(_fleetOutfits, ReferenceEqualityComparer.Instance);
             foreach (var (spec, outfit) in _transportOutfits) outfits.TryAdd(spec, outfit);
             _transportOutfits.Clear();
+            view.BattleKind = "campaign";
+            view.BattleTitle = "";
+            view.BattleMissionId = null;
+            view.StandaloneEngagement = false;
+            view.CanSaveBattle = false;
             view.StartFleetBattle(encounter, outfits);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or KeyNotFoundException)
@@ -878,6 +850,11 @@ public partial class MainShell : Control
 
     private void OnTacticalBattleFinished(FleetEngagement engagement)
     {
+        if (_activeMission is not null)
+        {
+            FinishMissionBattle(engagement);
+            return;
+        }
         var offer = _sim.PendingWartimeEncounter;
         if (_sim.CompleteFleetBattle(engagement) is not { } result) return;
 
@@ -1086,7 +1063,13 @@ public partial class MainShell : Control
 
         controls.AddChild(new Label { Text = "Main Belt Armor (inches)" });
         _beltSlider = new HSlider { MinValue = 0, MaxValue = 18, Step = 0.25, Value = 11, TooltipText = "Main belt thickness in inches; drives armour weight and cost." };
-        _beltSlider.ValueChanged += _ => { RefreshDesignerStats(); CommitDesignerState(); };
+        _beltSlider.ValueChanged += v =>
+        {
+            _armorScheme = _armorScheme with { BeltInches = (float)v };
+            SyncArmourSlidersFromScheme();
+            RefreshDesignerStats();
+            CommitDesignerState();
+        };
         controls.AddChild(_beltSlider);
 
         // The game's characteristics: operating range, bulkheads and crew quarters, each a named step.
@@ -1132,6 +1115,7 @@ public partial class MainShell : Control
         _componentChoicesGrid.AddThemeConstantOverride("h_separation", 4);
         _componentChoicesGrid.AddThemeConstantOverride("v_separation", 4);
         componentsBox.AddChild(_componentChoicesGrid);
+        left.AddChild(BuildArmourAndPartsPanel());
 
         // Right column: the design's figures, section silhouettes, Crew Info and Order, as in the original.
         var right = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
@@ -1204,6 +1188,9 @@ public partial class MainShell : Control
         var saveButton = new Button { Text = "Save Design", TooltipText = "Save the current design to the Designs list (Ctrl+S)." };
         saveButton.Pressed += SaveCurrentDesign;
         toolbarRow.AddChild(saveButton);
+        var deleteButton = new Button { Text = "Delete Design", TooltipText = "Delete the saved design with this name." };
+        deleteButton.Pressed += DeleteCurrentDesign;
+        toolbarRow.AddChild(deleteButton);
         var toolbarTitle = Ui.Label("Ship Constructor", 15, UiTheme.Accent);
         toolbarTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         toolbarTitle.HorizontalAlignment = HorizontalAlignment.Center;
@@ -1324,9 +1311,13 @@ public partial class MainShell : Control
 
     private void OnHullSelected()
     {
+        _customParts.Clear();
+        _beamPercent = 0f;
+        _draughtPercent = 0f;
         ApplyHullLimits();
         Rebuild3DShipPreview();
         SuggestDesign();
+        RefreshArmourAndPartsPanel();
         RefreshDesignerStats();
         CommitDesignerState();
     }
@@ -1340,7 +1331,8 @@ public partial class MainShell : Control
         (int)_bulkheadsSlider.Value,
         (int)_quartersSlider.Value,
         _fittingsToggle.ButtonPressed,
-        _selectedComponentTypeIndex);
+        _selectedComponentTypeIndex,
+        ComponentsStateString(), PartsStateString(), ArmorStateString(), _beamPercent, _draughtPercent);
 
     private bool _designerDragging;
 
@@ -1372,6 +1364,16 @@ public partial class MainShell : Control
         _quartersSlider.SetValueNoSignal(state.Quarters);
         _fittingsToggle.SetPressedNoSignal(state.Fittings);
         _selectedComponentTypeIndex = state.ComponentType;
+        _selectedComponents.Clear();
+        foreach (string component in state.Components.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            _selectedComponents.Add(component);
+        RestorePartsStateString(state.Parts);
+        RestoreArmorStateString(state.Armor);
+        _beamPercent = state.Beam;
+        _draughtPercent = state.Draught;
+        _beamSlider?.SetValueNoSignal(Math.Clamp(_beamPercent, (float)(_beamSlider?.MinValue ?? -20), (float)(_beamSlider?.MaxValue ?? 20)));
+        _draughtSlider?.SetValueNoSignal(Math.Clamp(_draughtPercent, (float)(_draughtSlider?.MinValue ?? -20), (float)(_draughtSlider?.MaxValue ?? 20)));
+        RefreshArmourAndPartsPanel();
         Rebuild3DShipPreview();
         RefreshComponentsPanel();
         RefreshDesignerStats();
@@ -1438,6 +1440,8 @@ public partial class MainShell : Control
             TechFor(_ship.Hull), _shipCatalog, _sim.Params, WithCharacteristics);
         _speedSlider.SetValueNoSignal(design.DesignSpeedKnots);
         _beltSlider.SetValueNoSignal(design.Armor.BeltInches);
+        _armorScheme = design.Armor;
+        SyncArmourSlidersFromScheme();
     }
 
     private void ApplyHullLimits()
@@ -1466,6 +1470,7 @@ public partial class MainShell : Control
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 _ship = _outfitter.Outfit(hull, (float)_displacementSlider.Value);
                 if (_ship is null) throw new InvalidDataException($"Prefab '{hull.Model}' has no hull sections.");
+                _ship = ApplyCustomPartsToOutfit(_ship);
                 var shown = _fittingsToggle.ButtonPressed ? _ship : _ship with { Fittings = Array.Empty<ShipFitting>() };
                 var built = _shipRenderer.Build(shown, out _);
                 _shipRoot.AddChild(built);
@@ -1529,10 +1534,14 @@ public partial class MainShell : Control
         RebuildFinances();
         RebuildResearch();
         RefreshHullSelectorIfUnlockedChanged();
+        RefreshArmourAndPartsPanel();
 
         RefreshDesignerStats();
         RefreshComponentsPanel();
         RefreshFleetView();
+        RefreshSubmarinesView();
+        RefreshTaskForceView();
+        RefreshBlockadeView();
         AnnouncePendingEvent();
     }
 
@@ -1987,8 +1996,12 @@ public partial class MainShell : Control
 
     private ShipBlueprint ConstructorBlueprint(OutfittedShip ship)
     {
+        var armor = _armorScheme with { BeltInches = (float)_beltSlider.Value };
         var design = WithCharacteristics(OutfittedDesign.ToBlueprint(ship, (float)_displacementSlider.Value, (float)_speedSlider.Value,
-            OutfittedDesign.ArmorFor((float)_beltSlider.Value), TechFor(ship.Hull)));
+            armor, TechFor(ship.Hull)));
+        if (_customParts.Count > 0)
+            design = design with { PlacedParts = _customParts.Values.OrderBy(p => p.MountKey, StringComparer.Ordinal).ToArray() };
+        design = design with { BeamPercent = _beamPercent, DraughtPercent = _draughtPercent };
         var components = _selectedComponents.OrderBy(c => c, StringComparer.Ordinal).ToArray();
         if (components.Length == 0) return design;
         return design with
@@ -2169,16 +2182,21 @@ public partial class MainShell : Control
         }
 
         var res = ShipDesignEvaluator.Evaluate(bp, _shipCatalog, _sim.Params);
+        var unlockIssues = _ship is not null && _sim.Nations.FirstOrDefault(n => n.IsHuman) is { } designPlayer
+            ? DesignRules.UnlockedIssues(designPlayer, bp, _sim.DesignUnlocks)
+            : Array.Empty<ShipValidationIssue>();
+        var allIssues = res.Issues.Concat(unlockIssues).ToList();
+        bool designValid = res.IsValid && allIssues.Count == 0;
         if (_ship is not null)
         {
             var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
             bool canAdd = _gameData is not null && player is not null;
             bool atSea = player is not null && _sim.FleetTheatre?.StationFor(player.Id) is { Position: not FleetPosition.HomePort };
-            _addToFleetButton.Disabled = !canAdd || !res.IsValid || !_sim.CanPlaceShipOrder(player!, res.TotalCost);
-            _addToFleetButton.Text = res.IsValid ? $"Order ship · ${res.TotalCost:N0}" : "Order ship";
+            _addToFleetButton.Disabled = !canAdd || !designValid || !_sim.CanPlaceShipOrder(player!, res.TotalCost);
+            _addToFleetButton.Text = designValid ? $"Order ship - ${res.TotalCost:N0}" : "Order ship";
             if (!canAdd) _fleetAdditionStatus.Text = "A player campaign is required.";
             else if (atSea) _fleetAdditionStatus.Text = "Return to port to order ships.";
-            else if (!res.IsValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
+            else if (!designValid) _fleetAdditionStatus.Text = "Resolve the design issues to add this ship.";
             else if (res.TotalCost > player!.Cash) _fleetAdditionStatus.Text = "Insufficient cash for construction.";
             else _fleetAdditionStatus.Text = $"Construction takes {TravelTime(CampaignSimulation.ConstructionMonths(bp.TargetDisplacementTons))} once the yard is available.";
         }
@@ -2187,7 +2205,7 @@ public partial class MainShell : Control
         string weight = $"{res.TotalWeightTons:N0} / {bp.TargetDisplacementTons:N0} t";
         var lines = new List<string>
         {
-            $"[color=#8fc4ff]{bp.Name}[/color]" + (res.IsValid ? "" : " [color=#ff6a5a](invalid)[/color]"),
+            $"[color=#8fc4ff]{bp.Name}[/color]" + (designValid ? "" : " [color=#ff6a5a](invalid)[/color]"),
             "Displacement: " + (res.RemainingTonnage < 0f ? $"[color=#ff6a5a]{weight}[/color]" : Value(weight)),
             "Cost: " + Value($"${res.TotalCost:N0}"),
             "Build time: " + Value(TravelTime(CampaignSimulation.ConstructionMonths(bp.TargetDisplacementTons))),
@@ -2201,11 +2219,11 @@ public partial class MainShell : Control
             $"Mines and charges {Value($"{res.ComponentsWeightTons:N0} t")} · Crew {Value($"{res.CrewWeightTons:N0} t")}",
             "Remaining: " + Value($"{res.RemainingTonnage:+#,##0;-#,##0;0} t"),
         };
-        if (res.Issues.Count > 0)
+        if (allIssues.Count > 0)
         {
             lines.Add("");
             lines.Add("[color=#ff6a5a]Design issues:[/color]");
-            foreach (var issue in res.Issues)
+            foreach (var issue in allIssues)
                 lines.Add($"[color=#ff6a5a] {issue.Message}[/color]");
         }
         _designerStats.Text = string.Join("\n", lines);

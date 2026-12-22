@@ -167,7 +167,7 @@ internal static class FleetMovementTests
         {
             OpenUadCampaignSave.Write(path, campaign);
             var save = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            Check(save["version"]!.GetValue<int>() == 9 &&
+            Check(save["version"]!.GetValue<int>() == 10 &&
                 save.TryGetPropertyValue("fleetMovement", out var movement) && movement is null);
             var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
             Check(loaded.FleetTheatre is null && !loaded.CanSetFleetOrder("player", FleetOrder.Patrol));

@@ -14,6 +14,7 @@ public partial class MainMenu : Control
     public event Action? ContinuePressed;
     public event Action? LoadGamePressed;
     public event Action? FeedbackPressed;
+    public event Action? MissionsPressed;
     public event Action? QuitPressed;
 
     public MainMenu(string dataSource)
@@ -63,6 +64,11 @@ public partial class MainMenu : Control
         continueButton.TooltipText = "Load your most recently saved campaign.";
         continueButton.Pressed += () => { UiSfx.Click(this); ContinuePressed?.Invoke(); };
         column.AddChild(continueButton);
+
+        var missionsButton = Ui.PrimaryButton("Missions & Battles");
+        missionsButton.TooltipText = "Play scripted missions from missions.csv or resume a saved mid-battle fight.";
+        missionsButton.Pressed += () => { UiSfx.Click(this); MissionsPressed?.Invoke(); };
+        column.AddChild(missionsButton);
 
         var loadButton = Ui.PrimaryButton("Load Game");
         loadButton.TooltipText = "Pick a saved campaign, or browse for a vanilla save.";

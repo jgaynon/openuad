@@ -89,12 +89,13 @@ public sealed record FleetBattleResult(int Winner, float Duration, IReadOnlyList
 }
 
 /// <summary>A fleet encounter that can be stepped by a tactical view or driven to completion headlessly.</summary>
-public sealed class FleetEngagement
+public sealed partial class FleetEngagement
 {
     private readonly float _maxSeconds;
     public IReadOnlyList<FleetShip> Fleet { get; }
     public BattleSimulation Simulation { get; }
     public FleetBattleResult? Result { get; private set; }
+    private int? _forcedWinner;
 
     /// <summary>The conditions rolled for this battle, if any were.</summary>
     public BattleWeather? Weather { get; internal set; }
@@ -104,6 +105,8 @@ public sealed class FleetEngagement
 
     /// <summary>The battle type's objectives and time limit, when it has them; they can decide the battle.</summary>
     public BattleObjectiveSet? Objectives { get; internal set; }
+    /// <summary>When true, met objectives wait for the player to claim them or fight on instead of ending at once.</summary>
+    public bool OfferFightOn { get; set; }
 
     internal FleetEngagement(BattleSimulation simulation, FleetShip[] fleet, float maxSeconds, BattleObjectiveSet? objectives = null)
     {
@@ -145,9 +148,25 @@ public sealed class FleetEngagement
         return true;
     }
 
+    /// <summary>True when the main side's objectives are met now and may be claimed, ending the battle in its favour.</summary>
+    public bool CanMeetObjectivesNow()
+    {
+        if (Result is not null || Objectives is not { } objectives || Simulation.Winner is not null) return false;
+        return BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp: false) is not null;
+    }
+
+    /// <summary>Claims the objectives as met now, ending the battle and awarding it to the side the objectives favour.</summary>
+    public bool MeetObjectivesNow()
+    {
+        if (!CanMeetObjectivesNow() || Objectives is not { } objectives) return false;
+        _forcedWinner = BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp: false);
+        FinishIfReady(force: true);
+        return Result is not null;
+    }
+
     private void FinishIfReady(bool force = false)
     {
-        int? winner = Simulation.Winner;
+        int? winner = _forcedWinner ?? Simulation.Winner;
         // A side with nothing left settles the battle; otherwise the objectives come first. A battle the simulation
         // ends with both fleets afloat (nobody fires any more) is over as if its time were up.
         bool eliminated = winner is not null && Simulation.Ships.GroupBy(s => s.Spec.Side).Count(g => g.Any(s => !s.IsSunk)) < 2;
@@ -155,7 +174,15 @@ public sealed class FleetEngagement
         {
             float limit = Objectives is { TimeLimitSeconds: > 0f and var own } ? MathF.Min(_maxSeconds, own) : _maxSeconds;
             bool timeUp = winner is not null || Simulation.Time >= limit;
-            if (Objectives is { } objectives && BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp) is int decided) winner = decided;
+            if (Objectives is { } objectives && BattleObjectives.Winner(objectives, ObjectiveShips(), timeUp) is int decided)
+            {
+                if (OfferFightOn && !timeUp)
+                {
+                    // The player may claim the objectives now or fight on; the result stays open until then.
+                    if (winner is null) return;
+                }
+                else winner = decided;
+            }
             else if (winner is null && !timeUp) return;
         }
 

@@ -225,7 +225,7 @@ public sealed class BattleSection
     /// <summary>Scales the chance that a hit here lets in water.</summary>
     public float Underwater => IsLower ? UnderwaterFactors[Index] : 0f;
     internal float Sloping => Row switch { 1 => LowerSloping[Index], 2 => UpperSloping[Index - 10], _ => DeckSloping[Index - 20] };
-    public float Damage { get; private set; }
+    public float Damage { get; internal set; }
     public float DamageRatio => Damage / MaxHp;
     /// <summary>0 to 100.</summary>
     public float Water { get; internal set; }
@@ -292,7 +292,7 @@ public sealed class TorpedoTubeState
     public float ReloadLeft { get; internal set; }
 }
 
-public sealed class BattleShip
+public sealed partial class BattleShip
 {
     private readonly float _structureLimit, _floodingLimit, _fireLimit;
 
@@ -366,6 +366,10 @@ public sealed class BattleShip
     public bool ManualHelm { get; set; }
     /// <summary>An enemy the player told this ship to engage. It is kept while that ship is afloat.</summary>
     public BattleShip? OrderedTarget { get; set; }
+    /// <summary>The player's shell choice for this ship: automatic, armour-piercing or high-explosive.</summary>
+    public BattleShellOrder ShellOrder { get; set; } = BattleShellOrder.Auto;
+    /// <summary>The player's fire discipline: off, conserve ammunition, normal or aggressive.</summary>
+    public BattleShootMode ShootMode { get; set; } = BattleShootMode.Normal;
     /// <summary>Guns keep training on the target but do not fire.</summary>
     public bool HoldFire { get; set; }
     /// <summary>Torpedo tubes keep their torpedoes.</summary>

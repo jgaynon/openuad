@@ -1,0 +1,60 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Chickensoft.GoDotTest;
+using Godot;
+using OpenUad.Client.Godot;
+using OpenUad.Core;
+
+namespace OpenUad.Client.Tests;
+
+public class P1ClientTests : TestClass
+{
+    public P1ClientTests(Node testScene) : base(testScene) { }
+
+    [Test]
+    public void MenuOffersMissionsAndBattles()
+    {
+        var menu = new MainMenu("test source");
+        bool fired = false;
+        menu.MissionsPressed += () => fired = true;
+        var button = Buttons(menu).FirstOrDefault(b => b.Text == "Missions & Battles");
+        Check.That(button is not null, "menu has Missions & Battles");
+        button!.EmitSignal(BaseButton.SignalName.Pressed);
+        Check.That(fired, "pressing Missions & Battles fires MissionsPressed");
+    }
+
+    [Test]
+    public void MissionsScreenListsMissionsAndStartsThem()
+    {
+        var mission = new MissionSpec("m1", "Test Mission", true, true, "Sink the enemy", "", 30f, 0f, "sink",
+            "hull_a", 1, "", 1900, "hull_b", 1900, 4000f, 500f, "", Array.Empty<string>());
+        var screen = new MissionsScreen(new[] { mission }, new[] { "m1" }, 3);
+        var buttons = Buttons(screen).ToList();
+        Check.That(buttons.Any(b => b.Text.Contains("Test Mission")), "mission appears in the list");
+        Check.That(buttons.Any(b => b.Text.Contains("[Won]")), "completed mission is marked");
+        MissionSpec? chosen = null;
+        int choice = -1;
+        screen.MissionChosen += (spec, branch) => { chosen = spec; choice = branch; };
+        var start = buttons.FirstOrDefault(b => b.Text == "Start mission");
+        Check.That(start is not null, "start button exists");
+        start!.EmitSignal(BaseButton.SignalName.Pressed);
+        Check.That(chosen?.Id == "m1" && choice == 0, "Start raises MissionChosen with the selected mission");
+        bool back = false;
+        screen.BackPressed += () => back = true;
+        buttons.First(b => b.Text == "Back").EmitSignal(BaseButton.SignalName.Pressed);
+        Check.That(back, "Back raises BackPressed");
+    }
+
+    private static IEnumerable<Button> Buttons(Node root) =>
+        root.GetChildren().SelectMany(Descendants).OfType<Button>();
+
+    private static IEnumerable<Node> Descendants(Node node)
+    {
+        foreach (Node child in node.GetChildren())
+        {
+            yield return child;
+            foreach (var d in Descendants(child)) yield return d;
+        }
+    }
+}

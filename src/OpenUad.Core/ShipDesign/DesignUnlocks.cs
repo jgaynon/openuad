@@ -18,6 +18,7 @@ public sealed class DesignUnlocks
 
     public bool HasHullUnlocks => _hullUnlocksByTech.Count > 0;
     public bool HasPartUnlocks => _partUnlocksByTech.Count > 0 || _componentTechByPart.Count > 0;
+    public bool HasSubmarineUnlocks => _hullUnlocksByTech.Values.Any(set => set.Any(name => name.StartsWith("sub_", StringComparison.OrdinalIgnoreCase)));
 
     public static DesignUnlocks FromGameData(LoadedGameData data)
     {
@@ -56,6 +57,28 @@ public sealed class DesignUnlocks
             if (!tech.IsResearched) continue;
             if (_hullUnlocksByTech.TryGetValue(tech.Id, out var set) && set.Contains(hullPartName)) return true;
         }
+        return false;
+    }
+
+    /// <summary>Whether a submarine class has been unlocked by research, using the same unlock(...) effects as hulls.</summary>
+    public bool IsSubmarineUnlocked(NationState nation, string submarineId)
+    {
+        if (!HasSubmarineUnlocks || string.IsNullOrWhiteSpace(submarineId)) return true;
+        foreach (var tech in nation.Technologies)
+        {
+            if (!tech.IsResearched) continue;
+            if (_hullUnlocksByTech.TryGetValue(tech.Id, out var set) && set.Contains(submarineId)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>True when some technology names this part (directly or through a component); otherwise it is never locked.</summary>
+    public bool IsLockedPart(string partName)
+    {
+        if (string.IsNullOrWhiteSpace(partName)) return false;
+        if (_componentTechByPart.ContainsKey(partName)) return true;
+        foreach (var set in _partUnlocksByTech.Values)
+            if (set.Contains(partName)) return true;
         return false;
     }
 

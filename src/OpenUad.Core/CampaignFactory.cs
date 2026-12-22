@@ -226,6 +226,7 @@ public static class CampaignFactory
     {
         var sim = new CampaignSimulation(startYear, difficulty, data.Params, ruleset, seed);
         sim.ConfigureDesignUnlocks(data);
+        sim.ConfigureGameData(data);
         sim.ConfigureEvents(data);
         int decadeIndex = SelectDecadeIndex(startYear);
         string controllerCol = $"controller_{DecadeBuckets[decadeIndex]}";

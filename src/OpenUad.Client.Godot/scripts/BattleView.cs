@@ -34,7 +34,12 @@ public sealed partial class BattleView : Control
     private OptionButton _first = null!, _second = null!, _speed = null!, _follow = null!;
     private SpinBox _range = null!, _seed = null!;
     private Control _skirmishSetup = null!;
-    private Button _start = null!, _pause = null!, _resolve = null!, _leave = null!, _returnToFleet = null!;
+    private Button _start = null!, _pause = null!, _resolve = null!, _leave = null!, _returnToFleet = null!, _saveBattle = null!;
+    private CheckBox _fleetSkirmishToggle = null!;
+    private OptionButton _playerNationPicker = null!, _enemyNationPicker = null!;
+    private SpinBox _playerYearBox = null!, _enemyYearBox = null!;
+    private readonly Dictionary<string, SpinBox> _playerClassBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SpinBox> _enemyClassBoxes = new(StringComparer.OrdinalIgnoreCase);
     private RichTextLabel _status = null!, _log = null!;
     private SectionMap _sectionMap = null!;
     private GunCards _gunCards = null!;
@@ -128,6 +133,15 @@ public sealed partial class BattleView : Control
     }
 
     public float Time => _sim?.Time ?? 0f;
+
+    /// <summary>Saved-battle metadata: kind, title and mission id, set by the shell before a battle starts.</summary>
+    public string BattleKind { get; set; } = "skirmish";
+    public string BattleTitle { get; set; } = "";
+    public string? BattleMissionId { get; set; }
+    /// <summary>True for a skirmish started from the battle tab: the result card closes back to the setup, not the fleet tab.</summary>
+    public bool StandaloneEngagement { get; set; }
+    /// <summary>Campaign battles depend on the campaign's pending encounter and cannot be resumed standalone.</summary>
+    public bool CanSaveBattle { get; set; } = true;
 
     private void BuildUi()
     {
@@ -232,13 +246,17 @@ public sealed partial class BattleView : Control
             TooltipText = "Apply the battle result to your campaign fleet." };
         _returnToFleet.Pressed += () =>
         {
-            if (_fleetBattle is { Result: not null } encounter) FleetBattleFinished?.Invoke(encounter);
+            if (_fleetBattle is { Result: not null } encounter && !StandaloneEngagement) FleetBattleFinished?.Invoke(encounter);
         };
         var fleetRow = new HBoxContainer();
         fleetRow.AddThemeConstantOverride("separation", 6);
+        _saveBattle = new Button { Text = "Save battle", Visible = false,
+            TooltipText = "Save this battle's ships, divisions, orders, timer, weather, shells and torpedoes to resume later." };
+        _saveBattle.Pressed += SaveCurrentBattle;
         fleetRow.AddChild(_resolve);
         fleetRow.AddChild(_leave);
         fleetRow.AddChild(_returnToFleet);
+        fleetRow.AddChild(_saveBattle);
         clockBox.AddChild(fleetRow);
 
         var (skirmishPanel, skirmish) = Ui.Panel("Skirmish setup");
@@ -247,6 +265,38 @@ public sealed partial class BattleView : Control
         left.AddChild(skirmishPanel);
         _first = HullPicker(skirmish, "Your ship", "bc_5_britain");
         _second = HullPicker(skirmish, "Opponent", "bb_7_bismarck");
+        // Full skirmish setup: nations, years and ship counts per class (checked to use instead of the single-ship duel).
+        _fleetSkirmishToggle = new CheckBox { Text = "Nation fleets (multi-ship skirmish)",
+            TooltipText = "When checked, Start battle builds the chosen nations, years and class counts instead of the two single hulls." };
+        skirmish.AddChild(_fleetSkirmishToggle);
+        var nationRow = new HBoxContainer();
+        skirmish.AddChild(nationRow);
+        nationRow.AddChild(new Label { Text = "You" });
+        _playerNationPicker = NationPicker(nationRow, "britain");
+        _playerYearBox = new SpinBox { MinValue = 1890, MaxValue = 1945, Step = 1, Value = 1900, TooltipText = "Your fleet's build year." };
+        nationRow.AddChild(_playerYearBox);
+        nationRow.AddChild(new Label { Text = "Enemy" });
+        _enemyNationPicker = NationPicker(nationRow, "germany");
+        _enemyYearBox = new SpinBox { MinValue = 1890, MaxValue = 1945, Step = 1, Value = 1900, TooltipText = "Enemy fleet's build year." };
+        nationRow.AddChild(_enemyYearBox);
+        var counts = new GridContainer { Columns = 7 };
+        skirmish.AddChild(counts);
+        counts.AddChild(new Label { Text = "" });
+        foreach (string cls in new[] { "bb", "bc", "ca", "cl", "dd", "tb" }) counts.AddChild(new Label { Text = cls.ToUpperInvariant() });
+        counts.AddChild(new Label { Text = "You" });
+        foreach (string cls in new[] { "bb", "bc", "ca", "cl", "dd", "tb" })
+        {
+            var spin = new SpinBox { MinValue = 0, MaxValue = 12, Step = 1, Value = cls == "bb" ? 1 : 0 };
+            _playerClassBoxes[cls] = spin;
+            counts.AddChild(spin);
+        }
+        counts.AddChild(new Label { Text = "Enemy" });
+        foreach (string cls in new[] { "bb", "bc", "ca", "cl", "dd", "tb" })
+        {
+            var spin = new SpinBox { MinValue = 0, MaxValue = 12, Step = 1, Value = cls == "bb" ? 1 : 0 };
+            _enemyClassBoxes[cls] = spin;
+            counts.AddChild(spin);
+        }
 
         var setup = new HBoxContainer();
         skirmish.AddChild(setup);
@@ -349,14 +399,16 @@ public sealed partial class BattleView : Control
     private void ApplySetupVisibility()
     {
         if (_skirmishSetup is null || _setupToggle is null) return;
-        _skirmishSetup.Visible = _fleetBattle is null && _setupToggle.ButtonPressed;
+        _skirmishSetup.Visible = (_fleetBattle is null || (StandaloneEngagement && _fleetBattle.Result is not null)) &&
+            _setupToggle.ButtonPressed;
     }
 
     private int? Outcome => _fleetBattle is null ? _sim?.Winner : _fleetBattle.Result?.Winner;
 
     private void OnResultDismissed()
     {
-        if (_fleetBattle is { Result: not null } encounter) FleetBattleFinished?.Invoke(encounter);
+        if (_fleetBattle is { Result: not null } encounter && !StandaloneEngagement) FleetBattleFinished?.Invoke(encounter);
+        else if (_fleetBattle is not null) LeaveFleetBattle();
         else
         {
             _resultPanel.Hide();
@@ -370,7 +422,14 @@ public sealed partial class BattleView : Control
     {
         if (_resultShown || _resultPanel is null || Outcome is not { } outcome) return;
         _resultShown = true;
-        _resultPanel.Show(BuildReport(outcome), _fleetBattle is not null ? "Return to fleet" : "Close");
+        if (_fleetBattle is { Result: not null })
+        {
+            _resolve.Disabled = true;
+            _leave.Disabled = true;
+            _returnToFleet.Disabled = false;
+            _saveBattle.Disabled = true;
+        }
+        _resultPanel.Show(BuildReport(outcome), _fleetBattle is not null && !StandaloneEngagement ? "Return to fleet" : "Close");
         ApplyResultHudVisibility();
         ScreenFade.FadeIn(_resultPanel, 0.15f);
         UiSfx.Result(this, outcome == 0);
@@ -648,11 +707,105 @@ public sealed partial class BattleView : Control
         UpdateStatus();
     }
 
+    private void SaveCurrentBattle()
+    {
+        if (_fleetBattle is not { Result: null } encounter)
+        {
+            Log("Only an unfinished fleet battle can be saved mid-fight.");
+            return;
+        }
+        var state = encounter.ExportSave();
+        state.Kind = BattleKind;
+        state.Title = string.IsNullOrWhiteSpace(BattleTitle) ? $"{_ships.Count}-ship battle" : BattleTitle;
+        state.MissionId = BattleMissionId;
+        state.InitialRange = (float)_range.Value;
+        if (BattleSaveStore.Save(state, out string? error) is { } path)
+        {
+            Log($"Battle saved: {System.IO.Path.GetFileName(path)}.");
+            GD.Print($"[OpenUAD] Saved battle to {path}");
+        }
+        else Log($"Cannot save battle: {error}");
+    }
+
+    private OptionButton NationPicker(Container parent, string wanted)
+    {
+        var picker = new OptionButton { FitToLongestItem = false, ClipText = true };
+        var table = _data.GetTable("players");
+        var added = new HashSet<string>(StringComparer.Ordinal);
+        if (table is not null)
+        {
+            foreach (string id in table.Order)
+            {
+                if (id is "default" or "start" || !table.Rows.TryGetValue(id, out var row)) continue;
+                string enabled = row.GetValueOrDefault("enabled", "").Trim();
+                if (enabled is "0" or "-1") continue;
+                string type = row.GetValueOrDefault("type", "major").Trim();
+                if (!type.Equals("major", StringComparison.OrdinalIgnoreCase)) continue;
+                string label = row.GetValueOrDefault("nameUi", id);
+                if (string.IsNullOrWhiteSpace(label) || label == "1") label = id;
+                picker.AddItem(label);
+                picker.SetItemMetadata(picker.ItemCount - 1, id);
+                if (id.Equals(wanted, StringComparison.OrdinalIgnoreCase)) picker.Selected = picker.ItemCount - 1;
+                added.Add(id);
+            }
+        }
+        if (!added.Contains(wanted))
+        {
+            picker.AddItem(wanted);
+            picker.SetItemMetadata(picker.ItemCount - 1, wanted);
+            if (picker.Selected < 0) picker.Selected = picker.ItemCount - 1;
+        }
+        parent.AddChild(picker);
+        return picker;
+    }
+
+    private void StartFleetSkirmish()
+    {
+        try
+        {
+            if (_fleetSkirmishToggle is null || _playerNationPicker is null || _enemyNationPicker is null) return;
+            var setup = new SkirmishSetup
+            {
+                PlayerNation = _playerNationPicker.GetItemMetadata(_playerNationPicker.Selected).AsString(),
+                EnemyNation = _enemyNationPicker.GetItemMetadata(_enemyNationPicker.Selected).AsString(),
+                PlayerYear = (int)_playerYearBox.Value,
+                EnemyYear = (int)_enemyYearBox.Value,
+                DistanceMeters = (float)_range.Value,
+                Seed = (ulong)Math.Max(1, _seed.Value),
+            };
+            foreach (var (cls, spin) in _playerClassBoxes) setup.PlayerShips[cls] = (int)spin.Value;
+            foreach (var (cls, spin) in _enemyClassBoxes) setup.EnemyShips[cls] = (int)spin.Value;
+            if (SkirmishBuilder.Build(_data, _catalog, setup, out string? error) is not { } fleets)
+            {
+                Log($"Cannot start skirmish: {error}");
+                return;
+            }
+            var engagement = BattleResolver.Start(_rules, fleets.Player, fleets.Enemy, setup.DistanceMeters, setup.Seed,
+                BattleResolver.DefaultMaxSeconds, Conditions());
+            BattleKind = "skirmish";
+            BattleTitle = $"{setup.PlayerNation} vs {setup.EnemyNation}";
+            BattleMissionId = null;
+            StandaloneEngagement = true;
+            CanSaveBattle = true;
+            StartFleetBattle(engagement, new Dictionary<BattleShipSpec, OutfittedShip>());
+            Log($"Skirmish: {fleets.Player.Count} ships vs {fleets.Enemy.Count} ships at {setup.DistanceMeters:N0} m.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidDataException or KeyNotFoundException or InvalidOperationException)
+        {
+            Log($"Cannot start skirmish: {ex.Message}");
+        }
+    }
+
     private void Restart()
     {
         if (_fleetBattle is not null) return;
         ResetBattle();
         _pause.SetPressedNoSignal(false);
+        if (_fleetSkirmishToggle is not null && _fleetSkirmishToggle.ButtonPressed)
+        {
+            StartFleetSkirmish();
+            return;
+        }
         if (_first.Selected < 0 || _second.Selected < 0) return;
 
         try
@@ -681,6 +834,7 @@ public sealed partial class BattleView : Control
     public void StartFleetBattle(FleetEngagement encounter, IReadOnlyDictionary<BattleShipSpec, OutfittedShip> outfits)
     {
         ResetBattle();
+        encounter.OfferFightOn = true;
         var sim = encounter.Simulation;
         try
         {
@@ -710,6 +864,9 @@ public sealed partial class BattleView : Control
         _leave.Disabled = true;
         _returnToFleet.Show();
         _returnToFleet.Disabled = !decided;
+        _returnToFleet.Visible = !StandaloneEngagement;
+        _saveBattle.Visible = CanSaveBattle;
+        _saveBattle.Disabled = decided;
         _pause.SetPressedNoSignal(false);
         _follow.Clear();
         foreach (var visual in _ships) _follow.AddItem(visual.Ship.Spec.Name);
@@ -761,6 +918,7 @@ public sealed partial class BattleView : Control
         _resolve.Hide();
         _leave.Hide();
         _returnToFleet.Hide();
+        _saveBattle.Hide();
         SetSkirmishFollowChoices();
         UpdateStatus();
     }
@@ -788,6 +946,7 @@ public sealed partial class BattleView : Control
         ApplyResultHudVisibility();
         _shells.VisibleInstanceCount = 0;
         _torpedoes.VisibleInstanceCount = 0;
+        _saveBattle?.Hide();
         _log.Text = "";
     }
 
@@ -1570,6 +1729,18 @@ public sealed partial class BattleView : Control
         _targetOrder = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _targetOrder.ItemSelected += index => Order(ship => ship.OrderedTarget = index <= 0 || index > _targetChoices.Count ? null : _targetChoices[(int)index - 1]);
         targeting.AddChild(_targetOrder);
+        var shellRow = new HBoxContainer();
+        body.AddChild(shellRow);
+        shellRow.AddChild(new Label { Text = "Shells" });
+        _shellOrder = new OptionButton { TooltipText = "Shell type for this ship: automatic chooses AP or HE; AP and HE force one type." };
+        _shellOrder.AddItem("Auto"); _shellOrder.AddItem("AP"); _shellOrder.AddItem("HE");
+        _shellOrder.ItemSelected += index => Order(ship => _sim?.SetShellOrder(ship, (BattleShellOrder)Math.Clamp((int)index, 0, 2)));
+        shellRow.AddChild(_shellOrder);
+        shellRow.AddChild(new Label { Text = "Fire" });
+        _shootMode = new OptionButton { TooltipText = "Fire discipline: Off holds fire, Save fires inside three quarters range, Normal fires normally, Aggressive fires with a wider bearing tolerance." };
+        foreach (string mode in new[] { "Off", "Save", "Normal", "Aggressive" }) _shootMode.AddItem(mode);
+        _shootMode.ItemSelected += index => Order(ship => _sim?.SetShootMode(ship, (BattleShootMode)Math.Clamp((int)index, 0, 3)));
+        shellRow.AddChild(_shootMode);
         var fire = new HBoxContainer();
         body.AddChild(fire);
         _holdFire = new CheckBox { Text = "Hold fire (F)", TooltipText = "Stop the guns firing (F or 4). They keep tracking the target." };
@@ -1618,6 +1789,34 @@ public sealed partial class BattleView : Control
         divisionRow.AddChild(_retreat);
         AddHotkeyBadge(_retreat, "0");
         AddHotkeyBadge(_avoidTorpedoes, "V");
+        var guardRow = new HBoxContainer();
+        body.AddChild(guardRow);
+        guardRow.AddChild(new Label { Text = "Division" });
+        _divisionOrder = new OptionButton { TooltipText = "Division guard order: Screen or Scout the flagship, Follow astern of it, or None." };
+        foreach (string order in new[] { "None", "Screen", "Follow", "Scout" }) _divisionOrder.AddItem(order);
+        _divisionOrder.ItemSelected += index =>
+        {
+            if (_sim is { } sim && Commanded() is { } ship && sim.SetDivisionGuard(ship.Division, (DivisionGuardOrder)Math.Clamp((int)index, 0, 3)))
+                Log($"{ship.Division.Type.ToUpperInvariant()} division: {_divisionOrder.GetItemText((int)index).ToLowerInvariant()} order.");
+            SyncOrders();
+        };
+        guardRow.AddChild(_divisionOrder);
+        guardRow.AddChild(new Label { Text = "Spread" });
+        _spreadOrder = new OptionButton { TooltipText = "Division spacing: Close, Normal or Far." };
+        foreach (string spread in new[] { "Normal", "Close", "Far" }) _spreadOrder.AddItem(spread);
+        _spreadOrder.ItemSelected += index => Order(ship => _sim?.SetDivisionSpread(ship.Division, (DivisionSpread)Math.Clamp((int)index, 0, 2)));
+        guardRow.AddChild(_spreadOrder);
+        _meetObjectives = new Button { Text = "Meet objectives now", Visible = false,
+            TooltipText = "Claim the mission objectives as met and end the battle in your favour, rather than fighting on." };
+        _meetObjectives.Pressed += () =>
+        {
+            if (_fleetBattle is { } engagement && engagement.MeetObjectivesNow())
+            {
+                Log("Objectives met: the battle is decided.");
+                UpdateStatus();
+            }
+        };
+        guardRow.AddChild(_meetObjectives);
 
         // Bottom-centre division card, above the orders card, as in the original's battle HUD.
         var (divCard, divBox) = Ui.Panel();
@@ -1628,8 +1827,8 @@ public sealed partial class BattleView : Control
         divCard.AnchorBottom = 1f;
         divCard.OffsetLeft = -132f;
         divCard.OffsetRight = 132f;
-        divCard.OffsetTop = -378f;
-        divCard.OffsetBottom = -246f;
+        divCard.OffsetTop = -496f;
+        divCard.OffsetBottom = -364f;
         divCard.GrowHorizontal = GrowDirection.Both;
         divCard.GrowVertical = GrowDirection.Begin;
         divCard.MouseFilter = MouseFilterEnum.Stop;
@@ -1663,6 +1862,8 @@ public sealed partial class BattleView : Control
     }
 
     private Button _splitOff = null!, _joinNearest = null!, _avoidTorpedoes = null!, _retreat = null!;
+    private OptionButton _shellOrder = null!, _shootMode = null!, _divisionOrder = null!, _spreadOrder = null!;
+    private Button _meetObjectives = null!;
 
     /// <summary>Orders the commanded ship's division to retreat, as the Retreat button does.</summary>
     public void OrderRetreat() => _retreat.ButtonPressed = true;
@@ -1803,6 +2004,21 @@ public sealed partial class BattleView : Control
         _retreat.SetPressedNoSignal(ship?.Division.Retreating ?? false);
         _lineFormation.SetPressedNoSignal(_sim?.Divisions.Any(d => d.Side == 0 && d.Formation == DivisionFormation.Line) ?? false);
         if (ship is not null) _speedOrder.Select(NearestSpeedOrder(ship));
+        if (ship is not null)
+        {
+            _shellOrder.Select(Math.Clamp((int)ship.ShellOrder, 0, 2));
+            _shootMode.Select(Math.Clamp((int)ship.ShootMode, 0, 3));
+            _spreadOrder.Select(Math.Clamp((int)ship.Division.Spread, 0, 2));
+            int guard = ship.Division.FollowTarget is not null ? 2 : ship.Division.Guards is null ? 0 : ship.Division.Scouting ? 3 : 1;
+            _divisionOrder.Select(guard);
+        }
+        bool canCommand = _sim is not null && _fleetBattle?.Result is null && ship is not null;
+        _shellOrder.Disabled = !canCommand;
+        _shootMode.Disabled = !canCommand;
+        _divisionOrder.Disabled = !canCommand || _sim!.Winner is not null;
+        _spreadOrder.Disabled = !canCommand;
+        _meetObjectives.Visible = _fleetBattle?.CanMeetObjectivesNow() == true;
+        _meetObjectives.Disabled = _fleetBattle?.Result is not null;
         // Only ships in sight can be named as targets; an existing order stands until it is changed.
         var enemies = _ships.Where(v => !v.Ship.IsSunk && v.Ship.Spec.Side != 0 && !Unsighted(v)).Select(v => v.Ship).ToList();
         if (_targetOrder.ItemCount == 0 || !enemies.SequenceEqual(_targetChoices))
@@ -1864,7 +2080,10 @@ public sealed partial class BattleView : Control
         int index = sameSide.IndexOf(ship.Division) + 1;
         if (index <= 0) index = ship.Division.Id + 1;
         _divisionTitle.Text = $"Div {index} · {ship.Division.Type.ToUpperInvariant()}";
-        _divisionFormation.Text = ship.Division.Formation == DivisionFormation.Line ? "Line Abreast" : "Battle Line";
+        string guardText = ship.Division.FollowTarget is not null ? "following" : ship.Division.Guards is null ? "" :
+            ship.Division.Scouting ? "scouting" : "screening";
+        _divisionFormation.Text = (ship.Division.Formation == DivisionFormation.Line ? "Line Abreast" : "Battle Line") +
+            $" - {ship.Division.Spread.ToString().ToLowerInvariant()}" + (guardText.Length > 0 ? $" - {guardText}" : "");
         int afloat = ship.Division.Ships.Count(s => !s.IsSunk);
         _divisionStats.Text = $"{afloat}/{ship.Division.Ships.Count} ships · {ship.Division.Leader?.Spec.Name ?? "—"}";
         int enemySunk = _ships.Count(v => v.Ship.Spec.Side != 0 && v.Ship.IsSunk);

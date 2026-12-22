@@ -100,6 +100,8 @@ public static class EconomyEngine
             baseMonthly *= transportFactor;
         }
         double effectiveBudget = nation.IsHuman ? baseMonthly : baseMonthly * Math.Max(0f, aiIncomeMultiplier);
+        if (nation.IsBlockaded)
+            effectiveBudget *= Math.Clamp(1.0 - parameters.GetFloat("blockade_income_modifier", 0.5f), 0.0, 1.0);
 
         double techIncomeFactor = nation.ImportedAnnualIncomeEstimate is double income
             ? 1 - 0.65 * Math.Clamp(income / 1e12, 0, 1) : 1;
@@ -254,6 +256,24 @@ public static class EconomyEngine
                 if (ship.RangeKm is > 0 && ship.Fuel <= parameters.GetFloat("low_fuel_threshold", 10f))
                     upkeep *= parameters.GetFloat("lowfuel_maintenance_multiplier", 1.25f);
                 upkeep += cost * parameters.GetFloat("ship_movement_cost_turn", 0.0025f);
+            }
+            total += upkeep;
+        }
+        foreach (var submarine in nation.Submarines)
+        {
+            if (submarine.Condition <= 0f) continue;
+            double upkeep = submarine.Upkeep;
+            if (upkeep <= 0d) continue;
+            if (submarine.Mothballed) upkeep *= parameters.GetFloat("mothball_maintenance_cost_multiplier", 0.3f);
+            else
+            {
+                string key = submarine.SubRole switch
+                {
+                    SubmarineRole.Defend => "sub_defend_maintenance_multiplier",
+                    SubmarineRole.Unrestricted => "sub_unrestricted_maintenance_multiplier",
+                    _ => "sub_restricted_maintenance_multiplier",
+                };
+                upkeep *= parameters.GetFloat(key, 1f);
             }
             total += upkeep;
         }
