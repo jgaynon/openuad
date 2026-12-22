@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using OpenUad.Core.ShipDesign;
 
@@ -13,24 +14,102 @@ namespace OpenUad.Core;
 /// </summary>
 public static class DesignPoolStore
 {
+    private const string PoolFormat = "OpenUAD.DesignPool";
+    private const int PoolVersion = 2;
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,
         WriteIndented = true,
     };
+    private static readonly JsonSerializerOptions CanonicalJson = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = false,
+    };
 
-    public static IReadOnlyList<ShipBlueprint> Load(string path)
+    private sealed record PoolFile(string Format, int Version, PoolEntry[] Designs);
+    private sealed record PoolEntry(ShipBlueprint Design, string ContentHash);
+
+    /// <summary>Result of validating a local design file, including legacy/checksum migration counts.</summary>
+    public sealed record DesignPoolLoadResult(IReadOnlyList<ShipBlueprint> Designs, int Migrated, int Rejected, bool WasLegacy);
+
+    /// <summary>Stable SHA-256 checksum of a design's content (independent of file formatting).</summary>
+    public static string ContentHash(ShipBlueprint design) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(design, CanonicalJson))).ToLowerInvariant();
+
+    public static DesignPoolLoadResult LoadChecked(string path)
     {
         try
         {
-            if (!File.Exists(path)) return Array.Empty<ShipBlueprint>();
-            var designs = JsonSerializer.Deserialize<ShipBlueprint[]>(File.ReadAllText(path), Json);
-            return designs is null ? Array.Empty<ShipBlueprint>()
-                : designs.Where(d => d is { Name: { Length: > 0 }, HullPartName: { Length: > 0 } }).ToArray();
+            if (!File.Exists(path)) return new(Array.Empty<ShipBlueprint>(), 0, 0, false);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                var legacy = root.Deserialize<ShipBlueprint[]>(Json) ?? Array.Empty<ShipBlueprint>();
+                var valid = legacy.Where(IsValid).ToArray();
+                return new(valid, valid.Length, Math.Max(0, legacy.Length - valid.Length), true);
+            }
+            if (root.ValueKind != JsonValueKind.Object) return new(Array.Empty<ShipBlueprint>(), 0, 0, false);
+            var file = root.Deserialize<PoolFile>(Json);
+            if (file?.Designs is null) return new(Array.Empty<ShipBlueprint>(), 0, 0, false);
+            var accepted = new List<ShipBlueprint>();
+            int migrated = 0, rejected = 0;
+            foreach (var entry in file.Designs)
+            {
+                if (entry?.Design is not { } design || !IsValid(design))
+                {
+                    rejected++;
+                    continue;
+                }
+                string expected = ContentHash(design);
+                if (string.IsNullOrWhiteSpace(entry.ContentHash))
+                {
+                    migrated++;
+                    accepted.Add(design);
+                }
+                else if (!string.Equals(entry.ContentHash.Trim(), expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    rejected++;
+                }
+                else accepted.Add(design);
+            }
+            return new(accepted, migrated, rejected, false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return new(Array.Empty<ShipBlueprint>(), 0, 0, false);
+        }
+    }
+
+    public static IReadOnlyList<ShipBlueprint> Load(string path) => LoadChecked(path).Designs;
+
+    private static bool IsValid(ShipBlueprint? design) =>
+        design is { Name.Length: > 0, HullPartName.Length: > 0 };
+
+    private static void WriteFile(string path, IReadOnlyList<ShipBlueprint> designs)
+    {
+        var file = new PoolFile(PoolFormat, PoolVersion,
+            designs.Select(design => new PoolEntry(design, ContentHash(design))).ToArray());
+        File.WriteAllText(path, JsonSerializer.Serialize(file, Json));
+    }
+
+    /// <summary>Rewrites a legacy or unhashed design file as the checksummed v2 format, keeping valid designs.</summary>
+    public static bool Migrate(string path, out string? error)
+    {
+        error = null;
+        try
+        {
+            if (!File.Exists(path)) return false;
+            var result = LoadChecked(path);
+            WriteFile(path, result.Designs);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
-            return Array.Empty<ShipBlueprint>();
+            error = ex.Message;
+            return false;
         }
     }
 
@@ -49,7 +128,7 @@ public static class DesignPoolStore
             var designs = Load(path).Where(d => !string.Equals(d.Name, design.Name, StringComparison.Ordinal)).ToList();
             designs.Insert(0, design);
             if (designs.Count > 60) designs.RemoveRange(60, designs.Count - 60);
-            File.WriteAllText(path, JsonSerializer.Serialize(designs, Json));
+            WriteFile(path, designs);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
@@ -67,10 +146,10 @@ public static class DesignPoolStore
         {
             string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            var list = designs.Where(d => d is { Name: { Length: > 0 }, HullPartName: { Length: > 0 } })
+            var list = designs.Where(IsValid)
                 .GroupBy(d => d.Name, StringComparer.Ordinal).Select(g => g.First())
                 .Take(Math.Max(1, maximum)).ToArray();
-            File.WriteAllText(path, JsonSerializer.Serialize(list, Json));
+            WriteFile(path, list);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)

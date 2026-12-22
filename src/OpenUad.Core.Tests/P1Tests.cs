@@ -59,6 +59,7 @@ internal static class P1Tests
         yield return ("Minor surface battles record tactical state, losses, logs and persist through saves", MinorTacticalBattleRecordsAndPersistence);
         yield return ("AI needed tonnage includes allied coalition forces and secondary sea-zone fronts", AiCoalitionAndSecondaryFrontPlanning);
         yield return ("AI front allocation prioritizes invasion/high-need fronts over raw plan order", AiFrontPriorityOptimizer);
+        yield return ("Design pool checksums migrate legacy files and reject tampered designs", DesignPoolChecksumMigrationAndTamperDetection);
     }
 
     private static void Assert(bool cond, string msg)
@@ -844,6 +845,51 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void DesignPoolChecksumMigrationAndTamperDetection()
+    {
+        var designA = new ShipBlueprint("Design A", "hull_a", 20_000f, 20f, new ArmorScheme(),
+            new[] { "comp_a" }, new[] { new PlacedPart("m1", "gun_a") { OffsetX = 1f } });
+        var designB = new ShipBlueprint("Design B", "hull_b", 30_000f, 22f, new ArmorScheme(),
+            new[] { "comp_b" }, new[] { new PlacedPart("m2", "gun_b") });
+        string folder = Directory.CreateTempSubdirectory("openuad-pool-hash-").FullName;
+        string path = Path.Combine(folder, "legacy-designs.json");
+        try
+        {
+            File.WriteAllText(path, JsonSerializer.Serialize(new[] { designA, designB },
+                new JsonSerializerOptions { WriteIndented = true }));
+            var legacy = DesignPoolStore.LoadChecked(path);
+            Assert(legacy.WasLegacy && legacy.Designs.Count == 2 && legacy.Migrated == 2 && legacy.Rejected == 0,
+                "legacy unhashed design files load and report checksum migration");
+            Assert(DesignPoolStore.Migrate(path, out string? migrateError) && migrateError is null,
+                $"legacy design file migrates: {migrateError}");
+            var migrated = DesignPoolStore.LoadChecked(path);
+            string migratedText = File.ReadAllText(path);
+            Assert(!migrated.WasLegacy && migrated.Designs.Count == 2 && migrated.Migrated == 0 &&
+                migrated.Rejected == 0 && migratedText.Contains("OpenUAD.DesignPool") &&
+                migratedText.Contains("ContentHash"), "migrated design file carries stable checksums");
+            var updatedB = designB with { TargetDisplacementTons = 31_000f };
+            Assert(DesignPoolStore.Share(path, updatedB, out string? shareError),
+                $"checksummed share writes the pool: {shareError}");
+            var shared = DesignPoolStore.LoadChecked(path);
+            Assert(shared.Designs.Count == 2 && shared.Migrated == 0 && shared.Rejected == 0 &&
+                shared.Designs.Any(d => d.Name == "Design B" && MathF.Abs(d.TargetDisplacementTons - 31_000f) < 0.01f),
+                "sharing replaces the hashed design and keeps valid entries");
+            string original = File.ReadAllText(path);
+            string tampered = System.Text.RegularExpressions.Regex.Replace(original,
+                "(\"TargetDisplacementTons\":\\s*)20000", "${1}21000");
+            Assert(tampered != original, "test can tamper a design field in the checksummed file");
+            File.WriteAllText(path, tampered);
+            var detected = DesignPoolStore.LoadChecked(path);
+            Assert(detected.Rejected == 1 && detected.Designs.Count == 1 &&
+                detected.Designs[0].Name == "Design B",
+                "checksum verification rejects a tampered design while keeping intact entries");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     private static void AiFrontPriorityOptimizer()
