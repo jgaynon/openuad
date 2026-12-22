@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Chickensoft.GoDotTest;
 using Godot;
@@ -44,6 +45,49 @@ public class P1ClientTests : TestClass
         screen.BackPressed += () => back = true;
         buttons.First(b => b.Text == "Back").EmitSignal(BaseButton.SignalName.Pressed);
         Check.That(back, "Back raises BackPressed");
+    }
+
+    [Test]
+    public void GameSettingsRoundTripsOptionsAndKeyBindings()
+    {
+        string folder = Directory.CreateTempSubdirectory("openuad-settings-").FullName;
+        string path = Path.Combine(folder, "settings.json");
+        var settings = new GameSettings { MasterVolume = 40, MusicVolume = 30, SfxVolume = 0, Fullscreen = true, VSync = false, FpsLimit = 0 };
+        settings.SetKey("Pause", Key.P);
+        Check.That(settings.Save(path, out string? error), $"settings save: {error}");
+        var loaded = GameSettings.Load(path);
+        Check.That(loaded.MasterVolume == 40 && loaded.MusicVolume == 30 && loaded.SfxVolume == 0 &&
+            loaded.Fullscreen && !loaded.VSync && loaded.FpsLimit == 0, "settings values round-trip");
+        Check.That(loaded.KeyFor("Pause") == Key.P && loaded.ActionFor(Key.P) == "Pause" &&
+            loaded.KeyFor("Fire") == Key.F, "key bindings round-trip and keep defaults");
+        loaded.ResetDefaults();
+        Check.That(loaded.KeyFor("Pause") == Key.Space && loaded.MasterVolume == 100 && loaded.FpsLimit == 60,
+            "reset restores default options and bindings");
+    }
+
+    [Test]
+    public void SettingsScreenListsAudioGraphicsAndBindings()
+    {
+        var screen = new SettingsScreen(new GameSettings());
+        var buttons = Buttons(screen).ToList();
+        Check.That(buttons.Any(b => b.Text == "Back") && buttons.Any(b => b.Text == "Save & Close") &&
+            buttons.Any(b => b.Text == "Reset defaults"), "settings screen has back, save and reset buttons");
+        Check.That(Descendants(screen).OfType<HSlider>().Count() >= 3, "settings screen has audio sliders");
+        Check.That(Descendants(screen).OfType<CheckBox>().Count() >= 2, "settings screen has graphics checkboxes");
+        Check.That(Descendants(screen).OfType<OptionButton>().Any(), "settings screen has a frame-limit picker");
+        buttons.First(b => b.Text == "Reset defaults").EmitSignal(BaseButton.SignalName.Pressed);
+    }
+
+    [Test]
+    public void MenuOffersOptions()
+    {
+        var menu = new MainMenu("test source");
+        bool fired = false;
+        menu.OptionsPressed += () => fired = true;
+        var button = Buttons(menu).FirstOrDefault(b => b.Text == "Options");
+        Check.That(button is not null, "menu has Options");
+        button!.EmitSignal(BaseButton.SignalName.Pressed);
+        Check.That(fired, "pressing Options fires OptionsPressed");
     }
 
     [Test]

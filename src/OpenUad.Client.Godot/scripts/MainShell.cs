@@ -163,6 +163,8 @@ public partial class MainShell : Control
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         if (_loadingStatus is not null) _loadingStatus.Text = "Loading game data…";
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        GameSettings.Current = GameSettings.Load(GameSettings.DefaultPath);
+        GameSettings.Current.Apply(this);
         BootstrapSimulation();
         if (_loadingStatus is not null) _loadingStatus.Text = "Building interface…";
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -236,7 +238,28 @@ public partial class MainShell : Control
         _menu.LoadGamePressed += ShowLoadGameScreen;
         _menu.FeedbackPressed += OpenFeedbackDialog;
         _menu.MissionsPressed += ShowMissionsScreen;
+        _menu.OptionsPressed += ShowSettingsScreen;
         _menu.QuitPressed += () => GetTree().Quit();
+    }
+
+    private SettingsScreen? _settingsScreen;
+
+    private void ShowSettingsScreen()
+    {
+        if (_settingsScreen is not null) return;
+        _settingsScreen = new SettingsScreen(GameSettings.Current);
+        AddChild(_settingsScreen);
+        ScreenFade.FadeIn(_settingsScreen);
+        _settingsScreen.Closed += () =>
+        {
+            GameSettings.Current = GameSettings.Load(GameSettings.DefaultPath);
+            GameSettings.Current.Apply(this);
+            if (_settingsScreen is not null)
+            {
+                _settingsScreen.QueueFree();
+                _settingsScreen = null;
+            }
+        };
     }
 
     private void HideMainMenu()

@@ -1987,21 +1987,32 @@ public sealed partial class BattleView : Control
     public override void _UnhandledKeyInput(InputEvent input)
     {
         if (!IsVisibleInTree() || _sim is null || input is not InputEventKey { Pressed: true, Echo: false } key) return;
+        string action = GameSettings.Current.ActionFor(key.Keycode);
+        if (action.Length > 0)
+        {
+            switch (action)
+            {
+                case "Pause": _pause.ButtonPressed = !_pause.ButtonPressed; break;
+                case "TurnLeft": Turn(-15f); break;
+                case "TurnRight": Turn(15f); break;
+                case "SpeedUp": StepSpeed(1); break;
+                case "SpeedDown": StepSpeed(-1); break;
+                case "Fire": _holdFire.ButtonPressed = !_holdFire.ButtonPressed; break;
+                case "Torpedoes": _holdTorpedoes.ButtonPressed = !_holdTorpedoes.ButtonPressed; break;
+                case "Smoke": LaySmoke(); break;
+                case "Line": _lineFormation.ButtonPressed = !_lineFormation.ButtonPressed; break;
+                case "Split": SplitOff(); break;
+                case "Join": JoinNearest(); break;
+                case "AvoidTorpedoes": if (!_avoidTorpedoes.Disabled) _avoidTorpedoes.ButtonPressed = !_avoidTorpedoes.ButtonPressed; break;
+                case "Retreat": if (!_retreat.Disabled) _retreat.ButtonPressed = !_retreat.ButtonPressed; break;
+                case "ManualHelm": _helm.ButtonPressed = !_helm.ButtonPressed; break;
+                default: return;
+            }
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         switch (key.Keycode)
         {
-            case Key.Space: _pause.ButtonPressed = !_pause.ButtonPressed; break;
-            case Key.A: Turn(-15f); break;
-            case Key.D: Turn(15f); break;
-            case Key.W: StepSpeed(1); break;
-            case Key.S: StepSpeed(-1); break;
-            case Key.F: _holdFire.ButtonPressed = !_holdFire.ButtonPressed; break;
-            case Key.T: _holdTorpedoes.ButtonPressed = !_holdTorpedoes.ButtonPressed; break;
-            case Key.G: LaySmoke(); break;
-            case Key.L: _lineFormation.ButtonPressed = !_lineFormation.ButtonPressed; break;
-            case Key.X: SplitOff(); break;
-            case Key.J: JoinNearest(); break;
-            case Key.V: if (!_avoidTorpedoes.Disabled) _avoidTorpedoes.ButtonPressed = !_avoidTorpedoes.ButtonPressed; break;
-            case Key.R: if (!_retreat.Disabled) _retreat.ButtonPressed = !_retreat.ButtonPressed; break;
             case Key.Key1: _helm.ButtonPressed = !_helm.ButtonPressed; break;
             case Key.Key2: Turn(-15f); break;
             case Key.Key3: Turn(15f); break;

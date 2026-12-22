@@ -11,6 +11,8 @@ namespace OpenUad.Client.Godot;
 public static class UiSfx
 {
     public static bool Enabled { get; set; } = true;
+    /// <summary>Linear effects volume from options, 0 to 1.</summary>
+    public static float VolumeScale { get; set; } = 1f;
 
     private const int MixRate = 22050;
     private static AudioStreamWav? _click, _victory, _defeat;
@@ -27,7 +29,9 @@ public static class UiSfx
         if (!Enabled || context is null || !context.IsInsideTree()) return;
         try
         {
-            var player = new AudioStreamPlayer { Stream = stream, VolumeDb = -12f };
+            float scale = Math.Clamp(VolumeScale, 0f, 1f);
+            if (scale <= 0f) return;
+            var player = new AudioStreamPlayer { Stream = stream, VolumeDb = -12f + Mathf.LinearToDb(scale) };
             player.Finished += player.QueueFree;
             context.AddChild(player);
             player.Play();
