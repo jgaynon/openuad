@@ -103,6 +103,7 @@ public static class OpenUadCampaignSave
         Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
         MinorNations = campaign.MinorNations.Count > 0 ? campaign.MinorNations.ToArray() : null,
         MinorAlliances = campaign.MinorAlliances.Count > 0 ? campaign.MinorAlliances.ToArray() : null,
+        MinorPacts = campaign.MinorPacts.Count > 0 ? campaign.MinorPacts.ToArray() : null,
         CallToArms = campaign.CallToArms.Count > 0 ? campaign.CallToArms.ToArray() : null,
         ConquestEvents = campaign.ConquestEvents.Count > 0 ? campaign.ConquestEvents.ToArray() : null,
         ProvinceBattles = campaign.ProvinceBattles.Count > 0 ? campaign.ProvinceBattles.ToArray() : null,
@@ -156,6 +157,7 @@ public static class OpenUadCampaignSave
         campaign.Relations.AddRange(snapshot.Relations);
         if (snapshot.MinorNations is not null) campaign.MinorNations.AddRange(snapshot.MinorNations);
         if (snapshot.MinorAlliances is not null) campaign.MinorAlliances.AddRange(snapshot.MinorAlliances);
+        if (snapshot.MinorPacts is not null) campaign.MinorPacts.AddRange(snapshot.MinorPacts);
         if (snapshot.CallToArms is not null) campaign.CallToArms.AddRange(snapshot.CallToArms);
         if (snapshot.ConquestEvents is not null) campaign.ConquestEvents.AddRange(snapshot.ConquestEvents);
         if (snapshot.ProvinceBattles is not null) campaign.ProvinceBattles.AddRange(snapshot.ProvinceBattles);
@@ -287,6 +289,18 @@ public static class OpenUadCampaignSave
                 !double.IsFinite(a.BudgetShare) || a.BudgetShare < 0) == true ||
             snapshot.MinorAlliances?.GroupBy(a => a.Minor).Any(g => g.Count() > 1) == true)
             throw new InvalidDataException("A campaign minor nation or minor alliance is invalid.");
+        if (snapshot.MinorPacts is { Length: > 0 })
+        {
+            bool invalidPact = snapshot.MinorPacts.Any(p => p is null || p.First is null || p.Second is null ||
+                string.Equals(p.First, p.Second, StringComparison.Ordinal) ||
+                minorIds.Contains(p.First) == false || minorIds.Contains(p.Second) == false ||
+                p.FormedTurn < 0 || p.FormedTurn > snapshot.Turn);
+            int distinctPairs = snapshot.MinorPacts
+                .Select(p => string.CompareOrdinal(p.First, p.Second) < 0 ? $"{p.First}|{p.Second}" : $"{p.Second}|{p.First}")
+                .Distinct(StringComparer.Ordinal).Count();
+            if (invalidPact || distinctPairs != snapshot.MinorPacts.Length)
+                throw new InvalidDataException("A campaign minor defensive pact is invalid.");
+        }
         if (snapshot.Nations.Any(n => n.LikedNations?.Any(name => name is null) == true ||
                 n.Submarines?.Any(sub => sub is null || sub.Id is null || sub.Name is null || sub.ClassId is null) == true ||
                 n.SubmarineOrders?.Any(order => order is null || order.ClassId is null || order.Name is null || order.PaidCost < 0 || order.MonthsRemaining < 0) == true))
@@ -366,6 +380,7 @@ public static class OpenUadCampaignSave
         public SavedSeaArea[]? ImportedSeaAreas { get; init; }
         public MinorNation[]? MinorNations { get; init; }
         public MinorAllianceState[]? MinorAlliances { get; init; }
+        public MinorPactState[]? MinorPacts { get; init; }
     }
 
     private sealed record FleetMovementSnapshot(string? PatrolArea, FleetStation[] Stations, CampaignMapSnapshot? Map);

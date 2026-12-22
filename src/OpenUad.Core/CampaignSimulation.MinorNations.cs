@@ -87,6 +87,8 @@ public sealed partial class CampaignSimulation
     {
         var minor = MinorNations[index];
         MinorNations[index] = minor with { IsDissolved = true, Ships = 0, FleetPower = 0f };
+        MinorPacts.RemoveAll(p => string.Equals(p.First, minor.Id, StringComparison.Ordinal) ||
+            string.Equals(p.Second, minor.Id, StringComparison.Ordinal));
         for (int i = MinorAlliances.Count - 1; i >= 0; i--)
         {
             var alliance = MinorAlliances[i];

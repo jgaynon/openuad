@@ -132,6 +132,9 @@ public sealed record MinorNation(string Id, string DisplayName, double ProvinceI
 /// <summary>A major's alliance with a minor nation and the yearly income it added to the major's state budget.</summary>
 public sealed record MinorAllianceState(string Major, string Minor, int FormedTurn, double BudgetShare);
 
+/// <summary>A defensive pact between two medium/minor nations; either side joins the other's defensive war.</summary>
+public sealed record MinorPactState(string First, string Second, int FormedTurn);
+
 public sealed class NationState
 {
     public string Id { get; }

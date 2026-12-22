@@ -71,6 +71,8 @@ public sealed partial class CampaignSimulation
     /// <summary>Medium nations kept for minor alliances (table-built campaigns only).</summary>
     public List<MinorNation> MinorNations { get; } = new();
     public List<MinorAllianceState> MinorAlliances { get; } = new();
+    /// <summary>Defensive pacts between simulated minor nations.</summary>
+    public List<MinorPactState> MinorPacts { get; } = new();
     /// <summary>Calls to arms waiting for the player's answer.</summary>
     public List<AllianceCallToArms> CallToArms { get; } = new();
     /// <summary>Active naval invasions and conquest events.</summary>

@@ -51,6 +51,7 @@ internal static class P1Tests
         yield return ("Full preparation months simulate economy, research, AI fleets, minor progression and events before turn 0", FullPreparationMonthsSimulation);
         yield return ("Medium/minor nations can be invaded and invade or defend in naval and land province operations", MinorNationProvinceInvasionsAndLandBattles);
         yield return ("Major nations can propose/cancel minor alliances, declare war and make peace with minors", MajorMinorBilateralDiplomacy);
+        yield return ("Minor nations form defensive pacts that block war, call allies to arms and persist in saves", MinorDefensivePacts);
     }
 
     private static void Assert(bool cond, string msg)
@@ -767,6 +768,87 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MinorDefensivePacts()
+    {
+        var p = Params(("minor_diplomacy_event_chance", "0"), ("minor_pact_chance", "0"),
+            ("minor_peace_chance", "0"));
+        var sim = Sim(p);
+        var human = sim.Nations[0];
+        sim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        sim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        sim.MinorNations.Add(new MinorNation("m3", "Minor Three", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        sim.Provinces.Add(new ProvinceState("pm1", "m1", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        sim.Provinces.Add(new ProvinceState("pm2", "m2", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        sim.Provinces.Add(new ProvinceState("pm3", "m3", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        Assert(sim.TryFormMinorPact("m1", "m2", out string? problem1) && sim.HasMinorPact("m2", "m1") &&
+            sim.MinorPactPartners("m1").SequenceEqual(new[] { "m2" }), $"minor defensive pact forms: {problem1}");
+        Assert(!sim.TryFormMinorPact("m1", "m2", out _) && !sim.TryFormMinorPact("m1", "m1", out _) &&
+            !sim.TryFormMinorPact("m1", "ghost", out _), "duplicate, self or unknown minor pacts are refused");
+        Assert(sim.TryDeclareWarOnMinor(human, "m1", out string? problem2) &&
+            sim.IsMinorAtWarWith("m1", human.Id) && sim.IsMinorAtWarWith("m2", human.Id) &&
+            !sim.IsMinorAtWarWith("m3", human.Id),
+            $"defensive pact calls the allied minor into war: {problem2}");
+        Assert(!sim.TryFormMinorPact("m1", "m3", out _), "a minor already at war cannot sign a defensive pact");
+        string folder = Path.Combine(Path.GetTempPath(), $"openuad-minor-pacts-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string path = Path.Combine(folder, "minor-pacts.openuad");
+            OpenUadCampaignSave.Write(path, sim);
+            var reloaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+            Assert(reloaded.MinorPacts.Count == 1 && reloaded.HasMinorPact("m1", "m2") &&
+                reloaded.IsMinorAtWarWith("m2", human.Id),
+                "minor defensive pacts and their wars survive a save round trip");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        var autoSim = Sim(Params(("minor_diplomacy_event_chance", "0"), ("minor_pact_chance", "1"),
+            ("minor_max_pacts", "1"), ("minor_peace_chance", "0")));
+        autoSim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        autoSim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        autoSim.Provinces.Add(new ProvinceState("pm1", "m1", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        autoSim.Provinces.Add(new ProvinceState("pm2", "m2", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        autoSim.NextTurn();
+        Assert(autoSim.HasMinorPact("m1", "m2"), "minors form a defensive pact through deterministic monthly diplomacy");
+
+        var warSim = Sim(Params(("minor_diplomacy_event_chance", "1"), ("minor_pact_chance", "0"),
+            ("minor_tension_gain", "100"), ("minor_war_tension_threshold", "1"), ("minor_peace_chance", "0")));
+        var warHuman = warSim.Nations[0];
+        warSim.MinorNations.Add(new MinorNation("m1", "Minor One", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        warSim.MinorNations.Add(new MinorNation("m2", "Minor Two", 5000, true)
+        {
+            ProvinceCount = 1, Ships = 2, FleetPower = 800,
+        });
+        warSim.Provinces.Add(new ProvinceState("pm1", "m1", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        warSim.Provinces.Add(new ProvinceState("pm2", "m2", 100_000, 2f) { AnnualIncome = 5_000, HasPort = true });
+        Assert(warSim.TryFormMinorPact("m1", "m2", out _), "pact forms before war tension test");
+        warSim.NextTurn();
+        Assert(warSim.MinorNationById("m1")!.WarTargetId != "m2" && warSim.MinorNationById("m2")!.WarTargetId != "m1" &&
+            (warSim.IsMinorAtWarWith("m1", warHuman.Id) || warSim.IsMinorAtWarWith("m2", warHuman.Id)),
+            "pacted minors never choose each other as rivals or declare war on each other");
     }
 
     private static void MajorMinorBilateralDiplomacy()

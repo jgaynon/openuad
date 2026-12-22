@@ -390,6 +390,7 @@ public static class Loc
         ["politics.cancelMinorAlliance"] = new() { ["de"] = "Bündnis kündigen", ["fr"] = "Annuler l'alliance", ["es"] = "Cancelar alianza" },
         ["politics.declareWarMinor"] = new() { ["de"] = "Krieg erklären", ["fr"] = "Déclarer la guerre", ["es"] = "Declarar guerra" },
         ["politics.offerMinorPeace"] = new() { ["de"] = "Frieden anbieten", ["fr"] = "Proposer la paix", ["es"] = "Ofrecer paz" },
+        ["politics.minorPacts"] = new() { ["de"] = "Verteidigungspakte: {0}", ["fr"] = "Pactes défensifs : {0}", ["es"] = "Pactos defensivos: {0}" },
     };
 
     public static string T(string key, string fallback)

@@ -187,6 +187,11 @@ public partial class MainShell
                 : Loc.T("politics.minorPeaceStatus", "Peace");
             minorBox.AddChild(Ui.Label($"{minor.DisplayName}: {status}", 12,
                 hostile ? UiTheme.Danger : allied ? UiTheme.Accent : UiTheme.TextPrimary));
+            var pactPartners = _sim.MinorPactPartners(minor.Id)
+                .Select(id => _sim.MinorNationById(id)?.DisplayName ?? id).Where(name => name.Length > 0).ToList();
+            if (pactPartners.Count > 0)
+                minorBox.AddChild(Ui.Label(Loc.Format("politics.minorPacts", "Defensive pacts: {0}",
+                    string.Join(", ", pactPartners)), 11, UiTheme.TextPrimary));
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 6);
             Button MinorButton(string label)

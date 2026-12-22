@@ -1742,6 +1742,9 @@ public partial class MainShell : Control
                         : minor.RivalId is { Length: > 0 } rival
                             ? $"Rival {NationName(rival)} ({minor.Tension:F0})"
                             : "-";
+                    var pactPartners = _sim.MinorPactPartners(minor.Id);
+                    if (pactPartners.Count > 0)
+                        diplomacy += $"; Pacts: {string.Join(", ", pactPartners.Select(NationName))}";
                     if (minor.BattlesFought > 0)
                         diplomacy += $"; {minor.BattlesFought} battle(s), {minor.ShipsLost} ship(s) lost";
                     minors.AddRow(minor.DisplayName, $"${Ui.Money(minor.ProvinceIncome)}", minor.ProvinceCount.ToString(),
