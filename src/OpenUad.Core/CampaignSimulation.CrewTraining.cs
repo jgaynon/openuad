@@ -52,13 +52,10 @@ public sealed partial class CampaignSimulation
         return limited ? gain * parameters.GetFloat("limited_training_modifier", 0.5f) : gain;
     }
 
-    // The game's limited campaign role.
-    private const int LimitedRole = 2;
-
     internal FleetShip AfterBattleTraining(FleetShip ship, ShipBattleResult outcome)
     {
         float gain = BattleExperience(outcome.DamageDealt, outcome.DamageTaken, outcome.CrewLost,
-            ship.ImportedState?.Role == LimitedRole, Params);
+            RoleOf(ship) == LimitedRole, Params);
         return gain == 0f ? ship : WithCrewTraining(ship, Math.Clamp(CrewTrainingOf(ship) + gain, 0f, 100f));
     }
 
@@ -187,10 +184,10 @@ public sealed partial class CampaignSimulation
         for (int i = 0; i < nation.Fleet.Count; i++)
         {
             var ship = nation.Fleet[i];
-            // Ships still building, laid up, short of crew or gone have no crew in service to train.
-            if (ship.IsSunk || ship.ImportedState?.Status is SavedVesselStatus.Building or SavedVesselStatus.Sunk or
+            // Ships still building, laid up, under refit, short of crew or gone have no crew in service to train.
+            if (ship.IsSunk || ship.Mothballed || ship.Refitting || ship.ImportedState?.Status is SavedVesselStatus.Building or SavedVesselStatus.Sunk or
                 SavedVesselStatus.Scrapped or SavedVesselStatus.Removed or SavedVesselStatus.Mothballed or
-                SavedVesselStatus.LowCrew or SavedVesselStatus.Inactive) continue;
+                SavedVesselStatus.LowCrew or SavedVesselStatus.Inactive or SavedVesselStatus.Refitting) continue;
             float roll = random.NextFloat();
             float current = CrewTrainingOf(ship);
             // An imported ship knows where it is; OpenUAD's own ships are where their fleet is.

@@ -386,7 +386,15 @@ public partial class MainShell
             return;
         }
         string controller = NationName(prov.ControllerId);
-        _mapProvince.Text = $"Province · {name}\nController · {controller}\nPopulation · {prov.Population:N0}\nDevelopment · {prov.Development:F2}";
+        string ops = "";
+        var conquest = _sim.ConquestEvents.FirstOrDefault(c => c.Active && c.ProvinceId == prov.Id);
+        if (conquest is not null) ops += $"\nOperation: {(conquest.IsRebellion ? "rebellion" : "naval invasion")} {conquest.DurationCurrent}/{conquest.DurationTotal} months";
+        var landBattle = _sim.ProvinceBattles.FirstOrDefault(b => b.Active && b.ProvinceId == prov.Id);
+        if (landBattle is not null) ops += $"\nLand battle: advance {landBattle.AttackerAdvance:F0}%";
+        string revolt = prov.RevoltChance > 0f ? $"{prov.RevoltChance:P0} (cooldown {prov.RevoltCooldown} mo)" : "-";
+        string ownerOf = NationName(prov.ControllerId);
+        string tag = prov.HasPort ? "coastal port" : "inland";
+        _mapProvince.Text = $"Province - {name} ({tag})\nController - {ownerOf}\nPopulation - {prov.Population:N0}\nDevelopment - {prov.Development:F2}\nRevolt risk - {revolt}" + ops;
         _mapProvince.Show();
     }
 

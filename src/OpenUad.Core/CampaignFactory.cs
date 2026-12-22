@@ -66,6 +66,30 @@ public static class CampaignFactory
     private static string[] NameList(string cell) =>
         cell.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+    /// <summary>The five party shares in party order (nationalists first), normalised to sum 1; equal shares when unreadable.</summary>
+    internal static float[] PartyShares(IReadOnlyDictionary<string, string> row)
+    {
+        var raw = row.GetValueOrDefault("percentParty", "").Split(',', StringSplitOptions.TrimEntries);
+        var shares = new float[Parties.Length];
+        double sum = 0;
+        if (raw.Length == Parties.Length)
+        {
+            for (int i = 0; i < Parties.Length; i++)
+            {
+                double value = Math.Max(0, ParseDouble(raw[i], 0));
+                shares[Parties.Length - 1 - i] = (float)value;
+                sum += value;
+            }
+        }
+        if (sum <= 0)
+        {
+            for (int i = 0; i < shares.Length; i++) shares[i] = 1f / shares.Length;
+            return shares;
+        }
+        for (int i = 0; i < shares.Length; i++) shares[i] = (float)(shares[i] / sum);
+        return shares;
+    }
+
     private static string ProvinceController(IReadOnlyDictionary<string, string> row, string controllerColumn)
     {
         string controller = row.GetValueOrDefault(controllerColumn, "").Trim();
@@ -201,8 +225,11 @@ public static class CampaignFactory
         CampaignDifficulty difficulty, OpenUadRuleset? ruleset, int seed, bool majorNationsOnly, bool newGameEconomy)
     {
         var sim = new CampaignSimulation(startYear, difficulty, data.Params, ruleset, seed);
+        sim.ConfigureDesignUnlocks(data);
+        sim.ConfigureEvents(data);
         int decadeIndex = SelectDecadeIndex(startYear);
         string controllerCol = $"controller_{DecadeBuckets[decadeIndex]}";
+        var reputationRandom = new Random(unchecked(seed * 41 + 11));
 
         // 1. Load players
         var playersTable = data.GetTable("players");
@@ -231,6 +258,10 @@ public static class CampaignFactory
                     IsMajorPower = ptype.Equals("major", StringComparison.OrdinalIgnoreCase),
                     ResearchTypeCount = researchTypeCount,
                     LikedNations = NameList(row.GetValueOrDefault("liked", "")),
+                    Government = StartingGovernment(row, startYear) ?? 0,
+                    MainParty = StartingMainParty(row) ?? 0,
+                    PartyShares = PartyShares(row),
+                    Reputation = newGameEconomy ? reputationRandom.Next(-3, 4) : 0f,
                 };
                 sim.Nations.Add(nation);
                 nationMap[id] = nation;
@@ -259,6 +290,18 @@ public static class CampaignFactory
         }
         double Modifier(string nation, string column) => modifiers.TryGetValue(nation, out var m) ? m(column) : 1;
         var budgetByNation = new Dictionary<string, double>(StringComparer.Ordinal);
+        var provincesWithPorts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (data.GetTable("ports") is { } portsTable)
+        {
+            foreach (string portId in portsTable.Order)
+            {
+                if (portId is "default" or "start") continue;
+                var portRow = portsTable.Rows[portId];
+                if (portRow.GetValueOrDefault("enabled", "").Trim() is "0" or "-1") continue;
+                string province = portRow.GetValueOrDefault("province", "").Trim();
+                if (province.Length > 0) provincesWithPorts.Add(province);
+            }
+        }
         if (provTable is not null)
         {
             foreach (string pid in provTable.Order)
@@ -278,9 +321,16 @@ public static class CampaignFactory
                 double pop = ParseDouble(row.GetValueOrDefault("population", ""), 100_000.0,
                     NumberStyles.Float | NumberStyles.AllowThousands);
                 float dev = (float)ParseDouble(row.GetValueOrDefault("development", ""), 1.0);
-                sim.Provinces.Add(new ProvinceState(pid, controller, pop, dev));
-
                 double contrib = Math.Max(0.01, dev * provIncomeScalar * Modifier(controller, "RegionDevelopmentMod") * yearIncomeScale);
+                string claimant = row.GetValueOrDefault("claim", "").Trim();
+                sim.Provinces.Add(new ProvinceState(pid, controller, pop, dev)
+                {
+                    Claimant = claimant.Length > 0 ? claimant : null,
+                    PreviousOwner = controller,
+                    HasPort = provincesWithPorts.Contains(pid),
+                    AnnualIncome = contrib,
+                });
+
                 budgetByNation[controller] = budgetByNation.GetValueOrDefault(controller) + contrib;
             }
         }
@@ -313,6 +363,11 @@ public static class CampaignFactory
             nation.WealthGrowthForecast = StartingWealthGrowth(nation.StateBudget, Modifier(nation.Id, "GDPGrowthMod"),
                 string.IsNullOrWhiteSpace(growthList) ? Array.Empty<string>() : growthList.Split(','), startYear,
                 growthRandom.NextDouble() * 2 - 1, data.Params);
+            // Starting shipyard size: the base plus the yearly increase since 1890, scaled by the year's shipyard modifier.
+            float shipyardStart = (float)ParseDouble(row.GetValueOrDefault("shipyardStart", ""), data.Params.GetFloat("shipyard_start", 12_500f));
+            float yearMult = 1f + (data.Params.GetFloat("shipyard_max_modifier", 5f) - 1f) * yearFraction;
+            nation.ShipyardTons = ((startYear - 1890) * data.Params.GetFloat("shipyard_start_increase", 250f) + shipyardStart) * yearMult;
+            nation.TransportCapacityBudget = 0f;
         }
 
         var cashRandom = new Random(unchecked(seed * 31 + 7));
@@ -416,6 +471,14 @@ public static class CampaignFactory
             if (!nations.TryGetValue(saved.Name, out var nation)) continue;
             nation.Cash = saved.Cash;
             nation.ImportedEconomy = saved.EconomyInputs;
+            nation.Reputation = (float)saved.Reputation;
+            nation.Respect = saved.Respect;
+            nation.Government = saved.EconomyInputs?.Government ?? saved.Government;
+            nation.MainParty = saved.EconomyInputs?.MainParty ?? saved.MainParty;
+            if (nation.PartyShares.All(v => v == 0f))
+            {
+                for (int i = 0; i < nation.PartyShares.Length; i++) nation.PartyShares[i] = 1f / nation.PartyShares.Length;
+            }
             if (saved.ResearchBudgetPercent is float researchBudget)
                 nation.TechBudgetPercent = researchBudget;
             if (saved.IsMajorPower is bool major)
@@ -446,6 +509,7 @@ public static class CampaignFactory
             if (relation is null) continue;
             relation.Tension = saved.Score;
             relation.AtWar = saved.AtWar;
+            relation.IsAlliance = saved.IsAlliance;
             bool sameOrder = relation.NationA == saved.NationA;
             relation.VictoryPointsA = sameOrder ? saved.VictoryPointsA : saved.VictoryPointsB;
             relation.VictoryPointsB = sameOrder ? saved.VictoryPointsB : saved.VictoryPointsA;
@@ -625,6 +689,7 @@ public static class CampaignFactory
                 data.Params.GetFloat("naval_budget_percent", 5f) * GovernmentModifier("NavalBudgetMod") * wartimeShare;
             nation.ImportedAnnualIncomeEstimate = annualIncome;
             nation.ImportedNavalShareEstimate = Math.Clamp(navalPercent, 0.1, 100) / 100;
+            nation.ShipyardTons = economy.ShipyardCapacity;
             double totalPopulation = ownedProvinces[nation.Id].Sum(p => p.Population);
             double homePopulation = ownedProvinces[nation.Id].Where(p =>
                 IsHomeProvince(provinceTable, p.Id, nation.Id, initialControllerColumn, claims.GetValueOrDefault(p.Id)))

@@ -53,10 +53,36 @@ public sealed partial class CampaignSimulation
         if (!FleetCanReceiveShips(nation)) return;
         while (queue.Count > 0 && queue[0].MonthsRemaining == 0)
         {
-            nation.Fleet.Add(queue[0].Ship);
+            var finished = queue[0].Ship;
+            finished = ApplyConstructionFlaw(finished, nation);
+            nation.Fleet.Add(finished);
+            nation.ShipsBuilt++;
             queue.RemoveAt(0);
         }
         UpdateOwnFleetsAtSea();
+    }
+
+    private static readonly string[] ConstructionFlaws = { "overweight", "underweight", "hull_defects", "weapon_defects" };
+
+    /// <summary>A small deterministic chance when a ship is commissioned that it carries a construction flaw.</summary>
+    private FleetShip ApplyConstructionFlaw(FleetShip ship, NationState nation)
+    {
+        if (ship.ConstructionFlaw is not null) return ship;
+        float baseChance = Params.GetFloat("base_flaws_chance", 25f) / 100f;
+        float techFactor = 1f;
+        if (TechnologyEffects is { Count: > 0 } table)
+        {
+            float sum = 0f;
+            foreach (var tech in nation.Technologies)
+                if (tech.IsResearched && table.TryGetValue(tech.Id, out var effects) && effects.TryGetValue("flaws", out float value)) sum += value;
+            techFactor = Math.Max(0.01f, 1f + 0.01f * sum);
+        }
+        float chance = Math.Clamp(baseChance * techFactor, 0f, 1f);
+        if (chance <= 0f) return ship;
+        var random = new BattleRandom(AiPersonality.Mix($"{nation.Id}/{ship.Name}/flaws/{CurrentTurn}", RandomSeed));
+        if (random.NextFloat() >= chance) return ship;
+        string flaw = ConstructionFlaws[random.Index(ConstructionFlaws.Length)];
+        return ship with { ConstructionFlaw = flaw };
     }
 
     private void AdvanceImportedShipyard(NationState nation)

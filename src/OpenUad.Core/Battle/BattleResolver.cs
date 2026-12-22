@@ -24,6 +24,23 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
     public bool IsBattleTransport { get; init; }
     /// <summary>Cargo tonnage carried by a convoy transport (0 for combatants).</summary>
     public float CargoTons { get; init; }
+    /// <summary>The ship's role (0 in being, 1 sea control, 2 limited, 3 invade, 4 protect, 5 defend).</summary>
+    public int Role { get; init; }
+    /// <summary>Refit priority: 0 low, 1 medium, 2 high, 3 very high.</summary>
+    public int RepairPriority { get; init; } = 1;
+    /// <summary>A ship OpenUAD built itself that the player laid up; imported ships use the saved status instead.</summary>
+    public bool Mothballed { get; init; }
+    /// <summary>A ship OpenUAD built itself that is being refitted to another design.</summary>
+    public bool Refitting { get; init; }
+    public float RefitProgress { get; init; }
+    public bool RefitPaused { get; init; }
+    public int RefitMonths { get; init; }
+    public BattleShipSpec? RefitSpec { get; init; }
+    public ShipBlueprint? RefitBlueprint { get; init; }
+    public string? RefitHullPartName { get; init; }
+    public float? RefitDesignCost { get; init; }
+    /// <summary>A random construction flaw given when the ship was commissioned (overweight, underweight, hull_defects, weapon_defects).</summary>
+    public string? ConstructionFlaw { get; init; }
     public SavedVesselState? ImportedState { get; init; }
     public SavedShipDesignInputs? ImportedDesignInputs { get; init; }
     /// <summary>
@@ -34,7 +51,7 @@ public sealed record FleetShip(string Name, string ShipClass, BattleShipSpec Spe
     public int? RangeKm { get; init; }
     /// <summary>The design's price, for a ship OpenUAD built itself. Its monthly upkeep follows from it; without one the ship is kept for free.</summary>
     public float? DesignCost { get; init; }
-    internal bool IsAvailable => !IsSunk && Condition > 0f &&
+    internal bool IsAvailable => !IsSunk && Condition > 0f && !Mothballed && !Refitting &&
         ImportedState is null or { Status: SavedVesselStatus.InPort or SavedVesselStatus.AtSea };
 
     /// <summary>0 to 1: hull, machinery and crew readiness. Repairs raise it; battle damage lowers it.</summary>

@@ -12,7 +12,7 @@ internal static class FleetMovementTests
         yield return ("Fleet orders can be canceled, and rivals return when war ends or their fleet is unready", OrderRules);
         yield return ("A patrol order lapses when the fleet is unready at departure", UnreadyDeparture);
         yield return ("Fleet saves preserve stations and queued orders and still read version one campaigns", SaveMovement);
-        yield return ("Version eight saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
+        yield return ("Latest saves without a theatre preserve the existing wartime turn", SaveWithoutTheatre);
         yield return ("Sea routing minimizes travel months and avoids ports as waypoints", FastestRoute);
         yield return ("Hostile fleets fight after reaching the same sea area", RegionalContacts);
         yield return ("Rival fleets pursue nearby hostile patrols using pre-movement positions", RivalPursuit);
@@ -167,7 +167,7 @@ internal static class FleetMovementTests
         {
             OpenUadCampaignSave.Write(path, campaign);
             var save = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            Check(save["version"]!.GetValue<int>() == 8 &&
+            Check(save["version"]!.GetValue<int>() == 9 &&
                 save.TryGetPropertyValue("fleetMovement", out var movement) && movement is null);
             var loaded = OpenUadCampaignSave.Read(path, campaign.Params, campaign.BattleRules);
             Check(loaded.FleetTheatre is null && !loaded.CanSetFleetOrder("player", FleetOrder.Patrol));

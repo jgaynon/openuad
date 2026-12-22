@@ -1,0 +1,238 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Godot;
+using OpenUad.Core;
+using OpenUad.Core.ShipDesign;
+
+namespace OpenUad.Client.Godot;
+
+public partial class MainShell
+{
+    private string? _diplomacyNationId;
+    private string _diplomacyMessage = "";
+    private bool _rebuildingOverview;
+
+    private static readonly string[] GovernmentNames = { "Absolute Monarchy", "Constitutional Monarchy", "Democracy" };
+    private static readonly string[] PartyNames = { "Nationalists", "Right Wing", "Centre", "Left Wing", "Communists" };
+
+    public static string GovernmentName(int government) =>
+        government >= 0 && government < GovernmentNames.Length ? GovernmentNames[government] : "Unknown";
+
+    public static string PartyName(int party) => party >= 0 && party < PartyNames.Length ? PartyNames[party] : "Unknown";
+
+    /// <summary>Interactive politics, diplomacy, calls to arms and the campaign outcome card.</summary>
+    private void BuildPoliticsSection(VBoxContainer list)
+    {
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        if (human is null) return;
+
+        if (_sim.Outcome is { } outcome)
+        {
+            var (resultCard, resultBox) = Ui.Panel("Campaign ended");
+            resultBox.AddChild(Ui.Label(outcome.Message, 16, outcome.PlayerWon ? UiTheme.Accent : UiTheme.Danger));
+            resultBox.AddChild(Ui.Label($"Turn {outcome.Turn} — {_sim.CurrentDate:MMMM yyyy}", 13, UiTheme.TextSecondary));
+            resultBox.AddChild(Ui.KeyValueRow("Reason", outcome.Reason.ToString()));
+            resultBox.AddChild(Ui.KeyValueRow("Duration", _sim.FormatDuration()));
+            resultBox.AddChild(Ui.KeyValueRow("Cash", $"${Ui.Money(human.Cash)}"));
+            resultBox.AddChild(Ui.KeyValueRow("Reputation", $"{human.Reputation:F1}"));
+            resultBox.AddChild(Ui.KeyValueRow("Ships built", $"{human.ShipsBuilt}"));
+            resultBox.AddChild(Ui.KeyValueRow("Ships lost", $"{human.ShipsLost}"));
+            var menu = new Button { Text = "Return to main menu" };
+            menu.Pressed += ReturnToMainMenu;
+            resultBox.AddChild(menu);
+            list.AddChild(resultCard);
+        }
+
+        foreach (var call in _sim.CallToArms.ToArray())
+        {
+            var ally = _sim.Nation(call.AllyId);
+            var enemy = _sim.Nation(call.EnemyId);
+            if (ally is null || enemy is null) continue;
+            var (callCard, callBox) = Ui.Panel("Call to arms");
+            callBox.AddChild(Ui.Label($"Your ally {ally.DisplayName} is at war with {enemy.DisplayName}. Join the war?",
+                13, UiTheme.TextPrimary));
+            var row = new HBoxContainer();
+            row.AddThemeConstantOverride("separation", 6);
+            var join = new Button { Text = "Join war", Disabled = !_sim.IsAtTurnBoundary };
+            join.Pressed += () =>
+            {
+                _sim.ResolveCallToArms(call, true, out string message);
+                _diplomacyMessage = message;
+                RefreshAllViews();
+            };
+            var decline = new Button { Text = "Decline", Disabled = !_sim.IsAtTurnBoundary };
+            decline.Pressed += () =>
+            {
+                _sim.ResolveCallToArms(call, false, out string message);
+                _diplomacyMessage = message;
+                RefreshAllViews();
+            };
+            row.AddChild(join);
+            row.AddChild(decline);
+            callBox.AddChild(row);
+            list.AddChild(callCard);
+        }
+
+        BuildEventDialog(list);
+
+        var (card, content) = Ui.Panel("Diplomacy");
+        content.AddChild(Ui.KeyValueRow("Reputation", $"{human.Reputation:F1}"));
+        content.AddChild(Ui.KeyValueRow("Government", GovernmentName(human.Government)));
+        content.AddChild(Ui.KeyValueRow("Governing party", PartyName(human.MainParty)));
+        if (human.PartyShares.Length == PartyNames.Length)
+            content.AddChild(Ui.Label("Parties: " + string.Join(", ", PartyNames.Select((name, i) => $"{name} {human.PartyShares[i]:P0}")),
+                12, UiTheme.TextSecondary));
+
+        var rivals = _sim.Nations.Where(n => n.Id != human.Id && n.IsMajorPower && !n.IsDisabled)
+            .OrderBy(n => n.DisplayName, StringComparer.Ordinal).ToList();
+        if (rivals.Count > 0)
+        {
+            if (_diplomacyNationId is null || rivals.All(n => n.Id != _diplomacyNationId))
+                _diplomacyNationId = rivals[0].Id;
+            var picker = new OptionButton { FitToLongestItem = false, ClipText = true };
+            foreach (var rival in rivals)
+            {
+                picker.AddItem(rival.DisplayName);
+                picker.SetItemMetadata(picker.ItemCount - 1, rival.Id);
+                if (rival.Id == _diplomacyNationId) picker.Selected = picker.ItemCount - 1;
+            }
+            picker.ItemSelected += index =>
+            {
+                if (_rebuildingOverview) return;
+                _diplomacyNationId = picker.GetItemMetadata((int)index).AsString();
+                _diplomacyMessage = "";
+                RebuildOverview(null);
+            };
+            content.AddChild(picker);
+            var relation = _diplomacyNationId is { } otherId ? _sim.FindRelation(human.Id, otherId) : null;
+            if (relation is null)
+            {
+                content.AddChild(Ui.Label("No diplomatic relation.", 12, UiTheme.TextSecondary));
+            }
+            else
+            {
+                var other = _sim.Nation(_diplomacyNationId);
+                bool sameOrder = relation.NationA == human.Id;
+                float vp = sameOrder ? relation.VictoryPointsA : relation.VictoryPointsB;
+                float enemyVp = sameOrder ? relation.VictoryPointsB : relation.VictoryPointsA;
+                string status = relation.AtWar ? $"At war ({relation.WarMonths} mo)" : relation.IsAlliance ? "Allied" : "Peace";
+                content.AddChild(Ui.Label($"{other?.DisplayName}: {status} — tension {relation.Tension:F0}" +
+                    (relation.AtWar ? $", war score {vp:F0} vs {enemyVp:F0}" : "") +
+                    (relation.PeaceOfferCooldownTurns > 0 ? $", peace cooldown {relation.PeaceOfferCooldownTurns} mo" : ""),
+                    13, relation.AtWar ? UiTheme.Danger : relation.IsAlliance ? UiTheme.Accent : UiTheme.TextPrimary));
+
+                var grid = new GridContainer { Columns = 2 };
+                grid.AddThemeConstantOverride("h_separation", 6);
+                grid.AddThemeConstantOverride("v_separation", 4);
+                Button AddAction(string label, DiplomacyAction action)
+                {
+                    var button = new Button { Text = label, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                    bool can = _sim.CanTakeDiplomaticAction(relation, action, out string? problem);
+                    button.Disabled = !can;
+                    button.TooltipText = can ? label : problem ?? "";
+                    button.Pressed += () =>
+                    {
+                        var result = _sim.TakeDiplomaticAction(relation, action);
+                        _diplomacyMessage = result.Message;
+                        RefreshAllViews();
+                    };
+                    grid.AddChild(button);
+                    return button;
+                }
+                AddAction("Improve relations", DiplomacyAction.ImproveRelations);
+                AddAction("Increase tension", DiplomacyAction.IncreaseTension);
+                AddAction("Propose alliance", DiplomacyAction.ProposeAlliance);
+                AddAction("Cancel alliance", DiplomacyAction.CancelAlliance);
+                AddAction("Propose peace", DiplomacyAction.PeaceTreaty);
+                var warButton = new Button
+                {
+                    Text = "Declare war",
+                    SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                    Disabled = relation.AtWar || !_sim.IsAtTurnBoundary || human.IsDisabled,
+                };
+                warButton.Pressed += () =>
+                {
+                    _diplomacyMessage = _sim.TryDeclareWar(relation)
+                        ? $"War declared on {other?.DisplayName}." : "War cannot be declared now.";
+                    RefreshAllViews();
+                };
+                grid.AddChild(warButton);
+                content.AddChild(grid);
+
+                if (relation.AtWar && other is not null)
+                {
+                    BuildInvasionControls(content, human, other);
+                }
+            }
+        }
+        if (_diplomacyMessage.Length > 0)
+            content.AddChild(Ui.Label(_diplomacyMessage, 12, UiTheme.Accent));
+        list.AddChild(card);
+    }
+
+    private void BuildInvasionControls(VBoxContainer content, NationState human, NationState enemy)
+    {
+        var targets = _sim.Provinces.Where(p => p.ControllerId == enemy.Id).ToList();
+        if (targets.Count == 0)
+        {
+            content.AddChild(Ui.Label("No enemy provinces to invade.", 12, UiTheme.TextSecondary));
+            return;
+        }
+        content.AddChild(new HSeparator());
+        content.AddChild(Ui.Label("Naval invasion / land offensive", 13, UiTheme.TextPrimary));
+        var picker = new OptionButton { FitToLongestItem = false, ClipText = true };
+        foreach (var province in targets)
+        {
+            string port = province.HasPort ? ", port" : ", inland";
+            picker.AddItem($"{province.Id} ({(province.ControllerId == enemy.Id ? enemy.DisplayName : province.ControllerId)}){port}");
+            picker.SetItemMetadata(picker.ItemCount - 1, province.Id);
+        }
+        content.AddChild(picker);
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 6);
+        var invade = new Button { Text = "Start naval invasion", SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
+        invade.Pressed += () =>
+        {
+            string provinceId = picker.GetItemMetadata(picker.Selected).AsString();
+            _diplomacyMessage = _sim.TryStartNavalInvasion(human, enemy, provinceId, out string? problem)
+                ? $"Naval invasion of {provinceId} started." : problem ?? "Naval invasion cannot start.";
+            RefreshAllViews();
+        };
+        var offensive = new Button { Text = "Launch land offensive", SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
+        offensive.Pressed += () =>
+        {
+            string provinceId = picker.GetItemMetadata(picker.Selected).AsString();
+            _diplomacyMessage = _sim.TryStartProvinceBattle(human, enemy, provinceId, out string? problem)
+                ? $"Offensive into {provinceId} started." : problem ?? "An offensive cannot start.";
+            RefreshAllViews();
+        };
+        row.AddChild(invade);
+        row.AddChild(offensive);
+        content.AddChild(row);
+    }
+
+    private void BuildEventDialog(VBoxContainer list)
+    {
+        var pending = _sim.PendingPlayerEvent;
+        if (pending is null) return;
+        var (card, content) = Ui.Panel("Event");
+        content.AddChild(Ui.Label(pending.Title, 15, UiTheme.Accent));
+        var text = Ui.Label(pending.Text, 13, UiTheme.TextPrimary);
+        text.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        content.AddChild(text);
+        foreach (var answer in pending.Answers)
+        {
+            var button = new Button { Text = answer.Text, SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = !_sim.IsAtTurnBoundary };
+            var chosen = answer;
+            button.Pressed += () =>
+            {
+                _sim.AnswerEvent(pending.Id, chosen.Id, out string message);
+                _diplomacyMessage = message;
+                RefreshAllViews();
+            };
+            content.AddChild(button);
+        }
+        list.AddChild(card);
+    }
+}

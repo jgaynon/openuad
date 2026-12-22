@@ -66,6 +66,16 @@ public sealed class ProvinceState
     public double Population { get; set; }
     public float Development { get; set; }
     public float OilPerCapita { get; set; }
+    /// <summary>The nation that held or claims the province, for revolts and rebellions.</summary>
+    public string? Claimant { get; set; }
+    public string? PreviousOwner { get; set; }
+    public bool HasPort { get; set; }
+    /// <summary>Yearly province contribution counted into the owner's state budget.</summary>
+    public double AnnualIncome { get; set; }
+    /// <summary>Chance per turn (0 to 1) that an ungarrisoned claim revolts.</summary>
+    public float RevoltChance { get; set; }
+    /// <summary>Months before a newly conquered province can revolt.</summary>
+    public int RevoltCooldown { get; set; }
 
     public ProvinceState(string id, string controllerId, double population, float development = 1f, float oilPerCapita = 0f)
     {
@@ -135,7 +145,29 @@ public sealed class NationState
     public float TrainingBudgetPercent { get; set; } = 5f;
     public float ShipyardBudgetPercent { get; set; } = 5f;
     public float TransportCapacity { get; set; } = 100f;
+    /// <summary>The transport investment slider, -1 to 1; 0 is neutral.</summary>
+    public float TransportCapacityBudget { get; set; }
     public float Unrest { get; set; }
+    public float Reputation { get; set; }
+    public float Respect { get; set; }
+    public int Government { get; set; }
+    public int MainParty { get; set; }
+    public float[] PartyShares { get; set; } = new float[5];
+    public int LastElectionsTurn { get; set; }
+    public float GovernmentChangePenalty { get; set; }
+    public bool InRevolution { get; set; }
+    public bool IsDisabled { get; set; }
+    public int ShipsBuilt { get; set; }
+    public int ShipsLost { get; set; }
+    /// <summary>The nation's shipyard size in tons (the saved or developed value).</summary>
+    public float ShipyardTons { get; set; }
+    public int ShipyardExpansionMonthsLeft { get; set; }
+    public int ShipyardExpansionTotalMonths { get; set; }
+    public float ShipyardExpansionAmount { get; set; }
+    /// <summary>Designs the player saved in this campaign.</summary>
+    public List<OpenUad.Core.ShipDesign.ShipBlueprint> Designs { get; } = new();
+    /// <summary>Random events this nation has already seen, so each fires once per campaign.</summary>
+    public List<string> UsedEvents { get; } = new();
     public double ShipMaintenanceExpense { get; set; }
     /// <summary>
     /// Whether the nation's own (theatre) fleet is away from port. Kept current by the simulation from the fleet's
@@ -194,16 +226,83 @@ public sealed class DiplomaticRelation
     /// <summary>The relation score from <c>relationMatrix</c>: positive is friendly, negative hostile.</summary>
     public float Tension { get; set; }
     public bool AtWar { get; set; }
+    public bool IsAlliance { get; set; }
     public int WarMonths { get; set; }
     public float VictoryPointsA { get; set; }
     public float VictoryPointsB { get; set; }
     public bool ABlockadesB { get; set; }
     public bool BBlockadesA { get; set; }
     public int PeaceOfferCooldownTurns { get; set; }
+    /// <summary>Turns left before each <see cref="DiplomacyAction"/> may be taken again on this pair.</summary>
+    public int[] ActionCooldowns { get; set; } = new int[6];
+    /// <summary>The turn a player last took an action on this pair, so only one action is made per turn.</summary>
+    public int LastActionTurn { get; set; } = -1;
 
     public DiplomaticRelation(string nationA, string nationB)
     {
         NationA = nationA;
         NationB = nationB;
     }
+}
+
+/// <summary>A diplomatic action a player or AI can take with another nation.</summary>
+public enum DiplomacyAction
+{
+    ImproveRelations = 0,
+    IncreaseTension = 1,
+    CancelAlliance = 2,
+    PeaceTreaty = 3,
+    NavalInvasion = 4,
+    ProposeAlliance = 5,
+}
+
+/// <summary>Why a campaign ended.</summary>
+public enum CampaignEndReason
+{
+    Retirement = 0,
+    Victory = 1,
+    PeaceSigned = 2,
+    TotalDefeat = 3,
+    TotalBankrupt = 4,
+    HighUnrest = 5,
+}
+
+/// <summary>The campaign's final outcome, once decided.</summary>
+public sealed record CampaignOutcome(CampaignEndReason Reason, bool PlayerWon, string Message, int Turn);
+
+/// <summary>A pending call to arms: an ally is at war and the player must decide whether to join.</summary>
+public sealed record AllianceCallToArms(string AllyId, string EnemyId, int Turn);
+
+/// <summary>An active naval invasion or conquest: the attacker must keep enough tonnage in the province's sea for its duration.</summary>
+public sealed class ConquestEvent
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string AttackerId { get; set; } = "";
+    public string DefenderId { get; set; } = "";
+    public string ProvinceId { get; set; } = "";
+    public string? PortId { get; set; }
+    public float RequiredTonnage { get; set; }
+    public float CurrentTonnage { get; set; }
+    public int DurationCurrent { get; set; }
+    public int DurationTotal { get; set; } = 6;
+    public int StartedTurn { get; set; }
+    /// <summary>True when this is a rebellion rather than a cross-border invasion.</summary>
+    public bool IsRebellion { get; set; }
+    public bool Active { get; set; } = true;
+}
+
+/// <summary>An ongoing land battle over one province, resolved over several turns.</summary>
+public sealed class ProvinceBattle
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string ProvinceId { get; set; } = "";
+    public string AttackerId { get; set; } = "";
+    public string DefenderId { get; set; } = "";
+    public float AttackerAdvance { get; set; }
+    public int AttackerLosses { get; set; }
+    public int DefenderLosses { get; set; }
+    public int StartedTurn { get; set; }
+    public float AttackerStrength { get; set; } = 1f;
+    public float DefenderStrength { get; set; } = 1f;
+    public bool Active { get; set; } = true;
 }

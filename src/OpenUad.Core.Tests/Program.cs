@@ -33,6 +33,7 @@ internal static class Program
         foreach (var (name, body) in AiFleetTests.All()) Run(name, body);
         foreach (var (name, body) in OpenUadCampaignSaveTests.All()) Run(name, body);
         foreach (var (name, body) in WartimeEncounterTests.All()) Run(name, body);
+        foreach (var (name, body) in P0Tests.All()) Run(name, body);
         foreach (var (name, body) in FleetMovementTests.All()) Run(name, body);
         foreach (var (name, body) in CampaignTerritoryTests.All()) Run(name, body);
         foreach (var (name, body) in WorldMapProjectionTests.All()) Run(name, body);

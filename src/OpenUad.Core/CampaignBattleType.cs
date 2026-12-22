@@ -10,6 +10,9 @@ namespace OpenUad.Core;
 /// <summary>The kinds of campaign battle in the game's <c>battleTypeEx</c> table, in the table's order.</summary>
 public enum CampaignBattleKind { Meeting, Battle, Convoy, Ambush, Strike, Straggle, TaskForce, SubmarineRaid, SubmarineAttack, Custom }
 
+/// <summary>A ship class with the type's minimum and maximum count (from a list entry such as <c>dd(1;2)</c>).</summary>
+public sealed record ClassCount(string ShipClass, int Min, int Max);
+
 /// <summary>
 /// One row of the game's campaign battle types: which ship types each side brings, how many, and how far apart the
 /// fleets start.
@@ -25,10 +28,33 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
     public IReadOnlyList<BattleObjective> DefenderObjectives { get; init; } = Array.Empty<BattleObjective>();
     /// <summary>How long the battle lasts, in seconds (<c>BattleDuration</c>); zero or less for no limit of its own.</summary>
     public float DurationSeconds { get; init; }
+    /// <summary>How long the type stays on the map at most (<c>MaxDuration</c>), in months.</summary>
+    public float MaxDuration { get; init; }
     /// <summary>How many transports the attacker brings (<c>MinTRAttacker</c> to <c>MaxTRAttacker</c>).</summary>
     public (int Min, int Max) AttackerTransports { get; init; }
     /// <summary>How many transports the defender brings (<c>MinTRDefender</c> to <c>MaxTRDefender</c>).</summary>
     public (int Min, int Max) DefenderTransports { get; init; }
+    /// <summary>Per-class attacker counts from the ship-type list.</summary>
+    public IReadOnlyList<ClassCount> AttackerCounts { get; init; } = Array.Empty<ClassCount>();
+    public IReadOnlyList<ClassCount> DefenderCounts { get; init; } = Array.Empty<ClassCount>();
+    public IReadOnlyList<ClassCount> AttackerReinforcements { get; init; } = Array.Empty<ClassCount>();
+    public IReadOnlyList<ClassCount> DefenderReinforcements { get; init; } = Array.Empty<ClassCount>();
+    public bool CanDelayAttacker { get; init; }
+    public bool CanDelayDefender { get; init; }
+    public bool CanWithdrawAttacker { get; init; }
+    public bool CanWithdrawDefender { get; init; }
+    /// <summary>Chance (0 to 1) that a delayed battle escalates for that side.</summary>
+    public float EscalationChanceAttacker { get; init; }
+    public float EscalationChanceDefender { get; init; }
+    /// <summary>Chance (0 to 1) that a side withdraws on its own.</summary>
+    public float WithdrawChanceAttacker { get; init; }
+    public float WithdrawChanceDefender { get; init; }
+    public float MinReconAttack { get; init; }
+    public float MaxReconDefend { get; init; }
+    public string AttackerTitle { get; init; } = "";
+    public string AttackerText { get; init; } = "";
+    public string DefenderTitle { get; init; } = "";
+    public string DefenderText { get; init; } = "";
 
     /// <summary>True when the battle cannot be staged without transports: it brings some, or its objectives name them.</summary>
     public bool NeedsTransports => AttackerTransports.Max > 0 || DefenderTransports.Max > 0 ||
@@ -39,8 +65,8 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
 
     /// <summary>
     /// The types a campaign battle may be drawn from: weight at least 1, not disabled, and not a meeting, straggler or
-    /// custom battle (as in the original). OpenUAD also leaves out the kinds it cannot stage yet: port strikes,
-    /// task-force and submarine battles. Convoys and other fights over transports need a transport factory
+    /// custom battle (as in the original). OpenUAD also leaves out the kinds it cannot stage yet: port strikes and
+    /// submarine battles. Convoys and other fights over transports need a transport factory
     /// (<see cref="CampaignSimulation.TransportFactory"/>).
     /// </summary>
     public static IReadOnlyList<CampaignBattleType> FromGameData(LoadedGameData data)
@@ -57,27 +83,48 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
                 float.TryParse(Cell(column), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && float.IsFinite(v) ? v : fallback;
             if (!Enum.TryParse<CampaignBattleKind>(Cell("BattleType"), ignoreCase: true, out var kind)) continue;
             if (kind is CampaignBattleKind.Meeting or CampaignBattleKind.Straggle or CampaignBattleKind.Custom) continue;
-            if (kind is not (CampaignBattleKind.Battle or CampaignBattleKind.Ambush or CampaignBattleKind.Convoy)) continue;
+            if (kind is not (CampaignBattleKind.Battle or CampaignBattleKind.Ambush or CampaignBattleKind.Convoy or CampaignBattleKind.TaskForce)) continue;
             if (IsTrue(Cell("Disabled"))) continue;
             int weight = Int("ProbabilityWeight", 0);
             if (weight < 1) continue;
             float min = Float("EngageDistanceMin", 0f), max = Float("EngageDistanceMax", min);
             if (!(min > 0f)) continue;
-            result.Add(new CampaignBattleType(id, kind, weight, ShipTypes(Cell("ShipTypesAttacker")), ShipTypes(Cell("ShipTypesDefender")),
+            string attackerList = Cell("ShipTypesAttacker"), defenderList = Cell("ShipTypesDefender");
+            result.Add(new CampaignBattleType(id, kind, weight, ShipTypes(attackerList), ShipTypes(defenderList),
                 Math.Max(0, Int("MinShipsAttacker", 0)), Int("MaxShipsAttacker", -1), Math.Max(0, Int("MinShipsDefender", 0)), Int("MaxShipsDefender", -1),
                 min, Math.Max(min, max), Cell("NeedSwap") is "" or "1" || IsTrue(Cell("NeedSwap")))
             {
                 AttackerObjectives = BattleObjectives.Parse(Cell("ObjectivesAttacker")),
                 DefenderObjectives = BattleObjectives.Parse(Cell("ObjectivesDefender")),
                 DurationSeconds = Math.Max(0f, Float("BattleDuration", 0f)),
+                MaxDuration = Math.Max(0f, Float("MaxDuration", 0f)),
                 AttackerTransports = Range(Int("MinTRAttacker", 0), Int("MaxTRAttacker", 0)),
                 DefenderTransports = Range(Int("MinTRDefender", 0), Int("MaxTRDefender", 0)),
+                AttackerCounts = ClassCounts(attackerList),
+                DefenderCounts = ClassCounts(defenderList),
+                AttackerReinforcements = ClassCounts(Cell("ReinforcementGroupAttacker")),
+                DefenderReinforcements = ClassCounts(Cell("ReinforcementGroupDefender")),
+                CanDelayAttacker = IsTrue(Cell("CanDelayAttacker")),
+                CanDelayDefender = IsTrue(Cell("CanDelayDefender")),
+                CanWithdrawAttacker = IsTrue(Cell("CanWithdrawAttacker")),
+                CanWithdrawDefender = IsTrue(Cell("CanWithdrawDefender")),
+                EscalationChanceAttacker = Percent(Cell("EscalationChanceAttacker")),
+                EscalationChanceDefender = Percent(Cell("EscalationChanceDefender")),
+                WithdrawChanceAttacker = Percent(Cell("WithdrawChanceAttacker")),
+                WithdrawChanceDefender = Percent(Cell("WithdrawChanceDefender")),
+                MinReconAttack = Float("MinReconAttack", 0f),
+                MaxReconDefend = Float("MaxReconDefend", 0f),
+                AttackerTitle = Cell("AttackerTitle"), AttackerText = Cell("AttackerText"),
+                DefenderTitle = Cell("DefenderTitle"), DefenderText = Cell("DefenderText"),
             });
         }
         return result;
     }
 
     private static bool IsTrue(string value) => value is "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
+    private static float Percent(string value) =>
+        float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && float.IsFinite(v)
+            ? Math.Clamp(v / 100f, 0f, 1f) : 0f;
 
     private static (int Min, int Max) Range(int min, int max) => (Math.Max(0, min), Math.Max(Math.Max(0, min), max));
 
@@ -85,6 +132,27 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
     private static IReadOnlyList<string> ShipTypes(string list) =>
         list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(t => t.Split('(')[0].Trim().ToLowerInvariant()).Where(t => t.Length > 0).Distinct().ToArray();
+
+    private static IReadOnlyList<ClassCount> ClassCounts(string list)
+    {
+        var result = new List<ClassCount>();
+        foreach (string raw in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int open = raw.IndexOf('('), close = raw.IndexOf(')');
+            string cls = (open > 0 ? raw[..open] : raw).Trim().ToLowerInvariant();
+            if (cls.Length == 0) continue;
+            int min = 0, max = -1;
+            if (open > 0 && close > open)
+            {
+                string[] parts = raw[(open + 1)..close].Split(';', StringSplitOptions.TrimEntries);
+                if (parts.Length > 0 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int a)) min = Math.Max(0, a);
+                if (parts.Length > 1 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int b)) max = b;
+                else max = min;
+            }
+            result.Add(new ClassCount(cls, min, max));
+        }
+        return result;
+    }
 
     /// <summary>Whether ships of <paramref name="shipType"/> may fight on the attacking (or defending) side; an empty list takes any.</summary>
     public bool Allows(bool attacker, string shipType)
@@ -118,7 +186,7 @@ public sealed record CampaignBattleType(string Id, CampaignBattleKind Kind, int 
 
     private static CampaignBattleType Weighted(IReadOnlyList<CampaignBattleType> types, double total, BattleRandom random)
     {
-        double roll = random.NextFloat() * total;
+        float roll = random.NextFloat() * (float)total;
         CampaignBattleType? last = null;
         foreach (var type in types)
         {

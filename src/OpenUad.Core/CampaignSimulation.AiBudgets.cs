@@ -75,6 +75,7 @@ public sealed partial class CampaignSimulation
 
         // Shipyard development (2ce190): active work ticks down; an AI with no work starts a scheme when the
         // expected monthly cost clears ai_shipyard_threshold_cost; negative cash cancels the work.
+        int previousMonths = economy.ShipyardExpansionMonthsLeft;
         int monthsLeft = Math.Max(0, economy.ShipyardExpansionMonthsLeft - 1);
         int totalMonths = economy.ShipyardExpansionTotalMonths;
         float amount = economy.ShipyardExpansionAmount;
@@ -121,5 +122,15 @@ public sealed partial class CampaignSimulation
             ShipyardExpansionTotalMonths = totalMonths,
             ShipyardExpansionAmount = amount,
         };
+        if (previousMonths > 0 && monthsLeft == 0 && cashAndIncome > 0d)
+        {
+            float completed = economy.ShipyardExpansionAmount;
+            if (completed > 0f)
+            {
+                nation.ImportedEconomy = nation.ImportedEconomy with { ShipyardCapacity = economy.ShipyardCapacity + completed };
+                if (nation.ImportedConstructionCapacity is float capacity) nation.ImportedConstructionCapacity = capacity + completed;
+            }
+        }
+        nation.ShipyardTons = nation.ImportedEconomy.ShipyardCapacity;
     }
 }

@@ -28,6 +28,12 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
     public float TransportMod { get; init; } = 1f;
     /// <summary>The personality's willingness to spend on shipbuilding (<c>aiShipbuilding</c>); 1 when absent.</summary>
     public float Shipbuilding { get; init; } = 1f;
+    /// <summary>How active the nation is diplomatically (<c>aiAction</c>); 1 when absent.</summary>
+    public float Action { get; init; } = 1f;
+    /// <summary>How readily the nation launches naval invasions (<c>aiNavalnvasion</c>); 0.5 when absent.</summary>
+    public float NavalInvasion { get; init; } = 0.5f;
+    /// <summary>How readily the nation refits ships (<c>aiRefit</c>); 0.25 when absent.</summary>
+    public float Refit { get; init; } = 0.25f;
 
     /// <summary>The personality's build ratio for <paramref name="shipClass"/>, or 0 when absent.</summary>
     public float GetShipBuildRatio(string shipClass) =>
@@ -113,6 +119,9 @@ public sealed record AiPersonality(string Id, float Offense, float Defense)
                 ShipyardMod = Value(row, "aiShipyardMod"),
                 TransportMod = Value(row, "aiTrMod"),
                 Shipbuilding = Value(row, "aiShipbuilding"),
+                Action = Value(row, "aiAction"),
+                NavalInvasion = Value(row, "aiNavalnvasion"),
+                Refit = Value(row, "aiRefit"),
             };
             string flag = row.GetValueOrDefault("random", "").Trim();
             if (flag == "1" || flag.Equals("true", StringComparison.OrdinalIgnoreCase)) random.Add(personality);

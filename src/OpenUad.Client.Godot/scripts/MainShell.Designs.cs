@@ -62,10 +62,18 @@ public partial class MainShell
         var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         var designs = new List<(string ShipClass, ShipBlueprint Design, int Ships)>();
         if (player is not null)
+        {
             foreach (var entry in DesignLibrary.Designs(player))
                 designs.Add((entry.ShipClass, entry.Design, entry.Ships));
+            foreach (var saved in player.Designs)
+            {
+                var hull = _hulls.FirstOrDefault(h => h.Name == saved.HullPartName);
+                designs.Insert(0, (hull?.Params.ShipType ?? "ship", saved, 0));
+            }
+        }
         foreach (var saved in _savedDesigns)
         {
+            if (player is not null && player.Designs.Any(d => string.Equals(d.Name, saved.Name, StringComparison.Ordinal))) continue;
             var hull = _hulls.FirstOrDefault(h => h.Name == saved.HullPartName);
             designs.Insert(0, (hull?.Params.ShipType ?? "ship", saved, 0));
         }
@@ -97,7 +105,7 @@ public partial class MainShell
         if (_hulls.Count == 0) return;
         int at = _hulls.FindIndex(h => h.Name.Equals("bc_5_britain", StringComparison.OrdinalIgnoreCase));
         if (at < 0) at = 0;
-        _hullMeshSelector.Select(at + 1);
+        SelectHullPartIndex(at);
         _selectedComponents.Clear();
         OnHullSelected();
         RefreshComponentsPanel();
@@ -112,8 +120,11 @@ public partial class MainShell
         }
         var blueprint = ConstructorBlueprint(_ship);
         blueprint = blueprint with { Name = blueprint.Name + " (Custom)" };
+        // Keep the session list the playtest harness inspects, and save the design with the campaign when possible.
         _savedDesigns.Insert(0, blueprint);
         if (_savedDesigns.Count > 12) _savedDesigns.RemoveAt(_savedDesigns.Count - 1);
+        var player = _sim?.Nations.FirstOrDefault(n => n.IsHuman);
+        if (player is not null) _sim!.SavePlayerDesign(player, blueprint);
         RefreshDesignList();
         _fleetAdditionStatus.Text = $"Saved design: {blueprint.Name}.";
     }
@@ -122,7 +133,7 @@ public partial class MainShell
     {
         int at = _hulls.FindIndex(h => h.Name == design.HullPartName);
         if (at < 0) return;
-        _hullMeshSelector.Selected = at + 1;
+        SelectHullPartIndex(at);
         ApplyHullLimits();
         _displacementSlider.SetValueNoSignal(design.TargetDisplacementTons);
         _selectedComponents.Clear();

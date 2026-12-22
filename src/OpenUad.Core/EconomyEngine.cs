@@ -88,6 +88,17 @@ public static class EconomyEngine
         }
         // The army's estimated allocation comes out of the state budget before the navy takes its share.
         baseMonthly -= nation.ImportedAnnualArmyBudget / 12 * navalShare;
+        // A change of government lowers the naval share for a while, as the original's government-change penalty does.
+        baseMonthly *= Math.Max(0d, 1d - nation.GovernmentChangePenalty * 0.05d);
+        if (nation.ImportedEconomy is null)
+        {
+            // Transport capacity above full raises income; below full it loses some.
+            double ratio = Math.Clamp(nation.TransportCapacity / 100.0, 0.0, 2.0);
+            double transportFactor = ratio < 1.0
+                ? Math.Clamp(1.0 - (1.0 - ratio) * 0.5, 0.5, 1.0)
+                : 1.0 + (ratio - 1.0) * parameters.GetFloat("tr_capacity_bonus", 0.1f);
+            baseMonthly *= transportFactor;
+        }
         double effectiveBudget = nation.IsHuman ? baseMonthly : baseMonthly * Math.Max(0f, aiIncomeMultiplier);
 
         double techIncomeFactor = nation.ImportedAnnualIncomeEstimate is double income
@@ -100,9 +111,17 @@ public static class EconomyEngine
             ? Lerp(0.75, 5, nation.StateBudget / 5e12) * trainingFraction * ceiling
             : effectiveBudget * (nation.TrainingBudgetPercent / 100.0);
         double yardExp = effectiveBudget * (nation.ShipyardBudgetPercent / 100.0);
+        if (nation.ImportedEconomy is null && nation.ShipyardExpansionTotalMonths > 0 && nation.ShipyardExpansionMonthsLeft > 0)
+        {
+            float factor = 1f + 19f * Math.Clamp(nation.ShipyardTons / 350_000f, 0f, 1f);
+            yardExp = parameters.GetFloat("shipyard_dev_cost", 25f) * factor *
+                nation.ShipyardExpansionAmount / nation.ShipyardExpansionTotalMonths;
+        }
 
         float trCost = parameters.GetFloat("tr_capacity_cost", 0.01f);
         double trExp = Math.Max(0f, nation.TransportCapacity) * trCost * (baseMonthly * 0.01);
+        if (nation.ImportedEconomy is null)
+            trExp *= Math.Clamp((nation.TransportCapacityBudget + 1f) * 0.5f, 0f, 1f);
         if (nation.ImportedEconomy is { } imported && nation.ImportedAnnualIncomeEstimate is double annualIncome)
         {
             trExp = trCost * annualIncome *
@@ -112,7 +131,7 @@ public static class EconomyEngine
                 (1 + imported.TransportInvestment) * 0.5;
             if (imported.TransportCapacityRatio < 1 && nation.ImportedNavalShareEstimate is double importedShare)
                 trExp += annualIncome / 12 * importedShare * imported.TransportIncomeLoss * 0.5;
-            yardExp = imported.ShipyardExpansionTotalMonths > 0
+            yardExp = imported.ShipyardExpansionTotalMonths > 0 && imported.ShipyardExpansionMonthsLeft > 0
                 ? parameters.GetFloat("shipyard_dev_cost", 25f) *
                     Lerp(1, 20, imported.ShipyardCapacity / 350_000.0) *
                     imported.ShipyardExpansionAmount / imported.ShipyardExpansionTotalMonths
@@ -130,9 +149,9 @@ public static class EconomyEngine
             TransportExpense: trExp,
             ShipMaintenanceExpense: ships?.Maintenance ?? nation.ShipMaintenanceExpense + OwnShipUpkeep(nation, parameters),
             ShipBuildingExpense: ships?.Building ?? nation.ShipBuildingExpense,
-            ShipRepairExpense: nation.ShipRepairExpense,
+            ShipRepairExpense: ships?.Repair ?? nation.ShipRepairExpense,
             ShipCommissioningExpense: ships?.Commissioning ?? nation.ShipCommissioningExpense,
-            ShipRefitExpense: nation.ShipRefitExpense,
+            ShipRefitExpense: ships?.Refit ?? nation.ShipRefitExpense,
             AmmunitionExpense: nation.AmmunitionExpense,
             FuelExpense: nation.FuelExpense);
     }
@@ -161,23 +180,24 @@ public static class EconomyEngine
     /// follows the ship's role and readiness, with a running cost at sea; building pays the price spread over the
     /// unhindered build time, and both are raised while the yards are over capacity. Ships without a price are left out.
     /// </summary>
-    private static (double Maintenance, double Building, double Commissioning)? ImportedShipExpenses(
+    private static (double Maintenance, double Building, double Commissioning, double Repair, double Refit)? ImportedShipExpenses(
         NationState nation, ParamStore parameters)
     {
         float penalty = nation.ImportedSurfaceShipyardLoad is float load && nation.ImportedConstructionCapacity is >= 0f and var capacity
             ? CampaignSimulation.ConstructionPenalty(load, capacity) : 1f;
         float upkeepRate = parameters.GetFloat("ship_maintenance", 0.05f);
-        double maintenance = 0, building = 0, commissioning = 0;
+        double maintenance = 0, building = 0, commissioning = 0, repair = 0, refit = 0;
         foreach (var ship in nation.Fleet)
         {
             if (ship.IsSunk || ship.ImportedState is not { DesignCost: > 0f and var cost } state) continue;
             bool paused = state.Status == SavedVesselStatus.Building && state.BuildPaused == true;
+            float repairPriority = ship.RepairPriority switch { 0 => 0.5f, 2 => 1.5f, 3 => 2f, _ => 1f };
             switch (state.Status)
             {
                 case SavedVesselStatus.InPort or SavedVesselStatus.AtSea or SavedVesselStatus.Refitting or
                     SavedVesselStatus.Mothballed or SavedVesselStatus.LowCrew:
                 case SavedVesselStatus.Building when paused:
-                    double upkeep = upkeepRate * cost * (state.MaintenanceTechFactor ?? 1f) * penalty;
+                double upkeep = upkeepRate * cost * (state.MaintenanceTechFactor ?? 1f) * penalty;
                     if (state.Status is SavedVesselStatus.Mothballed or SavedVesselStatus.LowCrew)
                         upkeep *= parameters.GetFloat("mothball_maintenance_cost_multiplier", 0.3f);
                     else if (state.Status is not (SavedVesselStatus.Building or SavedVesselStatus.Refitting))
@@ -203,9 +223,12 @@ public static class EconomyEngine
                 case SavedVesselStatus.Commissioning when BaseConstructionMonths(state, parameters) is int months:
                     commissioning += parameters.GetFloat("commissioning_cost_mult", 0.7f) * cost / months;
                     break;
+                case SavedVesselStatus.Repairing when state.RepairPaused != true:
+                    repair += cost * parameters.GetFloat("ship_repair_cost_rate", 0.01f) * repairPriority;
+                    break;
             }
         }
-        return (maintenance, building, commissioning);
+        return (maintenance, building, commissioning, repair, refit);
     }
 
     /// <summary>
@@ -221,6 +244,8 @@ public static class EconomyEngine
         {
             if (ship.IsSunk || ship.ImportedState is not null || ship.DesignCost is not (> 0f and float cost)) continue;
             double upkeep = upkeepRate * cost * OwnMaintenanceTechFactor(ship);
+            if (ship.Mothballed) upkeep *= parameters.GetFloat("mothball_maintenance_cost_multiplier", 0.3f);
+            else if (!ship.Refitting) upkeep *= RoleMaintenance(ship.Role, parameters);
             // An over-full port raises the upkeep of the ships in it.
             if (!nation.OwnFleetAtSea && nation.OwnPortFullness > 0f)
                 upkeep *= 1 + parameters.GetFloat("port_capacity_penalty", 0.25f) * nation.OwnPortFullness;

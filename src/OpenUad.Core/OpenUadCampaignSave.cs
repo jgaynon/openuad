@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using OpenUad.Core.Battle;
+using OpenUad.Core.ShipDesign;
 using OpenUad.Data;
 
 namespace OpenUad.Core;
@@ -10,7 +11,7 @@ public static class OpenUadCampaignSave
 {
     public const string Extension = ".openuad";
     private const string Format = "OpenUAD.Campaign";
-    private const int Version = 8;
+    private const int Version = 9;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -36,6 +37,11 @@ public static class OpenUadCampaignSave
             Provinces = campaign.Provinces.ToArray(), Relations = campaign.Relations.ToArray(),
             MinorNations = campaign.MinorNations.Count > 0 ? campaign.MinorNations.ToArray() : null,
             MinorAlliances = campaign.MinorAlliances.Count > 0 ? campaign.MinorAlliances.ToArray() : null,
+            CallToArms = campaign.CallToArms.Count > 0 ? campaign.CallToArms.ToArray() : null,
+            ConquestEvents = campaign.ConquestEvents.Count > 0 ? campaign.ConquestEvents.ToArray() : null,
+            ProvinceBattles = campaign.ProvinceBattles.Count > 0 ? campaign.ProvinceBattles.ToArray() : null,
+            PendingEvents = campaign.PendingEvents.Count > 0 ? campaign.PendingEvents.ToArray() : null,
+            Outcome = campaign.Outcome,
             FleetMovement = campaign.FleetTheatre is { } theatre
                 ? new FleetMovementSnapshot(null, theatre.Stations.ToArray(),
                     new CampaignMapSnapshot(theatre.Map.Places.ToArray(), theatre.Map.Passages.ToArray())) : null,
@@ -96,6 +102,11 @@ public static class OpenUadCampaignSave
         campaign.Relations.AddRange(snapshot.Relations);
         if (snapshot.MinorNations is not null) campaign.MinorNations.AddRange(snapshot.MinorNations);
         if (snapshot.MinorAlliances is not null) campaign.MinorAlliances.AddRange(snapshot.MinorAlliances);
+        if (snapshot.CallToArms is not null) campaign.CallToArms.AddRange(snapshot.CallToArms);
+        if (snapshot.ConquestEvents is not null) campaign.ConquestEvents.AddRange(snapshot.ConquestEvents);
+        if (snapshot.ProvinceBattles is not null) campaign.ProvinceBattles.AddRange(snapshot.ProvinceBattles);
+        if (snapshot.PendingEvents is not null) campaign.RestorePendingEvents(snapshot.PendingEvents);
+        campaign.Outcome = snapshot.Outcome;
         if (number >= 2 && snapshot.FleetMovement is { } movement)
         {
             try
@@ -256,6 +267,11 @@ public static class OpenUadCampaignSave
         public required ProvinceState[] Provinces { get; init; }
         public required DiplomaticRelation[] Relations { get; init; }
         public FleetMovementSnapshot? FleetMovement { get; init; }
+        public AllianceCallToArms[]? CallToArms { get; init; }
+        public ConquestEvent[]? ConquestEvents { get; init; }
+        public ProvinceBattle[]? ProvinceBattles { get; init; }
+        public ActiveEvent[]? PendingEvents { get; init; }
+        public CampaignOutcome? Outcome { get; init; }
         public SavedTaskForce[]? ImportedTaskForces { get; init; }
         public SavedPort[]? ImportedPorts { get; init; }
         public SavedSeaArea[]? ImportedSeaAreas { get; init; }
@@ -277,7 +293,12 @@ public static class OpenUadCampaignSave
         SavedEconomyInputs? ImportedEconomy = null, double? ImportedAnnualIncomeEstimate = null,
         double? ImportedNavalShareEstimate = null, bool UsesSavedResearchQueue = false,
         double ImportedAnnualArmyBudget = 0, float? ImportedConstructionCapacity = null, double? WealthGrowthForecast = null,
-        string[]? LikedNations = null)
+        string[]? LikedNations = null,
+        float Reputation = 0, float Respect = 0, int Government = 0, int MainParty = 0, float[]? PartyShares = null,
+        int LastElectionsTurn = 0, float GovernmentChangePenalty = 0, bool InRevolution = false, bool IsDisabled = false,
+        float TransportCapacityBudget = 0, float ShipyardTons = 0, int ShipyardExpansionMonthsLeft = 0,
+        int ShipyardExpansionTotalMonths = 0, float ShipyardExpansionAmount = 0, ShipBlueprint[]? Designs = null,
+        string[]? UsedEvents = null, int ShipsBuilt = 0, int ShipsLost = 0)
     {
         internal static NationSnapshot Capture(NationState nation) => new(nation.Id, nation.DisplayName, nation.IsHuman,
             nation.Cash, nation.StateBudget, nation.TechBudgetPercent, nation.IntelBudgetPercent,
@@ -288,7 +309,14 @@ public static class OpenUadCampaignSave
             nation.Shipyard.ToArray(), nation.IsMajorPower, nation.ResearchTypeCount, nation.ImportedEconomy,
             nation.ImportedAnnualIncomeEstimate, nation.ImportedNavalShareEstimate, nation.UsesSavedResearchQueue,
             nation.ImportedAnnualArmyBudget, nation.ImportedConstructionCapacity, nation.WealthGrowthForecast,
-            nation.LikedNations.Count > 0 ? nation.LikedNations.ToArray() : null);
+            nation.LikedNations.Count > 0 ? nation.LikedNations.ToArray() : null,
+            nation.Reputation, nation.Respect, nation.Government, nation.MainParty,
+            nation.PartyShares.Length == 5 ? nation.PartyShares.ToArray() : null,
+            nation.LastElectionsTurn, nation.GovernmentChangePenalty, nation.InRevolution, nation.IsDisabled,
+            nation.TransportCapacityBudget, nation.ShipyardTons, nation.ShipyardExpansionMonthsLeft,
+            nation.ShipyardExpansionTotalMonths, nation.ShipyardExpansionAmount,
+            nation.Designs.Count > 0 ? nation.Designs.ToArray() : null,
+            nation.UsedEvents.Count > 0 ? nation.UsedEvents.ToArray() : null, nation.ShipsBuilt, nation.ShipsLost);
 
         internal NationState Restore()
         {
@@ -309,12 +337,21 @@ public static class OpenUadCampaignSave
                 ShipMaintenanceExpense = ShipMaintenanceExpense, ShipBuildingExpense = ShipBuildingExpense,
                 ShipRepairExpense = ShipRepairExpense, ShipCommissioningExpense = ShipCommissioningExpense,
                 ShipRefitExpense = ShipRefitExpense, AmmunitionExpense = AmmunitionExpense, FuelExpense = FuelExpense,
+                Reputation = Reputation, Respect = Respect, Government = Government, MainParty = MainParty,
+                PartyShares = PartyShares is { Length: 5 } shares ? shares.ToArray() : new float[5],
+                LastElectionsTurn = LastElectionsTurn, GovernmentChangePenalty = GovernmentChangePenalty,
+                InRevolution = InRevolution, IsDisabled = IsDisabled, TransportCapacityBudget = TransportCapacityBudget,
+                ShipyardTons = ShipyardTons, ShipyardExpansionMonthsLeft = ShipyardExpansionMonthsLeft,
+                ShipyardExpansionTotalMonths = ShipyardExpansionTotalMonths, ShipyardExpansionAmount = ShipyardExpansionAmount,
+                ShipsBuilt = ShipsBuilt, ShipsLost = ShipsLost,
             };
             nation.PriorityTechTypes.UnionWith(PriorityTechTypes);
             foreach (var (type, modifier) in TechModifiers) nation.TechModifiers.Add(type, modifier);
             nation.Technologies.AddRange(Technologies);
             nation.Fleet.AddRange(Fleet);
             if (Shipyard is not null) nation.ShipyardQueue.AddRange(Shipyard);
+            if (Designs is not null) nation.Designs.AddRange(Designs);
+            if (UsedEvents is not null) nation.UsedEvents.AddRange(UsedEvents);
             return nation;
         }
     }

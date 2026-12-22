@@ -26,6 +26,10 @@ public sealed record TurnSummary(
     /// <summary>Fleet battles fought this turn, if the campaign has fleets and battle rules.</summary>
     public IReadOnlyList<(string Attacker, string Defender, FleetBattleResult Result)> Battles { get; init; }
         = Array.Empty<(string, string, FleetBattleResult)>();
+    /// <summary>Human-readable campaign events of the month (politics, diplomacy, shipyards, invasions, battles).</summary>
+    public IReadOnlyList<string> Reports { get; init; } = Array.Empty<string>();
+    /// <summary>The campaign's outcome, set when this turn ended the campaign.</summary>
+    public CampaignOutcome? Outcome { get; init; }
 }
 
 /// <summary>A player decision during a campaign turn, with both fleets in deployment order.</summary>
@@ -39,6 +43,14 @@ public sealed record WartimeEncounter(
     public CampaignBattleType? BattleType { get; init; }
     /// <summary>The id of the attacking nation in the battle type's terms, when a type was drawn.</summary>
     public string? AttackerId { get; init; }
+    public string MissionTitle { get; init; } = "";
+    public string MissionText { get; init; } = "";
+    public bool CanDelay { get; init; } = true;
+    public bool CanWithdraw { get; init; } = true;
+    public float EscalationChance { get; init; }
+    public float WithdrawChance { get; init; }
+    public int DelayedCount { get; init; }
+    public bool Escalated { get; init; }
 }
 
 /// <summary>
@@ -59,6 +71,12 @@ public sealed partial class CampaignSimulation
     /// <summary>Medium nations kept for minor alliances (table-built campaigns only).</summary>
     public List<MinorNation> MinorNations { get; } = new();
     public List<MinorAllianceState> MinorAlliances { get; } = new();
+    /// <summary>Calls to arms waiting for the player's answer.</summary>
+    public List<AllianceCallToArms> CallToArms { get; } = new();
+    /// <summary>Active naval invasions and conquest events.</summary>
+    public List<ConquestEvent> ConquestEvents { get; } = new();
+    /// <summary>Ongoing land battles over provinces.</summary>
+    public List<ProvinceBattle> ProvinceBattles { get; } = new();
 
     private readonly Random _rng;
     // Random exposes no state. Replay its original calls, including their bounds, when loading.
@@ -69,10 +87,14 @@ public sealed partial class CampaignSimulation
     private (FleetEngagement Engagement, NationState First, NationState Second)? _pendingBattle;
     private (WartimeEncounter Offer, BattleRules Rules, float Range, ulong Seed, CampaignBattleType? Type, string? AttackerId)? _encounter;
     private TurnProgress? _turn;
+    private List<string>? _reports;
+    internal List<string>? LastReports => _reports;
 
     public bool HasPendingFleetBattle => _pendingBattle is not null;
     public bool IsAtTurnBoundary => _turn is null && !HasPendingFleetBattle;
     public WartimeEncounter? PendingWartimeEncounter => _encounter?.Offer;
+    /// <summary>The campaign's outcome once it has ended; null while the campaign is still running.</summary>
+    public CampaignOutcome? Outcome { get; internal set; }
 
     private sealed class TurnProgress(
         bool interactive, Dictionary<string, NationState> nations, List<NationTurnSnapshot> snapshots)
@@ -172,6 +194,7 @@ public sealed partial class CampaignSimulation
         if (!IsAtTurnBoundary) throw new InvalidOperationException("Finish the current turn or battle before advancing the campaign.");
         var byId = Nations.ToDictionary(n => n.Id, StringComparer.Ordinal);
         CurrentTurn++;
+        _reports = new List<string>();
         var diffMult = EconomyEngine.ReadDifficultyMultipliers(Difficulty, Params);
         double maxMajorBudget = Nations.Where(n => n.IsMajorPower).Select(n => n.StateBudget).DefaultIfEmpty().Max();
 
@@ -180,6 +203,7 @@ public sealed partial class CampaignSimulation
         double monthlyPopFactor = 1.0 + (popGrowthMod * 0.01 / 12.0);
         foreach (var prov in Provinces)
         {
+            if (prov.RevoltCooldown > 0) prov.RevoltCooldown--;
             prov.Population *= monthlyPopFactor;
         }
 
@@ -189,14 +213,16 @@ public sealed partial class CampaignSimulation
         var nationSnapshots = new List<NationTurnSnapshot>(Nations.Count);
         foreach (var nation in Nations)
         {
-            if (!nation.IsMajorPower) continue;
+            if (!nation.IsMajorPower || nation.IsDisabled) continue;
             var econ = EconomyEngine.ApplyMonthlyTick(nation, Params, diffMult.AiIncome);
             AdvanceImportedShipyard(nation);
+            AdvanceShipyardDevelopment(nation);
             var completed = ResearchEngine.AdvanceOneMonth(
                 nation, StartYear, CurrentTurn, maxMajorBudget, Params, Ruleset, diffMult.AiResearch);
             // The original resolves research with the budget carried into the turn, then runs the AI budget
             // passes for the budget the next turn's save carries (and next month's expenses/research use).
             ApplyImportedAiBudgets(nation, econ);
+            AdvanceTransportCapacity(nation);
             nationSnapshots.Add(new NationTurnSnapshot(
                 nation.Id,
                 nation.Cash,
@@ -207,6 +233,8 @@ public sealed partial class CampaignSimulation
         }
 
         UpdateMinorAlliances(byId);
+        ProcessAiDiplomacy();
+        RollEventsForTurn(interactive);
         ReplenishImportedFuelInPorts();
         AdvanceImportedTaskForcePaths();
         AdvanceFleetOrders(byId);
@@ -234,6 +262,7 @@ public sealed partial class CampaignSimulation
             var rel = Relations[turn.NextRelation++];
             if (!turn.Nations.TryGetValue(rel.NationA, out var na) ||
                 !turn.Nations.TryGetValue(rel.NationB, out var nb)) continue;
+            if (na.IsDisabled || nb.IsDisabled) continue;
             if (!Ruleset.FleetPositionBlockades || FleetTheatre is null)
                 DiplomacyEngine.TickWarAndBlockades(rel, na, nb, Params);
             if (!rel.AtWar || BattleRules is not { } rules) continue;
@@ -251,7 +280,13 @@ public sealed partial class CampaignSimulation
             {
                 var stageable = TransportFactory is null ? types.Where(t => !t.NeedsTransports).ToArray() : types;
                 if (CampaignBattleType.Plan(stageable, a, b, seed) is not { } plan) continue;
-                (a, b, range, battleType) = (plan.First.ToArray(), plan.Second.ToArray(), plan.RangeMeters, plan.Type);
+                bool firstAttacks = !plan.Swapped;
+                a = WithReinforcements(na, plan.First, firstAttacks ? plan.Type.AttackerReinforcements : plan.Type.DefenderReinforcements,
+                    firstAttacks, seed, 1);
+                b = WithReinforcements(nb, plan.Second, firstAttacks ? plan.Type.DefenderReinforcements : plan.Type.AttackerReinforcements,
+                    !firstAttacks, seed, 2);
+                range = plan.RangeMeters;
+                battleType = plan.Type;
                 attackerId = plan.Swapped ? nb.Id : na.Id;
             }
             if (turn.Interactive && (na.IsHuman || nb.IsHuman))
@@ -260,6 +295,7 @@ public sealed partial class CampaignSimulation
                 var offer = na.IsHuman
                     ? new WartimeEncounter(na, nb, Array.AsReadOnly(a), Array.AsReadOnly(b)) { BattleType = battleType, AttackerId = attackerId }
                     : new WartimeEncounter(nb, na, Array.AsReadOnly(b), Array.AsReadOnly(a)) { BattleType = battleType, AttackerId = attackerId };
+                offer = EnrichEncounter(offer, battleType, attackerId, 0, false);
                 _encounter = (offer, rules, range, seed, battleType, attackerId);
                 return null;
             }
@@ -268,21 +304,18 @@ public sealed partial class CampaignSimulation
             turn.Battles.Add((na.Id, nb.Id, ResolveBattle(engagement)));
         }
 
-        // 4. Repairs at the end of the month. Fleets in the patrol area must return to port.
+        // 4. Repairs, crew, shipyard work and maintenance at the end of the month.
         foreach (var nation in Nations)
         {
+            if (nation.IsDisabled) continue;
             ReplenishCrews(nation);
             TrainCrews(nation);
             RunAiShipbuilding(nation);
             AdvanceShipyard(nation);
-            if (FleetTheatre?.StationFor(nation.Id) is { Position: not FleetPosition.HomePort }) continue;
-            for (int i = 0; i < nation.Fleet.Count; i++)
-            {
-                var ship = nation.Fleet[i];
-                if (!ship.IsSunk && ship.Condition < 1f)
-                    nation.Fleet[i] = ship with { Condition = MathF.Min(1f, ship.Condition + RepairPerTurn) };
-            }
+            AdvanceShipsInService(nation);
         }
+        AdvanceProvinceChanges();
+        AdvanceInternalPolitics();
 
         var dt = CurrentDate;
         var peace = new List<(string, string, PeaceTriggerReason)>();
@@ -290,6 +323,7 @@ public sealed partial class CampaignSimulation
         {
             if (!turn.Nations.TryGetValue(relation.NationA, out var first) ||
                 !turn.Nations.TryGetValue(relation.NationB, out var second)) continue;
+            if (first.IsDisabled || second.IsDisabled) continue;
             if (Ruleset.FleetPositionBlockades && FleetTheatre is { } theatre)
             {
                 // Score control after all engagements, including withdrawals and sinking losses.
@@ -299,12 +333,28 @@ public sealed partial class CampaignSimulation
                 DiplomacyEngine.TickWarAndBlockades(relation, first, second, Params);
             }
             var reason = EvaluatePeace(relation, first, second);
-            if (reason != PeaceTriggerReason.None) peace.Add((first.Id, second.Id, reason));
+            if (reason != PeaceTriggerReason.None)
+            {
+                peace.Add((first.Id, second.Id, reason));
+                // AI nations at war with each other settle when peace is due; a human keeps the choice.
+                if (!first.IsHuman && !second.IsHuman && relation.AtWar && relation.PeaceOfferCooldownTurns <= 0)
+                {
+                    relation.AtWar = false;
+                    relation.ABlockadesB = relation.BBlockadesA = false;
+                    relation.PeaceOfferCooldownTurns = 0;
+                    Report("Diplomacy", $"Peace between {first.DisplayName} and {second.DisplayName}.");
+                }
+            }
         }
+        CheckCampaignEnd();
+        var reports = _reports?.ToArray() ?? Array.Empty<string>();
         _turn = null;
+        _reports = null;
         return new TurnSummary(CurrentTurn, dt.Year, dt.Month, FormatDuration(), turn.Snapshots, peace)
         {
             Battles = turn.Battles,
+            Reports = reports,
+            Outcome = Outcome,
         };
     }
 
@@ -433,7 +483,12 @@ public sealed partial class CampaignSimulation
             var original = engagement.Fleet[i];
             int index = fleet.FindIndex(ship => ReferenceEquals(ship, original));
             if (index < 0) continue;
-            if (outcome.Sunk) fleet.RemoveAt(index);
+            if (outcome.Sunk)
+            {
+                fleet.RemoveAt(index);
+                var owner = outcome.Side == 0 ? pending.First : pending.Second;
+                owner.ShipsLost++;
+            }
             else
             {
                 var after = original with { Condition = Math.Clamp(original.Condition * (1f - outcome.DamageShare), 0f, 1f) };
@@ -508,12 +563,7 @@ public sealed partial class CampaignSimulation
     public bool TryDeclareWar(DiplomaticRelation relation)
     {
         if (relation.AtWar || !CanChangeRelations(relation, out _, out _)) return false;
-        relation.AtWar = true;
-        relation.WarMonths = 0;
-        relation.VictoryPointsA = relation.VictoryPointsB = 0f;
-        relation.ABlockadesB = relation.BBlockadesA = false;
-        relation.PeaceOfferCooldownTurns = 0;
-        return true;
+        return DeclareWar(relation, Nations.FirstOrDefault(n => n.IsHuman)?.Id, "Declaration of war");
     }
 
     public PeaceTriggerReason GetPeaceOffer(DiplomaticRelation relation) =>
@@ -531,7 +581,7 @@ public sealed partial class CampaignSimulation
         return firstVictory || secondVictory ? PeaceTriggerReason.FleetDefeated : PeaceTriggerReason.None;
     }
 
-    public bool TryResolvePeaceOffer(DiplomaticRelation relation, bool accept, out int cooldown)
+    public bool TryResolvePeaceOffer(DiplomaticRelation relation, bool accept, out int cooldown, bool demandReparations = false)
     {
         cooldown = 0;
         if (GetPeaceOffer(relation) == PeaceTriggerReason.None) return false;
@@ -540,9 +590,17 @@ public sealed partial class CampaignSimulation
             cooldown = DeclinePeaceOffer(relation);
             return true;
         }
+        if (demandReparations && CanDemandReparations(relation, out string? loserId) && Nation(loserId) is { } loser)
+        {
+            var human = Nations.FirstOrDefault(n => n.IsHuman);
+            if (human is not null) ApplyReparations(human, loser);
+        }
         relation.AtWar = false;
         relation.ABlockadesB = relation.BBlockadesA = false;
         relation.PeaceOfferCooldownTurns = 0;
+        relation.ActionCooldowns = new int[6];
+        relation.Tension = Math.Max(relation.Tension, -50f);
+        CallToArms.RemoveAll(c => c.EnemyId == relation.NationA || c.EnemyId == relation.NationB);
         return true;
     }
 }

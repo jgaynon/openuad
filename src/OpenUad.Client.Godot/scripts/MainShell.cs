@@ -43,6 +43,16 @@ public partial class MainShell : Control
     private VBoxContainer _overviewList = null!;
     private VBoxContainer _financesList = null!;
     private VBoxContainer _researchList = null!;
+    private VBoxContainer? _financeBreakdown;
+    private VBoxContainer? _financeControls;
+    private Label? _financeStatus;
+    private OptionButton? _shipyardAmountPicker;
+    private OptionButton? _shipyardMonthsPicker;
+    private Button? _shipyardStartButton;
+    private Button? _shipyardCancelButton;
+    private Label? _shipyardPreview;
+    private bool _showAllTechs;
+    private string _hullSelectorSignature = "";
     private RichTextLabel _designerStats = null!;
     private VBoxContainer _fleetList = null!;
     private BattleResultPanel? _fleetResultPanel;
@@ -72,6 +82,7 @@ public partial class MainShell : Control
     private Label _designHeader = null!;
     private SectionMap _designSections = null!;
     private GridContainer _componentsGrid = null!;
+    private GridContainer? _componentChoicesGrid;
     private Label _componentStatus = null!;
     private readonly HashSet<string> _selectedComponents = new(StringComparer.Ordinal);
     private RichTextLabel _designCrewText = null!;
@@ -627,6 +638,7 @@ public partial class MainShell : Control
         var left = new VBoxContainer { CustomMinimumSize = new Vector2(720, 0) };
         BuildFleetOrders(left);
         BuildEncounterControls(left);
+        BuildFleetManagement(left);
         if (_demoCampaign) BuildDemoShipOrder(left);
 
         _tacticalButton = new Button { Text = "Fight tactical battle", Disabled = true };
@@ -967,9 +979,11 @@ public partial class MainShell : Control
         RefreshDesignList();
         RefreshEncounterControls();
         RefreshFleetOrders();
+        RefreshFleetManagement();
         RefreshCampaignMap();
         RefreshDemoShipOrder();
-        _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary;
+        _nextTurnButton.Disabled = !_sim.IsAtTurnBoundary || _sim.Outcome is not null;
+        _nextTurnButton.TooltipText = _sim.Outcome is not null ? "The campaign has ended." : "Advance one month.";
         _saveCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
         if (_newDemoButton is not null) _newDemoButton.Disabled = !_sim.IsAtTurnBoundary;
         if (_newCampaignButton is not null) _newCampaignButton.Disabled = !_sim.IsAtTurnBoundary;
@@ -1042,15 +1056,9 @@ public partial class MainShell : Control
 
         controls.AddChild(new Label { Text = "Hull" });
         _hullMeshSelector = new OptionButton { FitToLongestItem = false, ClipText = true, TooltipText = "Choose the hull to build from." };
-        _hullMeshSelector.AddItem("(Demo hull without game assets)");
-        foreach (var hull in _hulls)
-            _hullMeshSelector.AddItem($"{hull.Params.ShipType.ToUpperInvariant()}  {hull.DisplayName}  [{hull.Name}]");
-        string wanted = CliValue("--hull") ?? "bc_5_britain";
-        int start = _hulls.FindIndex(h => h.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase));
-        if (start < 0 && CliValue("--hull") is not null) GD.PushWarning($"Hull '{wanted}' is not in the catalog.");
-        _hullMeshSelector.Selected = OS.GetCmdlineUserArgs().Contains("--demo-hull") || _hulls.Count == 0 ? 0 : Math.Max(0, start) + 1;
-        _hullMeshSelector.ItemSelected += _ => OnHullSelected();
         controls.AddChild(_hullMeshSelector);
+        _hullMeshSelector.ItemSelected += _ => OnHullSelected();
+        RebuildHullSelector(CliValue("--hull") ?? "bc_5_britain", OS.GetCmdlineUserArgs().Contains("--demo-hull"));
 
         _hullInfoLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.WordSmart };
         controls.AddChild(_hullInfoLabel);
@@ -1120,6 +1128,10 @@ public partial class MainShell : Control
         _componentStatus = Ui.Label("", 11, UiTheme.TextSecondary);
         _componentStatus.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         componentsBox.AddChild(_componentStatus);
+        _componentChoicesGrid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _componentChoicesGrid.AddThemeConstantOverride("h_separation", 4);
+        _componentChoicesGrid.AddThemeConstantOverride("v_separation", 4);
+        componentsBox.AddChild(_componentChoicesGrid);
 
         // Right column: the design's figures, section silhouettes, Crew Info and Order, as in the original.
         var right = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
@@ -1238,8 +1250,70 @@ public partial class MainShell : Control
         return frame;
     }
 
-    private PartSpec? SelectedHull =>
-        _hullMeshSelector.Selected > 0 && _hullMeshSelector.Selected <= _hulls.Count ? _hulls[_hullMeshSelector.Selected - 1] : null;
+    private int SelectedHullPartIndex
+    {
+        get
+        {
+            if (_hullMeshSelector is null || _hullMeshSelector.Selected < 0) return -1;
+            return _hullMeshSelector.GetItemMetadata(_hullMeshSelector.Selected).AsInt32();
+        }
+    }
+
+    private PartSpec? SelectedHull
+    {
+        get
+        {
+            int index = SelectedHullPartIndex;
+            return index >= 0 && index < _hulls.Count ? _hulls[index] : null;
+        }
+    }
+
+    private bool IsHullUnlockedNow(PartSpec hull)
+    {
+        if (_sim is null || _sim.DesignUnlocks is not { HasHullUnlocks: true }) return true;
+        var player = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        return player is null || _sim.IsHullUnlocked(player, hull.Name);
+    }
+
+    /// <summary>Rebuilds the hull picker with the player's unlocked hulls, preserving the chosen hull by name.</summary>
+    private void RebuildHullSelector(string? wanted = null, bool demo = false)
+    {
+        if (_hullMeshSelector is null) return;
+        string target = wanted ?? SelectedHull?.Name ?? "bc_5_britain";
+        _hullMeshSelector.Clear();
+        _hullMeshSelector.AddItem("(Demo hull without game assets)");
+        _hullMeshSelector.SetItemMetadata(0, -1);
+        int chosen = 0, fallback = 0;
+        bool any = false;
+        for (int i = 0; i < _hulls.Count; i++)
+        {
+            var hull = _hulls[i];
+            if (_hulls.Count > 0 && !demo && !IsHullUnlockedNow(hull)) continue;
+            _hullMeshSelector.AddItem($"{hull.Params.ShipType.ToUpperInvariant()}  {hull.DisplayName}  [{hull.Name}]");
+            int item = _hullMeshSelector.ItemCount - 1;
+            _hullMeshSelector.SetItemMetadata(item, i);
+            if (!any) { fallback = item; any = true; }
+            if (hull.Name.Equals(target, StringComparison.OrdinalIgnoreCase)) chosen = item;
+        }
+        bool wantedCli = wanted is not null && !wanted.Equals("bc_5_britain", StringComparison.OrdinalIgnoreCase);
+        if (chosen == 0 && any && !demo) chosen = fallback;
+        if (wantedCli && !any) GD.PushWarning($"Hull '{target}' is locked or not in the catalog.");
+        _hullMeshSelector.Selected = demo || !any ? 0 : chosen;
+    }
+
+    private void SelectHullPartIndex(int hullIndex)
+    {
+        if (_hullMeshSelector is null) return;
+        for (int i = 0; i < _hullMeshSelector.ItemCount; i++)
+        {
+            if (_hullMeshSelector.GetItemMetadata(i).AsInt32() == hullIndex)
+            {
+                _hullMeshSelector.Selected = i;
+                return;
+            }
+        }
+        _hullMeshSelector.Selected = 0;
+    }
 
     private static string? CliValue(string name)
     {
@@ -1258,7 +1332,7 @@ public partial class MainShell : Control
     }
 
     private DesignerState CaptureDesignerState() => new(
-        _hullMeshSelector.Selected,
+        SelectedHullPartIndex,
         (float)_displacementSlider.Value,
         (float)_speedSlider.Value,
         (float)_beltSlider.Value,
@@ -1284,10 +1358,10 @@ public partial class MainShell : Control
 
     private void ApplyDesignerState(DesignerState state)
     {
-        bool hullChanged = _hullMeshSelector.Selected != state.HullIndex;
+        bool hullChanged = SelectedHullPartIndex != state.HullIndex;
         if (hullChanged)
         {
-            _hullMeshSelector.Select(state.HullIndex);
+            SelectHullPartIndex(state.HullIndex);
             ApplyHullLimits();
         }
         _displacementSlider.SetValueNoSignal(state.Displacement);
@@ -1344,7 +1418,17 @@ public partial class MainShell : Control
         if (handled) GetViewport().SetInputAsHandled();
     }
 
-    private DesignTech TechFor(PartSpec hull) => _gameData is null ? new DesignTech() : DesignTech.ForYear(_gameData, OutfittedDesign.YearOf(hull));
+    private DesignTech TechFor(PartSpec hull)
+    {
+        if (_gameData is null) return new DesignTech();
+        var player = _sim?.Nations.FirstOrDefault(n => n.IsHuman);
+        if (player is not null && _selectedComponents.Count > 0 && player.Technologies.Count > 0)
+        {
+            var tech = DesignUnlocks.TechForNation(_gameData, player, _selectedComponents);
+            if (tech.Effects.Count > 0 || tech.Maxima.Count > 0) return tech;
+        }
+        return DesignTech.ForYear(_gameData, OutfittedDesign.YearOf(hull));
+    }
 
     /// <summary>Sets the sliders to a speed and armour that the new hull can carry.</summary>
     private void SuggestDesign()
@@ -1444,60 +1528,120 @@ public partial class MainShell : Control
         RebuildOverview(lastSnap);
         RebuildFinances();
         RebuildResearch();
+        RefreshHullSelectorIfUnlockedChanged();
 
         RefreshDesignerStats();
         RefreshComponentsPanel();
         RefreshFleetView();
+        AnnouncePendingEvent();
+    }
+
+    private Guid? _announcedEventId;
+
+    private void AnnouncePendingEvent()
+    {
+        var pending = _sim.PendingPlayerEvent;
+        if (pending is null) { _announcedEventId = null; return; }
+        if (_announcedEventId == pending.Id) return;
+        _announcedEventId = pending.Id;
+        AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} - Event: {pending.Title}. Open Campaign Overview to answer.");
+    }
+
+    private void RefreshHullSelectorIfUnlockedChanged()
+    {
+        if (_hullMeshSelector is null) return;
+        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+        string signature = human is null ? "" : $"{human.Id}:{human.Technologies.Count(t => t.IsResearched)}";
+        if (signature.Length == 0 || signature == _hullSelectorSignature) return;
+        bool first = _hullSelectorSignature.Length == 0;
+        _hullSelectorSignature = signature;
+        if (first) return;
+        string? previous = SelectedHull?.Name;
+        RebuildHullSelector(previous);
+        if (SelectedHull is not null) OnHullSelected();
     }
 
     private string NationName(string id) => _sim.Nations.FirstOrDefault(n => n.Id == id)?.DisplayName ?? id;
 
     private void RebuildOverview(TurnSummary? lastSnap)
     {
-        Ui.ClearChildren(_overviewList);
-        var list = _overviewList;
-        var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
-
-        if (human is not null)
+        if (_rebuildingOverview) return;
+        _rebuildingOverview = true;
+        try
         {
-            var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
-            var (panel, content) = Ui.Panel("Your Nation");
-            content.AddChild(Ui.KeyValueRow("Cash", $"${Ui.Money(human.Cash)}"));
-            content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
-            content.AddChild(Ui.KeyValueRow("Unrest", $"{human.Unrest:F1}"));
-            content.AddChild(Ui.KeyValueRow("Tech budget", $"{human.TechBudgetPercent:F0}%"));
-            content.AddChild(Ui.KeyValueRow("Intel budget", $"{human.IntelBudgetPercent:F0}%"));
-            content.AddChild(Ui.KeyValueRow("Training budget", $"{human.TrainingBudgetPercent:F0}%"));
-            content.AddChild(Ui.KeyValueRow("Shipyard budget", $"{human.ShipyardBudgetPercent:F0}%"));
-            list.AddChild(panel);
+            Ui.ClearChildren(_overviewList);
+            var list = _overviewList;
+            var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
+
+            if (human is not null)
+            {
+                var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
+                var (panel, content) = Ui.Panel("Your Nation");
+                content.AddChild(Ui.KeyValueRow("Cash", $"${Ui.Money(human.Cash)}"));
+                content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
+                content.AddChild(Ui.KeyValueRow("Reputation", $"{human.Reputation:F1}"));
+                content.AddChild(Ui.KeyValueRow("Government", GovernmentName(human.Government)));
+                content.AddChild(Ui.KeyValueRow("Governing party", PartyName(human.MainParty)));
+                content.AddChild(Ui.KeyValueRow("Unrest", $"{human.Unrest:F1}"));
+                content.AddChild(Ui.KeyValueRow("Tech budget", $"{human.TechBudgetPercent:F0}%"));
+                content.AddChild(Ui.KeyValueRow("Intel budget", $"{human.IntelBudgetPercent:F0}%"));
+                content.AddChild(Ui.KeyValueRow("Training budget", $"{human.TrainingBudgetPercent:F0}%"));
+                content.AddChild(Ui.KeyValueRow("Transport capacity", $"{human.TransportCapacity:F0}%"));
+                content.AddChild(Ui.KeyValueRow("Shipyard", $"{_sim.ShipyardSize(human):N0} t"));
+                if (human.PartyShares.Length == PartyNames.Length)
+                    content.AddChild(Ui.Label("Parties: " + string.Join(", ", PartyNames.Select((name, i) => $"{name} {human.PartyShares[i]:P0}")),
+                        12, UiTheme.TextSecondary));
+                list.AddChild(panel);
+            }
+
+            BuildPoliticsSection(list);
+
+            if (lastSnap is not null && lastSnap.PeaceTriggers.Count > 0)
+                list.AddChild(Ui.Label($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}", 0, UiTheme.Danger));
+
+            list.AddChild(Ui.SectionHeader("Nations"));
+            var nations = new SimpleTable("Nation", "Cash", "Budget/mo", "Expenses/mo", "Unrest", "Reputation");
+            foreach (var n in _sim.Nations.OrderBy(n => n.IsHuman ? 0 : 1).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
+            {
+                var bd = EconomyEngine.ComputeMonthlyBreakdown(n, _sim.Params);
+                nations.AddRow(n.DisplayName + (n.IsDisabled ? " (dissolved)" : ""), $"${Ui.Money(n.Cash)}", $"${Ui.Money(bd.MonthlyBudget)}",
+                    $"${Ui.Money(bd.TotalExpenses)}", $"{n.Unrest:F1}", $"{n.Reputation:F1}");
+            }
+            list.AddChild(nations);
+
+            list.AddChild(Ui.SectionHeader("Diplomacy"));
+            var relations = new SimpleTable("Nation A", "Nation B", "Tension", "Status");
+            foreach (var r in _sim.Relations.Where(r => r.AtWar)
+                .OrderBy(r => r.NationA, StringComparer.Ordinal).ThenBy(r => r.NationB, StringComparer.Ordinal))
+                relations.AddRow(UiTheme.Danger, NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}", $"War - {r.WarMonths} mo");
+            if (human is not null)
+            {
+                foreach (var r in _sim.Relations
+                    .Where(r => !r.AtWar && (r.NationA == human.Id || r.NationB == human.Id))
+                    .OrderByDescending(r => r.IsAlliance).ThenByDescending(r => r.Tension))
+                    relations.AddRow(NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}",
+                        r.IsAlliance ? "Alliance" : "Peace");
+            }
+            list.AddChild(relations);
+
+            // Active invasions, revolts and land battles.
+            if (_sim.ConquestEvents.Any(c => c.Active) || _sim.ProvinceBattles.Any(b => b.Active))
+            {
+                list.AddChild(Ui.SectionHeader("Active operations"));
+                foreach (var c in _sim.ConquestEvents.Where(c => c.Active))
+                    list.AddChild(Ui.Label(
+                        $"{(c.IsRebellion ? "Rebellion" : "Naval invasion")}: {NationName(c.AttackerId)} vs {NationName(c.DefenderId)} over {c.ProvinceId} — " +
+                        $"{c.DurationCurrent}/{c.DurationTotal} months", 13, UiTheme.TextPrimary));
+                foreach (var b in _sim.ProvinceBattles.Where(b => b.Active))
+                    list.AddChild(Ui.Label(
+                        $"Land battle: {NationName(b.AttackerId)} vs {NationName(b.DefenderId)} over {b.ProvinceId} — advance {b.AttackerAdvance:F0}%",
+                        13, UiTheme.Danger));
+            }
         }
-
-        if (lastSnap is not null && lastSnap.PeaceTriggers.Count > 0)
-            list.AddChild(Ui.Label($"Peace eligibility triggered: {string.Join(", ", lastSnap.PeaceTriggers)}", 0, UiTheme.Danger));
-
-        list.AddChild(Ui.SectionHeader("Nations"));
-        var nations = new SimpleTable("Nation", "Cash", "Budget/mo", "Expenses/mo", "Unrest");
-        foreach (var n in _sim.Nations.OrderBy(n => n.IsHuman ? 0 : 1).ThenBy(n => n.DisplayName, StringComparer.Ordinal))
+        finally
         {
-            var bd = EconomyEngine.ComputeMonthlyBreakdown(n, _sim.Params);
-            nations.AddRow(n.DisplayName, $"${Ui.Money(n.Cash)}", $"${Ui.Money(bd.MonthlyBudget)}",
-                $"${Ui.Money(bd.TotalExpenses)}", $"{n.Unrest:F1}");
+            _rebuildingOverview = false;
         }
-        list.AddChild(nations);
-
-        list.AddChild(Ui.SectionHeader("Diplomacy"));
-        var relations = new SimpleTable("Nation A", "Nation B", "Tension", "Status");
-        foreach (var r in _sim.Relations.Where(r => r.AtWar)
-            .OrderBy(r => r.NationA, StringComparer.Ordinal).ThenBy(r => r.NationB, StringComparer.Ordinal))
-            relations.AddRow(UiTheme.Danger, NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}", $"War · {r.WarMonths} mo");
-        if (human is not null)
-        {
-            foreach (var r in _sim.Relations
-                .Where(r => !r.AtWar && (r.NationA == human.Id || r.NationB == human.Id))
-                .OrderByDescending(r => r.Tension))
-                relations.AddRow(NationName(r.NationA), NationName(r.NationB), $"{r.Tension:F1}", "Peace");
-        }
-        list.AddChild(relations);
     }
 
     private void RebuildFinances()
@@ -1510,10 +1654,162 @@ public partial class MainShell : Control
             list.AddChild(Ui.Label("No player nation."));
             return;
         }
+        bool canChange = _sim.IsAtTurnBoundary;
 
-        var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
         list.AddChild(Ui.SectionHeader("Finances"));
+        var (controls, controlBox) = Ui.Panel("Budgets and shipyard");
+        _financeControls = controlBox;
+
+        float techMax = Math.Max(1f, _sim.Params.GetFloat("tech_budget_max", 100f));
+        controlBox.AddChild(Ui.Label("Technology budget", 13, UiTheme.TextSecondary));
+        controlBox.AddChild(MakeBudgetSlider(0f, techMax, 1f, human.TechBudgetPercent, v =>
+        {
+            _sim.SetTechBudget(human, v);
+        }, () => $"{human.TechBudgetPercent:F0}% of the monthly budget to research"));
+
+        controlBox.AddChild(Ui.Label("Crew training budget", 13, UiTheme.TextSecondary));
+        controlBox.AddChild(MakeBudgetSlider(0f, 100f, 5f, human.TrainingBudgetPercent, v =>
+        {
+            _sim.SetTrainingBudget(human, v / 100f);
+        }, () => $"{human.TrainingBudgetPercent:F0}% - trains crews in service faster"));
+
+        controlBox.AddChild(Ui.Label("Transport capacity investment", 13, UiTheme.TextSecondary));
+        controlBox.AddChild(MakeBudgetSlider(-100f, 100f, 10f, human.TransportCapacityBudget * 100f, v =>
+        {
+            _sim.SetTransportBudget(human, v / 100f);
+        }, () => $"{human.TransportCapacityBudget * 100f:+0;-0;0}% - capacity {human.TransportCapacity:F0}% " +
+                $"(${Ui.Money(EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params).TransportExpense)}/mo)"));
+
+        foreach (var slider in controlBox.FindChildren("*", "HSlider", true, false).OfType<HSlider>())
+            slider.Editable = canChange;
+
+        // Shipyard development, as in the original's finances window.
+        controlBox.AddChild(new HSeparator());
+        controlBox.AddChild(Ui.Label("Shipyard", 14, UiTheme.TextPrimary));
+        float yearFraction = Math.Clamp((_sim.StartYear + _sim.CurrentTurn / 12f - 1890f) / 50f, 0f, 1f);
+        float yearMultiplier = 1f + (_sim.Params.GetFloat("shipyard_build_amount_max_modifier", 8f) - 1f) * yearFraction;
+        var (minAmount, maxAmount, minMonths, maxMonths) = _sim.ShipyardDevelopmentLimits(yearMultiplier);
+        int monthsLeft = _sim.ShipyardExpansionMonthsLeft(human);
+        int totalMonths = _sim.ShipyardExpansionTotalMonths(human);
+        float expansionAmount = _sim.ShipyardExpansionAmount(human);
+        controlBox.AddChild(Ui.Label($"Size {_sim.ShipyardSize(human):N0} t", 13, UiTheme.TextSecondary));
+        _shipyardAmountPicker = null;
+        _shipyardMonthsPicker = null;
+        _shipyardStartButton = null;
+        _shipyardCancelButton = null;
+        _shipyardPreview = null;
+        if (monthsLeft > 0 && totalMonths > 0)
+        {
+            controlBox.AddChild(Ui.Label($"Developing +{expansionAmount:N0} t - {monthsLeft} of {totalMonths} months left " +
+                $"(${Ui.Money(_sim.ShipyardDevelopmentCostPerMonth(human, expansionAmount, totalMonths))}/mo)", 13, UiTheme.TextPrimary));
+            _shipyardCancelButton = new Button { Text = "Cancel development", Disabled = !canChange };
+            _shipyardCancelButton.Pressed += () =>
+            {
+                if (_sim.CancelShipyardDevelopment(human, out float retained))
+                {
+                    AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} - Shipyard development cancelled; {retained:N0} t retained.");
+                    RefreshAllViews();
+                }
+            };
+            controlBox.AddChild(_shipyardCancelButton);
+        }
+        else
+        {
+            var grid = new GridContainer { Columns = 2 };
+            grid.AddThemeConstantOverride("h_separation", 8);
+            grid.AddThemeConstantOverride("v_separation", 4);
+            _shipyardAmountPicker = new OptionButton { FitToLongestItem = false, ClipText = true, Disabled = !canChange };
+            for (int i = 0; i < 5; i++)
+            {
+                float amount = MathF.Round((minAmount + (maxAmount - minAmount) * i / 4f) / 50f) * 50f;
+                if (amount <= 0f) amount = minAmount;
+                _shipyardAmountPicker.AddItem($"{amount:N0} t");
+                _shipyardAmountPicker.SetItemMetadata(i, amount);
+            }
+            grid.AddChild(new Label { Text = "Amount" });
+            grid.AddChild(_shipyardAmountPicker);
+            _shipyardMonthsPicker = new OptionButton { FitToLongestItem = false, ClipText = true, Disabled = !canChange };
+            int lo = (int)MathF.Ceiling(minMonths), hi = (int)MathF.Floor(maxMonths);
+            for (int m = lo; m <= hi; m += Math.Max(1, (hi - lo) / 3))
+            {
+                _shipyardMonthsPicker.AddItem($"{m} months");
+                _shipyardMonthsPicker.SetItemMetadata(_shipyardMonthsPicker.ItemCount - 1, m);
+            }
+            if (hi >= lo && _shipyardMonthsPicker.ItemCount == 0)
+            {
+                _shipyardMonthsPicker.AddItem($"{lo} months");
+                _shipyardMonthsPicker.SetItemMetadata(0, lo);
+            }
+            grid.AddChild(new Label { Text = "Time" });
+            grid.AddChild(_shipyardMonthsPicker);
+            controlBox.AddChild(grid);
+            _shipyardPreview = Ui.Label("", 12, UiTheme.TextSecondary);
+            controlBox.AddChild(_shipyardPreview);
+            void UpdateShipyardPreview()
+            {
+                if (_shipyardPreview is null || _shipyardAmountPicker is null || _shipyardMonthsPicker is null) return;
+                float amount = (float)_shipyardAmountPicker.GetItemMetadata(_shipyardAmountPicker.Selected).AsDouble();
+                int months = _shipyardMonthsPicker.GetItemMetadata(_shipyardMonthsPicker.Selected).AsInt32();
+                float monthly = _sim.ShipyardDevelopmentCostPerMonth(human, amount, months);
+                _shipyardPreview.Text = $"+{amount:N0} t over {months} months - ${Ui.Money(monthly)}/mo (${Ui.Money(monthly * months)} total)";
+            }
+            _shipyardAmountPicker.ItemSelected += _ => UpdateShipyardPreview();
+            _shipyardMonthsPicker.ItemSelected += _ => UpdateShipyardPreview();
+            UpdateShipyardPreview();
+            _shipyardStartButton = new Button { Text = "Build shipyard", Disabled = !canChange };
+            _shipyardStartButton.Pressed += () =>
+            {
+                if (_shipyardAmountPicker is null || _shipyardMonthsPicker is null) return;
+                float amount = (float)_shipyardAmountPicker.GetItemMetadata(_shipyardAmountPicker.Selected).AsDouble();
+                int months = _shipyardMonthsPicker.GetItemMetadata(_shipyardMonthsPicker.Selected).AsInt32();
+                if (_sim.TryStartShipyardDevelopment(human, amount, months, out string? problem))
+                {
+                    AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} - Shipyard development started: +{amount:N0} t in {months} months.");
+                    RefreshAllViews();
+                }
+                else if (_financeStatus is not null) _financeStatus.Text = problem ?? "Cannot start shipyard development.";
+            };
+            controlBox.AddChild(_shipyardStartButton);
+        }
+        _financeStatus = Ui.Label(_sim.CanStartShipyardDevelopment(human, out string? problemText) ? "" : problemText ?? "", 12, UiTheme.Danger);
+        controlBox.AddChild(_financeStatus);
+        list.AddChild(controls);
+
         var (panel, content) = Ui.Panel("Monthly breakdown");
+        _financeBreakdown = content;
+        list.AddChild(panel);
+        FillFinanceBreakdown(human);
+    }
+
+    private VBoxContainer MakeBudgetSlider(float min, float max, float step, float value, Action<float> apply, Func<string> display)
+    {
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 2);
+        var label = Ui.Label(display(), 12, UiTheme.TextSecondary);
+        label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        var slider = new HSlider { MinValue = min, MaxValue = max, Step = step, Value = value, FocusMode = FocusModeEnum.None };
+        slider.SetValueNoSignal(value);
+        slider.ValueChanged += v =>
+        {
+            apply((float)v);
+            label.Text = display();
+            if (_sim.Nations.FirstOrDefault(n => n.IsHuman) is { } human)
+            {
+                FillFinanceBreakdown(human);
+                _cashLabel.Text = $"{human.DisplayName} - ${human.Cash:N0}";
+            }
+        };
+        box.AddChild(label);
+        box.AddChild(slider);
+        return box;
+    }
+
+    private void FillFinanceBreakdown(NationState human)
+    {
+        if (_financeBreakdown is null) return;
+        var content = _financeBreakdown;
+        Ui.ClearChildren(content);
+        var bd = EconomyEngine.ComputeMonthlyBreakdown(human, _sim.Params);
         content.AddChild(Ui.KeyValueRow("Monthly budget", $"${Ui.Money(bd.MonthlyBudget)}"));
         content.AddChild(Ui.KeyValueRow("Net income", $"{Ui.Signed(bd.NetMonthlyIncome)}/mo"));
         content.AddChild(new HSeparator());
@@ -1531,7 +1827,30 @@ public partial class MainShell : Control
         content.AddChild(Ui.KeyValueRow("Fuel", $"${Ui.Money(bd.FuelExpense)}"));
         content.AddChild(new HSeparator());
         content.AddChild(Ui.KeyValueRow("Total expenses", $"${Ui.Money(bd.TotalExpenses)}"));
-        list.AddChild(panel);
+    }
+
+    private static string Prettify(string id) =>
+        string.Join(' ', id.Replace('_', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => w.Length <= 1 ? w.ToUpperInvariant() : char.ToUpperInvariant(w[0]) + w[1..]));
+
+    private string TechDisplayName(string id)
+    {
+        if (_gameData?.GetTable("technologies") is { } table && table.Rows.TryGetValue(id, out var row))
+        {
+            string name = row.GetValueOrDefault("nameUi", "").Trim();
+            if (name.Length > 0 && !name.StartsWith('$')) return name;
+        }
+        return Prettify(id);
+    }
+
+    private string TechTypeDisplayName(string type)
+    {
+        if (_gameData?.GetTable("techTypes") is { } table && table.Rows.TryGetValue(type, out var row))
+        {
+            string name = row.GetValueOrDefault("nameUi", "").Trim();
+            if (name.Length > 0 && !name.StartsWith('$')) return name;
+        }
+        return Prettify(type);
     }
 
     private void RebuildResearch()
@@ -1549,23 +1868,76 @@ public partial class MainShell : Control
         var inProgress = human.Technologies.Where(t => !t.IsResearched && t.Progress > 0f)
             .OrderByDescending(t => t.Progress).ToList();
         int complete = human.Technologies.Count(t => t.IsResearched);
-        list.AddChild(Ui.Label($"{complete} technologies complete · {inProgress.Count} in progress", 0, UiTheme.TextSecondary));
-        if (inProgress.Count == 0)
-            list.AddChild(Ui.Label("Nothing is being researched.", 0, UiTheme.TextSecondary));
-        foreach (var t in inProgress)
+        list.AddChild(Ui.Label($"{complete} technologies complete - {inProgress.Count} in progress", 0, UiTheme.TextSecondary));
+
+        // Three priority slots shared between all technology types.
+        var priorities = _sim.ResearchPriorities(human);
+        var slots = Enumerable.Range(0, 3).Select(i => i < priorities.Count ? TechTypeDisplayName(priorities[i]) : "(empty)");
+        list.AddChild(Ui.Label($"Research priorities: {string.Join(" | ", slots)}", 13, UiTheme.Accent));
+        list.AddChild(Ui.Label("Assign up to three priorities: the chosen types advance faster, the others slower.",
+            12, UiTheme.TextSecondary));
+        var showAll = new CheckBox { Text = "Show all technologies", ButtonPressed = _showAllTechs };
+        showAll.Toggled += pressed => { _showAllTechs = pressed; RebuildResearch(); };
+        list.AddChild(showAll);
+
+        double maxBudget = _sim.Nations.Where(n => n.IsMajorPower).Select(n => n.StateBudget).DefaultIfEmpty(1).Max();
+        foreach (var group in human.Technologies.GroupBy(t => t.TechType)
+            .OrderBy(g => g.Min(t => t.Year)).ThenBy(g => g.Key, StringComparer.Ordinal))
         {
-            var row = new HBoxContainer();
-            var name = Ui.Label(t.Id);
-            name.CustomMinimumSize = new Vector2(280, 0);
-            name.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-            name.TooltipText = $"{t.TechType} · year {t.Year}";
-            row.AddChild(name);
-            row.AddChild(Ui.ProgressBar(t.Progress));
-            var pct = Ui.Label($"{t.Progress:F0}%", 0, UiTheme.TextSecondary);
-            pct.CustomMinimumSize = new Vector2(44, 0);
-            pct.HorizontalAlignment = HorizontalAlignment.Right;
-            row.AddChild(pct);
-            list.AddChild(row);
+            var techs = group.OrderBy(t => t.Year).ThenBy(t => t.Level).ToList();
+            bool prioritized = human.PriorityTechTypes.Contains(group.Key);
+            var (card, content) = Ui.Panel($"{TechTypeDisplayName(group.Key)} - {(prioritized ? "prioritized" : "normal")}");
+            var head = new HBoxContainer();
+            head.AddThemeConstantOverride("separation", 8);
+            var toggle = new Button { Text = prioritized ? "Priority: on" : "Set priority", Disabled = !_sim.IsAtTurnBoundary };
+            toggle.Pressed += () =>
+            {
+                _sim.ToggleResearchPriority(human, group.Key);
+                RebuildResearch();
+            };
+            head.AddChild(toggle);
+            var active = techs.LastOrDefault(t => t.Progress > 0f && !t.IsResearched) ?? techs.FirstOrDefault(t => !t.IsResearched);
+            int done = techs.Count(t => t.IsResearched);
+            head.AddChild(Ui.Label($"{done}/{techs.Count} done" + (active is null ? "" : $" - {TechDisplayName(active.Id)}"), 13, UiTheme.TextSecondary));
+            content.AddChild(head);
+            var nextYear = active is null ? int.MaxValue : active.Year;
+            var shown = _showAllTechs ? techs
+                : techs.Where(t => !t.IsResearched && (t == active || t.Year >= nextYear)).Take(3).ToList();
+            foreach (var t in shown)
+            {
+                var row = new HBoxContainer();
+                row.AddThemeConstantOverride("separation", 6);
+                var name = Ui.Label(TechDisplayName(t.Id) + $" ({t.Year})", 12,
+                    t.IsResearched ? UiTheme.TextSecondary : UiTheme.TextPrimary);
+                name.CustomMinimumSize = new Vector2(250, 0);
+                name.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+                name.TooltipText = $"{t.Id} - {group.Key}, year {t.Year}, level {t.Level}";
+                row.AddChild(name);
+                if (t.IsResearched)
+                {
+                    row.AddChild(Ui.Label("researched", 12, UiTheme.TextSecondary));
+                }
+                else
+                {
+                    row.AddChild(Ui.ProgressBar(t.Progress));
+                    row.AddChild(Ui.Label($"{t.Progress:F0}%", 12, UiTheme.TextSecondary));
+                    bool prereq = ResearchEngine.IsPrerequisiteMet(human, t, _sim.Ruleset.FixTechPrereqNumericMax);
+                    if (!prereq)
+                    {
+                        row.AddChild(Ui.Label($"needs {TechTypeDisplayName(t.PrerequisiteType ?? "?")} {t.PrerequisiteLevel}", 11, UiTheme.Danger));
+                    }
+                    else
+                    {
+                        float speed = ResearchEngine.ComputeMonthlySpeed(human, t, _sim.StartYear, _sim.CurrentTurn,
+                            maxBudget, _sim.Params);
+                        float remaining = Math.Max(0f, 100f - t.Progress);
+                        int months = speed > 0f && remaining > 0f ? (int)MathF.Ceiling(remaining / speed) : 0;
+                        row.AddChild(Ui.Label(months > 0 ? $"{months} mo" : "ready", 11, UiTheme.TextSecondary));
+                    }
+                }
+                content.AddChild(row);
+            }
+            list.AddChild(card);
         }
     }
 
@@ -1613,9 +1985,18 @@ public partial class MainShell : Control
         list.AddChild(yards);
     }
 
-    private ShipBlueprint ConstructorBlueprint(OutfittedShip ship) =>
-        WithCharacteristics(OutfittedDesign.ToBlueprint(ship, (float)_displacementSlider.Value, (float)_speedSlider.Value,
+    private ShipBlueprint ConstructorBlueprint(OutfittedShip ship)
+    {
+        var design = WithCharacteristics(OutfittedDesign.ToBlueprint(ship, (float)_displacementSlider.Value, (float)_speedSlider.Value,
             OutfittedDesign.ArmorFor((float)_beltSlider.Value), TechFor(ship.Hull)));
+        var components = _selectedComponents.OrderBy(c => c, StringComparer.Ordinal).ToArray();
+        if (components.Length == 0) return design;
+        return design with
+        {
+            ComponentNames = components,
+            Tech = _gameData is null ? design.Tech : design.Tech.WithComponents(_gameData, components),
+        };
+    }
 
     /// <summary>The constructor's range, bulkheads and quarters choices applied to a design.</summary>
     private ShipBlueprint WithCharacteristics(ShipBlueprint design) => design with
@@ -1715,6 +2096,50 @@ public partial class MainShell : Control
         string names = string.Join(", ", selected.Ids.Take(5));
         if (selected.Ids.Length > 5) names += $" +{selected.Ids.Length - 5} more";
         _componentStatus.Text = $"{ComponentTypeLabel(selected.Type)}: {names}";
+        RefreshComponentChoices(selected);
+    }
+
+    /// <summary>Individual component choices for the selected type; clicking one installs it in the design.</summary>
+    private void RefreshComponentChoices((string Type, string[] Ids) selected)
+    {
+        if (_componentChoicesGrid is null) return;
+        foreach (var child in _componentChoicesGrid.GetChildren()) child.QueueFree();
+        var player = _sim?.Nations.FirstOrDefault(n => n.IsHuman);
+        foreach (string id in selected.Ids)
+        {
+            if (_shipCatalog.Components.TryGetValue(id, out var spec) && _gameData is not null && player is not null &&
+                _sim!.DesignUnlocks is { HasPartUnlocks: true } && !_sim.IsPartUnlocked(player, id)) continue;
+            var choice = new Button
+            {
+                Text = id,
+                CustomMinimumSize = new Vector2(0, 28),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                ClipText = true,
+                TooltipText = $"Install {id} ({selected.Type})",
+                FocusMode = FocusModeEnum.None,
+            };
+            choice.AddThemeFontSizeOverride("font_size", 11);
+            if (_selectedComponents.Contains(id))
+            {
+                choice.AddThemeStyleboxOverride("normal", UiTheme.CategoryBox(true));
+                choice.AddThemeColorOverride("font_color", UiTheme.AccentText);
+            }
+            string partId = id;
+            string type = selected.Type;
+            choice.Pressed += () =>
+            {
+                // One component of each kind: choosing another of the same type replaces it.
+                foreach (string existing in _selectedComponents.ToArray())
+                    if (_shipCatalog.Components.TryGetValue(existing, out var existingSpec) &&
+                        string.Equals(existingSpec.Type, type, StringComparison.OrdinalIgnoreCase))
+                        _selectedComponents.Remove(existing);
+                if (!_selectedComponents.Contains(partId)) _selectedComponents.Add(partId);
+                RefreshComponentsPanel();
+                RefreshDesignerStats();
+                CommitDesignerState();
+            };
+            _componentChoicesGrid.AddChild(choice);
+        }
     }
 
     private void RefreshDesignerStats()

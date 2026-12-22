@@ -17,6 +17,9 @@ public partial class MainShell
     private ConfirmationDialog _confirmWar = null!;
     private Button _peaceOfferButton = null!;
     private ConfirmationDialog _peaceDialog = null!;
+    private Button _delayEncounterButton = null!;
+    private Button _withdrawEncounterButton = null!;
+    private Label _encounterMissionLabel = null!;
     private DiplomaticRelation? _displayedPeaceOffer;
     private WartimeEncounter? _shownEncounter;
     private readonly List<(FleetShip Ship, CheckBox Choice)> _shipChoices = new();
@@ -50,6 +53,32 @@ public partial class MainShell
         _deploymentPanel.AddChild(_deploymentHeading);
         _deploymentInstructions = new Label();
         _deploymentPanel.AddChild(_deploymentInstructions);
+        _encounterMissionLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _deploymentPanel.AddChild(_encounterMissionLabel);
+        var choiceRow = new HBoxContainer();
+        choiceRow.AddThemeConstantOverride("separation", 6);
+        _delayEncounterButton = new Button { Text = "Delay", TooltipText = "Postpone this battle; the enemy may reinforce." };
+        _delayEncounterButton.Pressed += () =>
+        {
+            if (_sim.PendingWartimeEncounter is null) return;
+            string message = _sim.DelayPendingEncounter();
+            _battleLog.Text = message;
+            AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} - {message}");
+            if (_sim.PendingWartimeEncounter is null) RefreshTurnProgress(_sim.ResumeInteractiveTurn());
+            else RefreshAllViews();
+        };
+        _withdrawEncounterButton = new Button { Text = "Withdraw", TooltipText = "Avoid battle; the fleet returns home and loses war score." };
+        _withdrawEncounterButton.Pressed += () =>
+        {
+            if (_sim.PendingWartimeEncounter is null) return;
+            string message = _sim.WithdrawPendingEncounter();
+            _battleLog.Text = message;
+            AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} - {message}");
+            RefreshTurnProgress(_sim.ResumeInteractiveTurn());
+        };
+        choiceRow.AddChild(_delayEncounterButton);
+        choiceRow.AddChild(_withdrawEncounterButton);
+        _deploymentPanel.AddChild(choiceRow);
         var scroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 128),
@@ -66,10 +95,12 @@ public partial class MainShell
         parent.AddChild(_peaceOfferButton);
         _peaceDialog = new ConfirmationDialog { Title = "Peace offer", OkButtonText = "Accept peace", CancelButtonText = "Decide later" };
         _peaceDialog.AddButton("Decline offer", false, "decline");
+        _peaceDialog.AddButton("Accept with reparations", false, "reparations");
         _peaceDialog.Confirmed += () => ResolvePeace(accept: true);
         _peaceDialog.CustomAction += action =>
         {
             if (action == "decline") ResolvePeace(accept: false);
+            else if (action == "reparations") ResolvePeace(accept: true, demandReparations: true);
         };
         _peaceDialog.Canceled += () => _displayedPeaceOffer = null;
         AddChild(_peaceDialog);
@@ -84,7 +115,9 @@ public partial class MainShell
                 PeaceTriggerReason.ProlongedWar => "Both sides have accumulated enough war points to seek peace.",
                 _ => "One side has lost its fleet.",
             };
-            _peaceDialog.DialogText = $"{reason}\nEnd the war with {PeaceCounterpart(relation)}? Both sides will lift their blockades.";
+            bool reparations = _sim.CanDemandReparations(relation, out _);
+            _peaceDialog.DialogText = $"{reason}\nEnd the war with {PeaceCounterpart(relation)}? Both sides will lift their blockades." +
+                (reparations ? "\nYour war score allows you to demand reparations (a share of cash and a province)." : "");
             _peaceDialog.PopupCentered();
         };
     }
@@ -98,16 +131,17 @@ public partial class MainShell
         return first.IsHuman ? _sim.Nations.Find(nation => nation.Id == relation.NationB)!.DisplayName : first.DisplayName;
     }
 
-    private void ResolvePeace(bool accept)
+    private void ResolvePeace(bool accept, bool demandReparations = false)
     {
         var relation = _displayedPeaceOffer;
         _displayedPeaceOffer = null;
         _peaceDialog.Hide();
-        if (relation is null || !_sim.TryResolvePeaceOffer(relation, accept, out int cooldown)) return;
+        if (relation is null || !_sim.TryResolvePeaceOffer(relation, accept, out int cooldown, demandReparations)) return;
         string opponent = PeaceCounterpart(relation);
-        _battleLog.Text = accept ? $"Peace agreed with {opponent}." :
-            $"Peace offer from {opponent} declined. Cooldown · {TravelTime(cooldown)}.";
-        AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} — {_battleLog.Text}");
+        _battleLog.Text = accept
+            ? (demandReparations ? $"Peace agreed with {opponent}; reparations received." : $"Peace agreed with {opponent}.")
+            : $"Peace offer from {opponent} declined. Cooldown - {TravelTime(cooldown)}.";
+        AppendMapLog($"{_sim.CurrentDate:MMMM yyyy} - {_battleLog.Text}");
         RefreshAllViews();
     }
 
@@ -183,6 +217,10 @@ public partial class MainShell
                 int opposingCount = offer.OpposingShips.Count;
                 string shipCount = opposingCount == 1 ? "1 opposing ship" : $"{opposingCount} opposing ships";
                 _deploymentInstructions.Text = $"{shipCount}. Select ships to deploy.";
+                if (offer.MissionTitle.Length > 0)
+                    _deploymentHeading.Text = offer.MissionTitle + " - " + offer.Opponent.DisplayName;
+                _encounterMissionLabel.Text = offer.MissionText;
+                _encounterMissionLabel.Visible = offer.MissionText.Length > 0;
                 foreach (var ship in offer.AvailableShips)
                 {
                     var choice = new CheckBox { Text = $"{ship.Name} · {ship.Condition:P0} ready", ButtonPressed = true };
@@ -193,6 +231,18 @@ public partial class MainShell
             }
         }
         _deploymentPanel.Visible = offer is not null;
+        if (_delayEncounterButton is not null)
+        {
+            _delayEncounterButton.Visible = offer is not null;
+            _withdrawEncounterButton.Visible = offer is not null;
+            _delayEncounterButton.Disabled = offer is null || !offer.CanDelay;
+            _withdrawEncounterButton.Disabled = offer is null || !offer.CanWithdraw;
+            _delayEncounterButton.TooltipText = offer is { CanDelay: false } && offer.BattleType is not null
+                ? "The enemy battle type allows no delay." : "Postpone this battle; the enemy may reinforce.";
+            _withdrawEncounterButton.TooltipText = offer is { CanWithdraw: false } && offer.BattleType is not null
+                ? "The enemy battle type allows no withdrawal." : "Avoid battle; the fleet returns home and loses war score.";
+        }
+        if (offer is null && _encounterMissionLabel is not null) _encounterMissionLabel.Visible = false;
         _declareWarButton.Visible = PeacefulRival() is not null && _battleRules is not null;
         if (_declareWarButton.Visible) _declareWarButton.Text = $"Declare war on {_enemyNation!.DisplayName}";
         _peaceOfferButton.Visible = FindPeaceOffer() is not null;
@@ -234,6 +284,8 @@ public partial class MainShell
             AppendMapLog("Battle", period,
                 $"{NationName(attacker)} vs {NationName(defender)}: {winner}{(result.Winner < 0 ? "" : " wins")}, {sunk} ship(s) sunk ({result.Duration / 60f:F0} min).", true);
         }
+        foreach (string report in summary.Reports)
+            AppendMapLog($"{period} - {report}");
         var human = _sim.Nations.FirstOrDefault(n => n.IsHuman);
         var snapshot = human is null ? null : summary.Nations.FirstOrDefault(n => n.NationId == human.Id);
         if (snapshot is null) return;
@@ -267,5 +319,10 @@ public partial class MainShell
         // Autosave after each finished turn in interactive play, so Continue picks up where the player left off.
         if (_autoSaveEnabled && _sim.IsAtTurnBoundary && _sim.PendingWartimeEncounter is null && TryAutosave())
             SetCampaignFileStatus($"Autosaved · Turn {_sim.CurrentTurn}");
+        if (_sim.Outcome is { } outcome)
+        {
+            SetCampaignFileStatus($"Campaign ended: {outcome.Message}");
+            SelectTab("Campaign Overview");
+        }
     }
 }
