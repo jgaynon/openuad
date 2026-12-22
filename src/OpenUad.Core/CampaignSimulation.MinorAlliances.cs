@@ -32,13 +32,14 @@ public sealed partial class CampaignSimulation
         }
         foreach (var minor in order)
         {
-            if (!minor.HasPorts || allied.Contains(minor.Id)) continue;
+            if (minor.IsDissolved || !minor.HasPorts || allied.Contains(minor.Id)) continue;
             var major = majors[NextCampaignInt(majors.Count)];
             double chance = baseChance + (major.LikedNations.Contains(minor.Id, StringComparer.Ordinal) ? likedChance : 0);
             if (NextCampaignUnit() > chance) continue;
             double share = incomeShare * minor.ProvinceIncome;
             MinorAlliances.Add(new MinorAllianceState(major.Id, minor.Id, CurrentTurn, share));
             major.StateBudget += share;
+            Report("Diplomacy", $"{minor.DisplayName} joined {major.DisplayName}'s sphere of influence.");
         }
 
         for (int i = 0; i < MinorAlliances.Count; i++)
@@ -47,8 +48,9 @@ public sealed partial class CampaignSimulation
             bool lapses;
             if (!byId.TryGetValue(alliance.Major, out var major)) lapses = true;
             else
-                lapses = major.Unrest == 100f ||
-                    (CurrentTurn - alliance.FormedTurn >= 12 && NextCampaignUnit() <= departChance && major.Unrest > 50f);
+                lapses = major.IsDisabled || major.Unrest == 100f ||
+                    (CurrentTurn - alliance.FormedTurn >= 12 && NextCampaignUnit() <= departChance && major.Unrest > 50f) ||
+                    MinorNations.FirstOrDefault(m => string.Equals(m.Id, alliance.Minor, StringComparison.Ordinal)) is null or { IsDissolved: true };
             if (!lapses) continue;
             if (major is not null) major.StateBudget = Math.Max(0, major.StateBudget - alliance.BudgetShare);
             MinorAlliances.RemoveAt(i--);

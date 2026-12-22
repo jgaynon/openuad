@@ -236,6 +236,7 @@ public sealed partial class CampaignSimulation
         }
 
         UpdateMinorAlliances(byId);
+        AdvanceMinorNations();
         RunAiSubmarineConstruction();
         ProcessAiDiplomacy();
         RollEventsForTurn(interactive);

@@ -89,9 +89,29 @@ public sealed class ProvinceState
     }
 }
 
-/// <summary>A medium nation that is not simulated, kept for minor alliances: its starting yearly province income and
-/// whether any port lies in its provinces.</summary>
-public sealed record MinorNation(string Id, string DisplayName, double ProvinceIncome, bool HasPorts);
+/// <summary>A medium/minor nation simulated alongside the majors: its yearly province income, port access and monthly
+/// progression (income growth, simple research, fleet construction and dissolution).</summary>
+public sealed record MinorNation(string Id, string DisplayName, double ProvinceIncome, bool HasPorts)
+{
+    /// <summary>Home provinces still held by the minor; zero dissolves it.</summary>
+    public int ProvinceCount { get; init; }
+    /// <summary>Research level reached through the minor's own monthly research.</summary>
+    public int ResearchLevel { get; init; }
+    /// <summary>Progress (0 to 1) toward the next research level.</summary>
+    public float ResearchProgress { get; init; }
+    /// <summary>Warships built by the minor's naval budget.</summary>
+    public int Ships { get; init; }
+    /// <summary>Estimated fleet power contributed to its major ally's blockade strength.</summary>
+    public float FleetPower { get; init; }
+    /// <summary>Progress (0 to 1) toward the next ship.</summary>
+    public float FleetBuildProgress { get; init; }
+    /// <summary>Unrest 0 to 100; full unrest helps dissolve a minor.</summary>
+    public float Unrest { get; init; }
+    /// <summary>True when the minor has lost all home provinces and is disabled.</summary>
+    public bool IsDissolved { get; init; }
+    /// <summary>Last campaign turn on which monthly progression ran.</summary>
+    public int LastProgressTurn { get; init; }
+}
 
 /// <summary>A major's alliance with a minor nation and the yearly income it added to the major's state budget.</summary>
 public sealed record MinorAllianceState(string Major, string Minor, int FormedTurn, double BudgetShare);

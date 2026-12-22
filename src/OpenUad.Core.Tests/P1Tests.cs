@@ -34,6 +34,7 @@ internal static class P1Tests
         yield return ("Minefields checked along route legs and within radius sweep and hit task forces", MinefieldRouteAndRadius);
         yield return ("Imported task forces split, merge, transfer ships, respect port tonnage, set roles/favourites and show region VP flags", ImportedFleetOps);
         yield return ("Convoy transport losses cut transport capacity and income, award war score, dissipate monthly and save", ConvoyTransportEconomics);
+        yield return ("Medium/minor nations grow, research, build fleets, aid allies and dissolve when landless", MinorNationProgression);
     }
 
     private static void Assert(bool cond, string msg)
@@ -747,6 +748,33 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MinorNationProgression()
+    {
+        var p = Params(("minor_nation_income_growth", "0.01"), ("minor_nation_research_rate", "1.0"),
+            ("minor_nation_fleet_build_months", "1"), ("minor_nation_max_ships", "4"));
+        var sim = Sim(p);
+        var player = sim.Nations[0];
+        sim.MinorNations.Add(new MinorNation("m", "Minorland", 5000, true) { ProvinceCount = 2 });
+        sim.MinorAlliances.Add(new MinorAllianceState(player.Id, "m", 0, 500));
+        player.StateBudget += 500;
+        sim.NextTurn();
+        var minor = sim.MinorNations.Single();
+        Assert(minor.ProvinceIncome > 5000 && minor.ResearchLevel >= 1 && minor.Ships >= 1 &&
+            minor.FleetPower > 0f && minor.LastProgressTurn == 1, "minor progresses income, research and fleet monthly");
+        Assert(Math.Abs(sim.MinorAllianceFleetPower(player.Id) - minor.FleetPower) < 0.001f,
+            "allied minor fleet power contributes to its major");
+        string folder = Directory.CreateTempSubdirectory("openuad-minor-sim-").FullName;
+        string path = Path.Combine(folder, "minor-sim.openuad");
+        OpenUadCampaignSave.Write(path, sim);
+        var loaded = OpenUadCampaignSave.Read(path, sim.Params, sim.BattleRules);
+        Assert(loaded.MinorNations.Single() == minor, "minor progression state persists through save/load");
+        loaded.MinorNations[0] = loaded.MinorNations[0] with { ProvinceCount = 0 };
+        loaded.NextTurn();
+        Assert(loaded.MinorNations.Single().IsDissolved && loaded.MinorAlliances.Count == 0 &&
+            loaded.MinorNations.Single().Ships == 0, "a landless minor dissolves and its alliance is removed");
+        Assert(!loaded.TryDissolveMinorNation("m"), "an already dissolved minor cannot dissolve twice");
     }
 
     private static void ConvoyTransportEconomics()

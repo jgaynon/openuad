@@ -139,10 +139,11 @@ public static class CampaignFactory
                 GovernmentModifiers(governments, government, StartingMainParty(row) ?? -1) is { } modifiers
                 ? modifiers("RegionDevelopmentMod") : 1;
             string display = row.GetValueOrDefault("nameUi", id);
-            double income = development.TryGetValue(id, out var owned)
+            int provinceCount = development.TryGetValue(id, out var owned) ? owned.Count : 0;
+            double income = owned is not null
                 ? owned.Sum(dev => Math.Max(0.01, dev * incomePerDevelopment * modifier)) : 0;
             sim.MinorNations.Add(new MinorNation(id, string.IsNullOrWhiteSpace(display) ? id : display, income,
-                withPorts.Contains(id)));
+                withPorts.Contains(id)) { ProvinceCount = provinceCount });
         }
     }
 

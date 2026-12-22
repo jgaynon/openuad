@@ -1634,6 +1634,26 @@ public partial class MainShell : Control
             }
             list.AddChild(nations);
 
+            var minorPowers = _sim.MinorNations.Where(m => !m.IsDissolved).OrderByDescending(m => m.ProvinceIncome)
+                .ThenBy(m => m.DisplayName, StringComparer.Ordinal).Take(18).ToList();
+            if (minorPowers.Count > 0)
+            {
+                list.AddChild(Ui.SectionHeader("Minor powers"));
+                var minors = new SimpleTable("Nation", "Income/yr", "Provinces", "Research", "Ships", "Fleet", "Ally");
+                foreach (var minor in minorPowers)
+                {
+                    var alliance = _sim.MinorAlliances.FirstOrDefault(a => a.Minor == minor.Id);
+                    string ally = alliance is null ? "-" : NationName(alliance.Major) + (alliance.Major == human?.Id ? " (you)" : "");
+                    minors.AddRow(minor.DisplayName, $"${Ui.Money(minor.ProvinceIncome)}", minor.ProvinceCount.ToString(),
+                        $"Lv {minor.ResearchLevel} ({minor.ResearchProgress:P0})", minor.Ships.ToString(),
+                        $"{minor.FleetPower:N0}", ally);
+                }
+                list.AddChild(minors);
+                int dissolved = _sim.MinorNations.Count(m => m.IsDissolved);
+                if (dissolved > 0)
+                    list.AddChild(Ui.Label($"{dissolved} medium/minor nation(s) dissolved.", 12, UiTheme.TextSecondary));
+            }
+
             list.AddChild(Ui.SectionHeader("Diplomacy"));
             var relations = new SimpleTable("Nation A", "Nation B", "Tension", "Status");
             foreach (var r in _sim.Relations.Where(r => r.AtWar)

@@ -521,7 +521,7 @@ public sealed partial class CampaignSimulation
     private float BlockadeSidePower(string sideId, string enemyId, Dictionary<string, NationState> nations)
     {
         if (!nations.TryGetValue(sideId, out var side)) return 0f;
-        float total = NationNavalPower(side);
+        float total = NationNavalPower(side) + MinorAllianceFleetPower(sideId) * 0.5f;
         var allies = new List<string>();
         foreach (var relation in Relations)
         {
@@ -530,7 +530,7 @@ public sealed partial class CampaignSimulation
             if (allyId is null || allyId == enemyId || !nations.TryGetValue(allyId, out var ally) || ally.IsDisabled) continue;
             if (FindRelation(allyId, sideId) is { AtWar: true }) continue;
             allies.Add(allyId);
-            total += NationNavalPower(ally) * 0.75f;
+            total += (NationNavalPower(ally) + MinorAllianceFleetPower(allyId) * 0.5f) * 0.75f;
         }
         return total;
     }
