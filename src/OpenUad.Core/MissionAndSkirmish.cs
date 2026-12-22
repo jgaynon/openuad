@@ -40,7 +40,18 @@ public sealed record MissionSetup(
     public string? DontShootGuns { get; init; }
     /// <summary>dont_shoot_torpedoes side override: player, enemy or both.</summary>
     public string? DontShootTorpedoes { get; init; }
+    /// <summary>True for the mission's <c>random_pos</c> custom param: rotate the enemy deployment to a seeded bearing.</summary>
+    public bool RandomEnemyPosition { get; init; }
+    /// <summary>True for the mission's <c>move_aside</c> custom param: enemy steams perpendicular to the player bearing.</summary>
+    public bool EnemyMovesAside { get; init; }
+    /// <summary>Bearing in degrees used when <see cref="RandomEnemyPosition"/> rotates the enemy fleet.</summary>
+    public float RandomEnemyBearingDegrees { get; init; }
+    /// <summary>Per-enemy-ship deployment overrides parsed from <c>range(...)</c> and <c>damage(...)</c>.</summary>
+    public IReadOnlyList<MissionShipPlacement> EnemyPlacements { get; init; } = Array.Empty<MissionShipPlacement>();
 }
+
+/// <summary>Initial range and/or structural damage override for one enemy ship in a scripted mission.</summary>
+public sealed record MissionShipPlacement(int EnemyIndex, float? RangeMeters = null, float? DamagePercent = null);
 
 /// <summary>One allowed hull the player can add to a mission fleet before it starts.</summary>
 public sealed record MissionShipOption(string HullToken, string HullPartName, string DisplayName, string ShipClass,
@@ -55,18 +66,20 @@ public static class MissionBuilder
     private static readonly Regex CallRegex = new(@"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)", RegexOptions.Compiled);
 
     public static MissionSetup? Build(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission, int choiceIndex = 0,
-        string? playerNation = null, string? enemyNation = null, ulong seed = 1) =>
-        BuildCore(data, catalog, mission, choiceIndex, playerNation, enemyNation, seed, null, out _, out _);
+        string? playerNation = null, string? enemyNation = null, ulong seed = 1,
+        CampaignDifficulty difficulty = CampaignDifficulty.Normal) =>
+        BuildCore(data, catalog, mission, choiceIndex, playerNation, enemyNation, seed, null, out _, out _, difficulty);
 
     /// <summary>Builds a mission with a pre-battle player shipbuilding selection, enforcing hull, count and money limits.</summary>
     public static MissionSetup? BuildWithPlayerChoices(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
         IReadOnlyList<MissionShipChoice> playerChoices, out double playerCost, out string? problem, int choiceIndex = 0,
-        string? playerNation = null, string? enemyNation = null, ulong seed = 1) =>
-        BuildCore(data, catalog, mission, choiceIndex, playerNation, enemyNation, seed, playerChoices, out playerCost, out problem);
+        string? playerNation = null, string? enemyNation = null, ulong seed = 1,
+        CampaignDifficulty difficulty = CampaignDifficulty.Normal) =>
+        BuildCore(data, catalog, mission, choiceIndex, playerNation, enemyNation, seed, playerChoices, out playerCost, out problem, difficulty);
 
     private static MissionSetup? BuildCore(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission, int choiceIndex,
         string? playerNation, string? enemyNation, ulong seed, IReadOnlyList<MissionShipChoice>? playerChoices,
-        out double playerCost, out string? problem)
+        out double playerCost, out string? problem, CampaignDifficulty difficulty)
     {
         playerCost = 0;
         problem = null;
@@ -77,7 +90,10 @@ public static class MissionBuilder
         enemyNation ??= "germany";
         double moneyBonus = 0;
         bool enemyHolds = false, playerHolds = false, noRetreat = false, runsAway = false;
+        bool randomPosition = false, movesAside = false;
         string? weather = null, daytime = null, dontShoot = null, dontShootGuns = null, dontShootTorpedoes = null;
+        var rangeRules = new List<(float Range, List<string> Tokens)>();
+        var damageRules = new List<(float Percent, List<string> Tokens)>();
         foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
         {
             string name = match.Groups[1].Value.ToLowerInvariant();
@@ -90,13 +106,40 @@ public static class MissionBuilder
                 case "dont_move_player": playerHolds = true; break;
                 case "no_retreat": noRetreat = true; break;
                 case "run_away": runsAway = true; break;
+                case "random_pos": randomPosition = true; break;
+                case "move_aside": movesAside = true; break;
                 case "weather" when arg.Length > 0: weather = arg; break;
                 case "daytime" when arg.Length > 0: daytime = arg; break;
                 case "dont_shoot" when arg.Length > 0: dontShoot = arg.ToLowerInvariant(); break;
                 case "dont_shoot_guns" when arg.Length > 0: dontShootGuns = arg.ToLowerInvariant(); break;
                 case "dont_shoot_torpedoes" when arg.Length > 0: dontShootTorpedoes = arg.ToLowerInvariant(); break;
+                case "range":
+                {
+                    string[] parts = arg.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 2 && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float r) && r > 0f)
+                        rangeRules.Add((r, parts.Skip(1).ToList()));
+                    break;
+                }
+                case "damage":
+                {
+                    string[] parts = arg.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 2 && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float d) && d > 0f)
+                        damageRules.Add((Math.Clamp(d, 0f, 100f), parts.Skip(1).ToList()));
+                    break;
+                }
             }
         }
+        // Bare flags (no parentheses) are separate tokens rather than call(...) matches.
+        string customText = mission.CustomParams ?? "";
+        bool HasBareFlag(string flag) =>
+            Regex.IsMatch(customText, $@"(?<![A-Za-z0-9_]){flag}(?![A-Za-z0-9_])");
+        if (HasBareFlag("dont_move")) enemyHolds = true;
+        if (HasBareFlag("dont_move_player")) playerHolds = true;
+        if (HasBareFlag("no_retreat")) noRetreat = true;
+        if (HasBareFlag("run_away")) runsAway = true;
+        if (HasBareFlag("random_pos")) randomPosition = true;
+        if (HasBareFlag("move_aside")) movesAside = true;
+        double effectiveMoneyLimit = EffectiveMoneyLimit(mission, difficulty);
         // Choice branches: the later choices (usually money/trades) still show in the mission card; a money(...) branch applies.
         if (mission.Choices.Count > 0 && choiceIndex >= 0 && choiceIndex < mission.Choices.Count)
         {
@@ -113,13 +156,13 @@ public static class MissionBuilder
         if (playerChoices is not null)
         {
             if (!TryBuildPlayerSelection(data, catalog, mission, playerChoices, playerNation, playerYear, playerTech, seed,
-                out player, out playerCost, out problem)) return null;
+                effectiveMoneyLimit, out player, out playerCost, out problem)) return null;
         }
         else
         {
-            var auto = AutoFillPlayerChoices(data, catalog, mission, playerNation, playerTech, playerYear, seed);
+            var auto = AutoFillPlayerChoices(data, catalog, mission, playerNation, playerTech, playerYear, seed, effectiveMoneyLimit);
             if (auto.Count > 0 && TryBuildPlayerSelection(data, catalog, mission, auto, playerNation, playerYear, playerTech, seed,
-                out player, out playerCost, out _))
+                effectiveMoneyLimit, out player, out playerCost, out _))
             {
             }
             else
@@ -131,6 +174,29 @@ public static class MissionBuilder
         }
         var enemy = BuildSide(data, catalog, mission.EnemyHullEntries, enemyNation, enemyYear, 1, "Enemy", 0, random, addDefault: false);
         if (enemy.Count == 0) { problem = "The mission has no stageable enemy ships."; return null; }
+        // Easy/Normal difficulty enemy limits from missions.csv (easyCaliber/easyArmor/easySpeed).
+        if (UsesEasyLimits(difficulty))
+        {
+            float caliberLimit = mission.EasyCaliberInches > 0f ? mission.EasyCaliberInches : 0f;
+            float armorLimitInches = mission.EasyArmorMm > 0f ? mission.EasyArmorMm / 25.4f : 0f;
+            float speedLimit = mission.EasySpeedKnots > 0f ? mission.EasySpeedKnots : 0f;
+            if (caliberLimit > 0f)
+                enemy = enemy.Select(s => s with
+                {
+                    Spec = s.Spec with
+                    {
+                        Guns = s.Spec.Guns.Select(g => g.Gun.CaliberInch > caliberLimit
+                            ? g with { Gun = g.Gun with { CaliberInch = caliberLimit } } : g).ToArray(),
+                    },
+                }).ToList();
+            if (armorLimitInches > 0f)
+                enemy = enemy.Select(s => s with
+                {
+                    Spec = s.Spec with { Armor = ScaleArmor(s.Spec, MathF.Min(s.Spec.Armor.BeltInches, armorLimitInches)) },
+                }).ToList();
+            if (speedLimit > 0f)
+                enemy = enemy.Select(s => s with { Spec = s.Spec with { MaxSpeedKnots = MathF.Min(s.Spec.MaxSpeedKnots, speedLimit) } }).ToList();
+        }
         // Apply the custom enemy armor and speed overrides.
         float? armorMm = null, speed = null;
         foreach (Match match in CallRegex.Matches(mission.CustomParams ?? ""))
@@ -150,6 +216,31 @@ public static class MissionBuilder
         }
         if (speed is float knots and > 0f)
             enemy = enemy.Select(s => s with { Spec = s.Spec with { MaxSpeedKnots = knots } }).ToList();
+        // Per-ship range(...) and damage(...) overrides match enemy hull tokens against the built ships.
+        var placementMap = new Dictionary<int, MissionShipPlacement>();
+        void AddPlacement(string token, float? rangeMeters, float? damagePercent)
+        {
+            string trimmed = token.Trim();
+            if (trimmed.Length == 0) return;
+            var resolved = ResolveHull(catalog, trimmed, enemyNation);
+            for (int i = 0; i < enemy.Count; i++)
+            {
+                string hullName = enemy[i].HullPartName ?? "";
+                bool matches = (resolved is not null && string.Equals(hullName, resolved.Name, StringComparison.OrdinalIgnoreCase)) ||
+                    string.Equals(hullName, trimmed, StringComparison.OrdinalIgnoreCase);
+                if (!matches) continue;
+                placementMap.TryGetValue(i, out var existing);
+                placementMap[i] = new MissionShipPlacement(i,
+                    rangeMeters ?? existing?.RangeMeters, damagePercent ?? existing?.DamagePercent);
+            }
+        }
+        foreach (var (rangeMeters, tokens) in rangeRules)
+            foreach (string token in tokens) AddPlacement(token, rangeMeters, null);
+        foreach (var (percent, tokens) in damageRules)
+            foreach (string token in tokens) AddPlacement(token, null, percent);
+        float randomBearing = 0f;
+        if (randomPosition)
+            randomBearing = new BattleRandom(AiPersonality.Mix($"missionpos/{mission.Id}/{seed}", unchecked((int)seed))).Range(0f, 360f);
         var objectives = MissionObjectives(mission.VictoryCondition);
         float distance = mission.Distance > 0f ? mission.Distance : 4000f;
         return new MissionSetup(mission, player, enemy, distance, playerNation, enemyNation,
@@ -158,7 +249,81 @@ public static class MissionBuilder
         {
             PlayerTech = playerTech, ChoiceTechnologies = choiceTechIds, PlayerConstructionCost = playerCost,
             DontShoot = dontShoot, DontShootGuns = dontShootGuns, DontShootTorpedoes = dontShootTorpedoes,
+            RandomEnemyPosition = randomPosition, EnemyMovesAside = movesAside, RandomEnemyBearingDegrees = randomBearing,
+            EnemyPlacements = placementMap.Values.OrderBy(p => p.EnemyIndex).ToArray(),
         };
+    }
+
+    /// <summary>True when the mission's Easy/Normal difficulty limits apply.</summary>
+    public static bool UsesEasyLimits(CampaignDifficulty difficulty) =>
+        difficulty is CampaignDifficulty.Easy or CampaignDifficulty.Normal;
+
+    /// <summary>The shipbuilding money limit after the Easy/Normal <c>+money</c> bonus; 0 keeps "no limit".</summary>
+    public static float EffectiveMoneyLimit(MissionSpec mission, CampaignDifficulty difficulty = CampaignDifficulty.Normal)
+    {
+        if (!(mission.MoneyLimit > 0f)) return 0f;
+        float bonus = UsesEasyLimits(difficulty) && mission.EasyMoney > 0f ? mission.EasyMoney : 0f;
+        return mission.MoneyLimit + bonus;
+    }
+
+    /// <summary>
+    /// Applies the mission's deployment custom params to an already started engagement: optional random enemy bearing,
+    /// per-enemy-ship range(...) placement, move_aside perpendicular course and damage(...) structural damage.
+    /// </summary>
+    public static void ApplyDeployment(FleetEngagement engagement, MissionSetup setup)
+    {
+        var sim = engagement.Simulation;
+        var playerShips = sim.Ships.Where(s => s.Spec.Side == 0).ToArray();
+        var enemyShips = sim.Ships.Where(s => s.Spec.Side == 1).ToArray();
+        if (playerShips.Length == 0 || enemyShips.Length == 0) return;
+        float px = playerShips.Average(s => s.X), pz = playerShips.Average(s => s.Z);
+        if (setup.RandomEnemyPosition && float.IsFinite(setup.RandomEnemyBearingDegrees))
+        {
+            float degrees = setup.RandomEnemyBearingDegrees;
+            float rad = degrees * MathF.PI / 180f;
+            float cos = MathF.Cos(rad), sin = MathF.Sin(rad);
+            foreach (var ship in enemyShips)
+            {
+                float dx = ship.X - px, dz = ship.Z - pz;
+                ship.X = px + dx * cos + dz * sin;
+                ship.Z = pz + dz * cos - dx * sin;
+                ship.Heading = Angles.Wrap360(ship.Heading + degrees);
+                ship.OrderedHeading = Angles.Wrap360(ship.OrderedHeading + degrees);
+            }
+        }
+        foreach (var placement in setup.EnemyPlacements)
+        {
+            if (placement.EnemyIndex < 0 || placement.EnemyIndex >= enemyShips.Length) continue;
+            var ship = enemyShips[placement.EnemyIndex];
+            if (placement.RangeMeters is float range and > 0f)
+            {
+                float dx = ship.X - px, dz = ship.Z - pz;
+                float bearing = dx * dx + dz * dz > 1e-4f ? Angles.Bearing(dx, dz) : 0f;
+                var (fx, fz) = Angles.Forward(bearing);
+                ship.X = px + fx * range;
+                ship.Z = pz + fz * range;
+            }
+        }
+        if (setup.EnemyMovesAside)
+        {
+            foreach (var ship in enemyShips)
+            {
+                float bearingToPlayer = Angles.Bearing(px - ship.X, pz - ship.Z);
+                float sideway = Angles.Wrap360(bearingToPlayer + 90f);
+                ship.Heading = sideway;
+                ship.OrderedHeading = sideway;
+                float speed = MathF.Min(ship.Spec.MaxSpeedKnots, MathF.Max(12f, ship.SpeedKnots));
+                ship.SpeedKnots = speed;
+                ship.OrderedSpeedKnots = speed;
+                ship.ManualHelm = true;
+            }
+        }
+        foreach (var placement in setup.EnemyPlacements)
+        {
+            if (placement.EnemyIndex < 0 || placement.EnemyIndex >= enemyShips.Length) continue;
+            if (placement.DamagePercent is float percent and > 0f)
+                sim.ApplyPreBattleStructureDamage(enemyShips[placement.EnemyIndex], percent / 100f);
+        }
     }
 
     /// <summary>Maps a mission's victory text (sink/kill/protect/survive) to battle objectives.</summary>
@@ -199,7 +364,7 @@ public static class MissionBuilder
                         Beam = spec.Beam * MathF.Sqrt(ratio),
                     };
                 }
-                ships.Add(design.Ship with { Name = name, Spec = spec });
+                ships.Add(design.Ship with { Name = name, Spec = spec, HullPartName = hull.Name });
             }
             if (shipLimit > 0 && ships.Count >= shipLimit) break;
         }
@@ -268,7 +433,8 @@ public static class MissionBuilder
     /// <summary>Validates a mission fleet selection against allowed hulls, ship limit and shipbuilding money limit.</summary>
     public static bool ValidatePlayerSelection(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
         IReadOnlyList<MissionShipChoice> choices, out double totalCost, out string? problem,
-        string nation = "britain", int? yearOverride = null, int choiceIndex = 0, ulong seed = 1)
+        string nation = "britain", int? yearOverride = null, int choiceIndex = 0, ulong seed = 1,
+        CampaignDifficulty difficulty = CampaignDifficulty.Normal)
     {
         totalCost = 0;
         problem = null;
@@ -276,11 +442,12 @@ public static class MissionBuilder
         int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
         string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
         var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
-        return TryValidateSelection(data, catalog, mission, choices, nation, year, tech, seed, out _, out totalCost, out problem);
+        return TryValidateSelection(data, catalog, mission, choices, nation, year, tech, seed,
+            EffectiveMoneyLimit(mission, difficulty), out _, out totalCost, out problem);
     }
 
     private static bool TryValidateSelection(LoadedGameData data, ShipCatalog catalog, MissionSpec mission,
-        IReadOnlyList<MissionShipChoice> choices, string nation, int year, DesignTech tech, ulong seed,
+        IReadOnlyList<MissionShipChoice> choices, string nation, int year, DesignTech tech, ulong seed, double moneyLimit,
         out List<(MissionHullEntry Entry, PartSpec Hull, MissionShipOption Option)> resolved, out double totalCost, out string? problem)
     {
         resolved = new List<(MissionHullEntry, PartSpec, MissionShipOption)>();
@@ -330,20 +497,20 @@ public static class MissionBuilder
             resolved.Add((chosenEntry, hull, option));
             totalCost += cost;
         }
-        if (mission.MoneyLimit > 0 && totalCost > mission.MoneyLimit + 0.01)
+        if (moneyLimit > 0 && totalCost > moneyLimit + 0.01)
         {
-            problem = $"The fleet costs ${totalCost:N0}, over the ${mission.MoneyLimit:N0} shipbuilding limit.";
+            problem = $"The fleet costs ${totalCost:N0}, over the ${moneyLimit:N0} shipbuilding limit.";
             return false;
         }
         return true;
     }
 
     private static bool TryBuildPlayerSelection(LoadedGameData data, ShipCatalog catalog, MissionSpec mission,
-        IReadOnlyList<MissionShipChoice> choices, string nation, int year, DesignTech tech, ulong seed,
+        IReadOnlyList<MissionShipChoice> choices, string nation, int year, DesignTech tech, ulong seed, double moneyLimit,
         out List<FleetShip> ships, out double totalCost, out string? problem)
     {
         ships = new List<FleetShip>();
-        if (!TryValidateSelection(data, catalog, mission, choices, nation, year, tech, seed, out var resolved, out totalCost, out problem))
+        if (!TryValidateSelection(data, catalog, mission, choices, nation, year, tech, seed, moneyLimit, out var resolved, out totalCost, out problem))
             return false;
         var counts = resolved.GroupBy(r => r.Hull.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -384,18 +551,20 @@ public static class MissionBuilder
 
     /// <summary>Builds the mission's default (auto) player ship selection, enforcing hull availability, count and money limits.</summary>
     public static IReadOnlyList<MissionShipChoice> AutoPlayerChoices(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
-        string? nation = null, int? yearOverride = null, int choiceIndex = 0, ulong seed = 1)
+        string? nation = null, int? yearOverride = null, int choiceIndex = 0, ulong seed = 1,
+        CampaignDifficulty difficulty = CampaignDifficulty.Normal)
     {
         if (data is null || catalog is null) return Array.Empty<MissionShipChoice>();
         int year = yearOverride ?? (mission.PlayerYear > 0 ? mission.PlayerYear : 1900);
         nation ??= PlayerNationFor(mission);
         string selectedChoice = choiceIndex >= 0 && choiceIndex < mission.Choices.Count ? mission.Choices[choiceIndex] : "";
         var tech = DesignTech.ForYearWithTechnologies(data, year, ResolveChoiceTechnologies(data, selectedChoice));
-        return AutoFillPlayerChoices(data, catalog, mission, nation, tech, year, seed).ToArray();
+        return AutoFillPlayerChoices(data, catalog, mission, nation, tech, year, seed,
+            EffectiveMoneyLimit(mission, difficulty)).ToArray();
     }
 
     private static List<MissionShipChoice> AutoFillPlayerChoices(LoadedGameData? data, ShipCatalog? catalog, MissionSpec mission,
-        string nation, DesignTech tech, int year, ulong seed)
+        string nation, DesignTech tech, int year, ulong seed, double moneyLimit)
     {
         var choices = new List<MissionShipChoice>();
         if (data is null || catalog is null) return choices;
@@ -411,7 +580,7 @@ public static class MissionBuilder
             for (int i = 0; i < count; i++)
             {
                 if (mission.ShipLimit > 0 && choices.Count >= mission.ShipLimit) break;
-                if (mission.MoneyLimit > 0 && budget + option.Cost > mission.MoneyLimit + 0.01) break;
+                if (moneyLimit > 0 && budget + option.Cost > moneyLimit + 0.01) break;
                 choices.Add(new MissionShipChoice(option.HullToken));
                 budget += option.Cost;
             }
@@ -420,7 +589,7 @@ public static class MissionBuilder
         if (choices.Count == 0)
         {
             var cheapest = options.OrderBy(o => o.Cost).First();
-            if (mission.MoneyLimit <= 0 || cheapest.Cost <= mission.MoneyLimit + 0.01)
+            if (moneyLimit <= 0 || cheapest.Cost <= moneyLimit + 0.01)
                 choices.Add(new MissionShipChoice(cheapest.HullToken));
         }
         return choices;

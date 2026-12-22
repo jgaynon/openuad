@@ -124,6 +124,26 @@ public class P1ClientTests : TestClass
         Check.That(defaultChosen, "Use default fleet raises DefaultChosen");
     }
 
+    [Test]
+    public void MissionsScreenCyclesDifficultyAndShowsEasyLimits()
+    {
+        var mission = new MissionSpec("m1", "Limited Mission", true, true, "Sink the enemy", "", 30f, 1000f, "sink",
+            "hull_a", 1, "", 1900, "hull_b", 1900, 4000f, 500f, "", Array.Empty<string>())
+        {
+            EasyCaliberInches = 10f, EasyArmorMm = 100f, EasySpeedKnots = 15f, EasyMoney = 1000000f,
+        };
+        var screen = new MissionsScreen(new[] { mission }, Array.Empty<string>(), 3);
+        Check.That(screen.SelectedDifficulty == CampaignDifficulty.Normal, "missions default to Normal difficulty");
+        Check.That(Descendants(screen).OfType<Label>().Any(l => l.Text.Contains("Easy/Normal limits") &&
+            l.Text.Contains("calibre <= 10 in") && l.Text.Contains("+$1,000,000 shipbuilding")),
+            "mission detail shows easy/normal limits and money bonus");
+        var difficulty = Buttons(screen).FirstOrDefault(b => b.Text == "Difficulty: Normal");
+        Check.That(difficulty is not null, "difficulty cycle button exists");
+        difficulty!.EmitSignal(BaseButton.SignalName.Pressed);
+        Check.That(screen.SelectedDifficulty == CampaignDifficulty.Hard &&
+            Buttons(screen).Any(b => b.Text == "Difficulty: Hard"), "difficulty cycles to Hard and updates its label");
+    }
+
     private static IEnumerable<Button> Buttons(Node root) =>
         root.GetChildren().SelectMany(Descendants).OfType<Button>();
 

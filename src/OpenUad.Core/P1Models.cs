@@ -205,6 +205,14 @@ public sealed record MissionSpec(
     IReadOnlyList<string> Choices)
 {
     public string Picture { get; init; } = "";
+    /// <summary>Easy/Normal difficulty enemy caliber limit in inches; <= 0 means no limit.</summary>
+    public float EasyCaliberInches { get; init; } = -1f;
+    /// <summary>Easy/Normal difficulty enemy belt armor limit in millimetres; <= 0 means no limit.</summary>
+    public float EasyArmorMm { get; init; } = -1f;
+    /// <summary>Easy/Normal difficulty enemy speed limit in knots; <= 0 means no limit.</summary>
+    public float EasySpeedKnots { get; init; } = -1f;
+    /// <summary>Extra shipbuilding money granted on Easy/Normal difficulty.</summary>
+    public float EasyMoney { get; init; }
     /// <summary>Enemy ships as (hull token or name, amount, size ratio).</summary>
     public IReadOnlyList<MissionHullEntry> EnemyHullEntries { get; init; } = Array.Empty<MissionHullEntry>();
     public IReadOnlyList<MissionHullEntry> PlayerHullEntries { get; init; } = Array.Empty<MissionHullEntry>();

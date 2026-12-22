@@ -17,6 +17,8 @@ public partial class MissionsScreen : Control
     public event Action<MissionSpec, int, IReadOnlyList<MissionShipChoice>?>? MissionLoadoutChosen;
     public event Action<string>? BattleChosen;
     public event Action? BackPressed;
+    /// <summary>Difficulty chosen for the mission card; Easy/Normal apply the table's enemy limits and +money bonus.</summary>
+    public CampaignDifficulty SelectedDifficulty { get; private set; } = CampaignDifficulty.Normal;
 
     private readonly IReadOnlyList<MissionSpec> _missions;
     private readonly HashSet<string> _wins;
@@ -199,10 +201,17 @@ public partial class MissionsScreen : Control
         _detailTitle.Text = mission.Name + (_wins.Contains(mission.Id) ? "  [won]" : "");
         string goal = string.IsNullOrWhiteSpace(mission.Briefing) ? mission.VictoryCondition : mission.Briefing;
         string desc = string.IsNullOrWhiteSpace(mission.DetailedBriefing) ? "" : "\n" + mission.DetailedBriefing;
+        var limitParts = new List<string>();
+        if (mission.EasyCaliberInches > 0) limitParts.Add($"calibre <= {mission.EasyCaliberInches:0.#} in");
+        if (mission.EasyArmorMm > 0) limitParts.Add($"belt armour <= {mission.EasyArmorMm:0.#} mm");
+        if (mission.EasySpeedKnots > 0) limitParts.Add($"speed <= {mission.EasySpeedKnots:0.#} kn");
+        if (mission.EasyMoney > 0) limitParts.Add($"+${mission.EasyMoney:N0} shipbuilding");
+        string easyLimits = limitParts.Count > 0 ? $"Easy/Normal limits: {string.Join(", ", limitParts)}\n" : "";
         _detailBody.Text = $"Goal: {goal}{desc}\n" +
             $"Hulls: {(mission.AllowedHulls.Length > 0 ? mission.AllowedHulls : "any")} (player year {mission.PlayerYear})\n" +
             $"Enemy: {(string.IsNullOrWhiteSpace(mission.EnemyHulls) ? "none" : mission.EnemyHulls)} (year {mission.EnemyYear})\n" +
             $"Money limit: {(mission.MoneyLimit > 0 ? $"${mission.MoneyLimit:N0}" : "none")}, ship limit: {(mission.ShipLimit > 0 ? mission.ShipLimit : "none")}\n" +
+            $"{easyLimits}" +
             $"Distance {mission.Distance:N0} m, spread {mission.Spread:N0} m, time limit {mission.TimeLimitMinutes:N0} min\n" +
             $"Custom rules: {(string.IsNullOrWhiteSpace(mission.CustomParams) ? "none" : mission.CustomParams)}";
         string choices = mission.Choices.Count == 0 ? "" :
@@ -221,6 +230,20 @@ public partial class MissionsScreen : Control
             };
             _choiceRow.AddChild(cycle);
         }
+        var difficulty = new Button { Text = $"Difficulty: {SelectedDifficulty}" };
+        difficulty.Pressed += () =>
+        {
+            SelectedDifficulty = SelectedDifficulty switch
+            {
+                CampaignDifficulty.Easy => CampaignDifficulty.Normal,
+                CampaignDifficulty.Normal => CampaignDifficulty.Hard,
+                CampaignDifficulty.Hard => CampaignDifficulty.Legendary,
+                _ => CampaignDifficulty.Easy,
+            };
+            _choices = null;
+            RefreshDetail();
+        };
+        _choiceRow.AddChild(difficulty);
         var start = new Button { Text = "Start mission", SizeFlagsHorizontal = SizeFlags.ExpandFill };
         start.Pressed += RaiseMissionChosen;
         _choiceRow.AddChild(start);
@@ -250,11 +273,13 @@ public partial class MissionsScreen : Control
             _loadoutStatus.Text = "This mission allows no player shipbuilding; its default fleet is used.";
             return;
         }
-        var auto = MissionBuilder.AutoPlayerChoices(_data, _catalog, mission, nation, year, _choice, seed);
+        var difficulty = SelectedDifficulty;
+        var auto = MissionBuilder.AutoPlayerChoices(_data, _catalog, mission, nation, year, _choice, seed, difficulty);
         var chosen = (_choices ?? auto.ToList()).ToList();
         bool valid = MissionBuilder.ValidatePlayerSelection(_data, _catalog, mission, chosen, out double cost, out string? problem,
-            nation, year, _choice, seed);
-        string limit = mission.MoneyLimit > 0 ? $" / ${mission.MoneyLimit:N0}" : "";
+            nation, year, _choice, seed, difficulty);
+        double moneyLimit = MissionBuilder.EffectiveMoneyLimit(mission, difficulty);
+        string limit = moneyLimit > 0 ? $" / ${moneyLimit:N0}" : "";
         string count = mission.ShipLimit > 0 ? $"{chosen.Count}/{mission.ShipLimit}" : chosen.Count.ToString();
         _loadoutStatus.Text = valid
             ? $"Fleet: {count} ships, ${cost:N0}{limit} - {(_choices is null ? "default fleet" : "custom fleet")}"
@@ -297,7 +322,7 @@ public partial class MissionsScreen : Control
             label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             row.AddChild(label);
             bool overLimit = mission.ShipLimit > 0 && chosen.Count >= mission.ShipLimit;
-            bool overMoney = mission.MoneyLimit > 0 && valid && cost + option.Cost > mission.MoneyLimit + 0.01;
+            bool overMoney = moneyLimit > 0 && valid && cost + option.Cost > moneyLimit + 0.01;
             var add = new Button { Text = "Add", Disabled = !option.Available || overLimit || overMoney };
             if (overLimit) add.TooltipText = "Ship limit reached.";
             else if (overMoney) add.TooltipText = "Money limit would be exceeded.";

@@ -62,11 +62,12 @@ public partial class MainShell
         {
             ulong seed = 1900UL;
             foreach (char c in mission.Id) seed = seed * 131UL + c;
+            var difficulty = _missionsScreen?.SelectedDifficulty ?? CampaignDifficulty.Normal;
             MissionSetup? setup;
             if (playerChoices is { Count: > 0 })
             {
                 setup = MissionBuilder.BuildWithPlayerChoices(_gameData, _shipCatalog, mission, playerChoices,
-                    out double playerCost, out string? loadoutProblem, choice, seed: seed);
+                    out double playerCost, out string? loadoutProblem, choice, seed: seed, difficulty: difficulty);
                 if (setup is null)
                 {
                     GD.PushWarning($"Mission '{mission.Id}' cannot start: {loadoutProblem ?? "no stageable enemy hulls"}");
@@ -76,7 +77,7 @@ public partial class MainShell
             }
             else
             {
-                setup = MissionBuilder.Build(_gameData, _shipCatalog, mission, choice, seed: seed);
+                setup = MissionBuilder.Build(_gameData, _shipCatalog, mission, choice, seed: seed, difficulty: difficulty);
                 if (setup is null)
                 {
                     GD.PushWarning($"Mission '{mission.Id}' has no stageable enemy hulls.");
@@ -119,6 +120,7 @@ public partial class MainShell
     private static void ConfigureMissionBattle(FleetEngagement engagement, MissionSetup setup)
     {
         var sim = engagement.Simulation;
+        MissionBuilder.ApplyDeployment(engagement, setup);
         if (setup.EnemyHoldsPosition || setup.PlayerHoldsPosition)
         {
             foreach (var ship in sim.Ships)

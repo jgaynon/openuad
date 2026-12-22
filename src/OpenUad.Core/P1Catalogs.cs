@@ -115,6 +115,10 @@ public static class P1Catalogs
                 Picture = r.GetValueOrDefault("image", "").Trim(),
                 EnemyHullEntries = ParseHullEntries(enemyHulls),
                 PlayerHullEntries = ParseHullEntries(playerHulls),
+                EasyCaliberInches = Float(r.GetValueOrDefault("easyCaliber", ""), -1f),
+                EasyArmorMm = Float(r.GetValueOrDefault("easyArmor", ""), -1f),
+                EasySpeedKnots = Float(r.GetValueOrDefault("easySpeed", ""), -1f),
+                EasyMoney = Float(r.GetValueOrDefault("easyMoney", ""), 0f),
             });
         }
         return result;

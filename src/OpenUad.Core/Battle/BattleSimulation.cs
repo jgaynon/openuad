@@ -601,6 +601,15 @@ public sealed partial class BattleSimulation
         return ship;
     }
 
+    /// <summary>Applies scripted pre-battle structural damage evenly across a ship's sections (fraction 0..0.99).</summary>
+    public void ApplyPreBattleStructureDamage(BattleShip ship, float fraction)
+    {
+        if (ship.IsSunk || !(fraction > 0f)) return;
+        float share = Math.Clamp(fraction, 0f, 0.99f);
+        if (share <= 0f) return;
+        foreach (var section in ship.Sections) section.AddDamage(section.MaxHp * share);
+    }
+
     /// <summary>Applies pre-battle minehull damage to a ship entering a mined sea area.</summary>
     public void ApplyMinePreBattleDamage(BattleShip ship, float structureFraction)
     {

@@ -44,6 +44,7 @@ internal static class P1Tests
         yield return ("Campaign preparation years control AI starting-fleet generation", PreparationYearsControlStartingFleets);
         yield return ("Polygon minefield areas and tactical pre-battle mine damage work", PolygonAndTacticalMinefields);
         yield return ("Alliance blocs stack blockade power, ally lists and coalition blockade detection", BlockadeAllianceBlocs);
+        yield return ("Mission range, damage, move_aside, random_pos and difficulty limits apply", MissionRangeDamageMoveAsideRandomPosAndDifficultyLimits);
     }
 
     private static void Assert(bool cond, string msg)
@@ -760,6 +761,84 @@ internal static class P1Tests
         blockSim.NextTurn();
         Assert(blockSim.Blockades.Any(b => b.Active && b.BlockaderId == bp.Id && b.BlockedId == br.Id),
             "detached task force at sea blockades the enemy");
+    }
+
+    private static void MissionRangeDamageMoveAsideRandomPosAndDifficultyLimits()
+    {
+        var data = BattleFixtures.LoadVanillaTables();
+        var catalog = ShipCatalog.FromGameData(data);
+        var mission = new MissionSpec("custom_deploy", "Custom deployment", true, true, "Sink the enemy", "", 60f, 0f, "sink", "b_2",
+            2, "", 1900, "b_2(2;1)", 1900, 6000f, 500f,
+            "country_player(britain), country_enemy(germany), range(20000;b_2), damage(25;b_2), random_pos, move_aside",
+            Array.Empty<string>())
+        {
+            PlayerHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            EnemyHullEntries = new[] { new MissionHullEntry("b_2", 2, 1f) },
+        };
+        var setup = MissionBuilder.Build(data, catalog, mission, seed: 42UL);
+        Assert(setup is not null && setup.PlayerFleet.Count > 0 && setup.EnemyFleet.Count >= 2,
+            "custom deployment mission builds both fleets");
+        Assert(setup!.RandomEnemyPosition && setup.EnemyMovesAside &&
+            setup.RandomEnemyBearingDegrees is > 0f and < 360f, "random_pos and move_aside parse into the mission setup");
+        Assert(setup.EnemyPlacements.Count == setup.EnemyFleet.Count &&
+            setup.EnemyPlacements.All(p => p.RangeMeters == 20000f && p.DamagePercent == 25f),
+            "range and damage apply to every matching enemy hull");
+        var rules = FleetBattleTests.Rules();
+        var engagement = BattleResolver.Start(rules, setup.PlayerFleet, setup.EnemyFleet, setup.DistanceMeters, 42UL);
+        MissionBuilder.ApplyDeployment(engagement, setup);
+        var sim = engagement.Simulation;
+        var players = sim.Ships.Where(s => s.Spec.Side == 0).ToArray();
+        var enemies = sim.Ships.Where(s => s.Spec.Side == 1).ToArray();
+        float px = players.Average(s => s.X), pz = players.Average(s => s.Z);
+        Assert(enemies.Length >= 2, "enemy ships exist in the tactical simulation");
+        foreach (var enemy in enemies)
+        {
+            float dx = enemy.X - px, dz = enemy.Z - pz;
+            float distance = MathF.Sqrt(dx * dx + dz * dz);
+            Assert(MathF.Abs(distance - 20000f) < 5f, $"range override places enemy at 20 km, got {distance:F0}");
+            Assert(MathF.Abs(enemy.Sections.Sum(s => s.Damage) / enemy.TotalHp - 0.25f) < 0.001f,
+                "damage override applies 25 percent structural damage");
+            float bearing = MathF.Atan2(px - enemy.X, pz - enemy.Z) * 180f / MathF.PI;
+            float delta = ((enemy.Heading - bearing) % 360f + 360f) % 360f;
+            float off = MathF.Min(delta, 360f - delta);
+            Assert(MathF.Abs(off - 90f) < 1f && enemy.ManualHelm, "move_aside steams the enemy 90 degrees off the player bearing");
+        }
+
+        var realLimited = P1Catalogs.Missions(data).FirstOrDefault(m => m.Id == "test_2_ships_bb");
+        Assert(realLimited is not null && MathF.Abs(realLimited.EasyCaliberInches - 10f) < 0.01f &&
+            MathF.Abs(realLimited.EasyArmorMm - 100f) < 0.01f && MathF.Abs(realLimited.EasySpeedKnots - 15f) < 0.01f &&
+            MathF.Abs(realLimited.EasyMoney - 1_000_000f) < 0.01f,
+            "real missions table easy/normal difficulty limits and money bonus parse");
+
+        var limited = new MissionSpec("limited", "Limited enemy", true, true, "Sink the enemy", "", 60f, 0f, "sink", "b_2",
+            1, "", 1900, "b_2", 1900, 4000f, 500f, "country_player(britain), country_enemy(germany)", Array.Empty<string>())
+        {
+            PlayerHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            EnemyHullEntries = new[] { new MissionHullEntry("b_2", 1, 1f) },
+            MoneyLimit = 2_000_000f, EasyCaliberInches = 1f, EasyArmorMm = 10f, EasySpeedKnots = 5f, EasyMoney = 123_456f,
+        };
+        Assert(MathF.Abs(MissionBuilder.EffectiveMoneyLimit(limited, CampaignDifficulty.Easy) -
+                (limited.MoneyLimit + limited.EasyMoney)) < 0.01f &&
+            MathF.Abs(MissionBuilder.EffectiveMoneyLimit(limited, CampaignDifficulty.Hard) - limited.MoneyLimit) < 0.01f,
+            "easy/normal difficulty adds easyMoney to the shipbuilding limit while hard keeps the base limit");
+        var easy = MissionBuilder.Build(data, catalog, limited, seed: 42UL, difficulty: CampaignDifficulty.Easy);
+        Assert(easy is not null && easy.EnemyFleet.Count > 0, "easy difficulty mission builds its enemy fleet");
+        Assert(easy!.EnemyFleet.All(s => s.Spec.Guns.All(g => g.Gun.CaliberInch <= 1f + 1e-4f)) &&
+            easy.EnemyFleet.All(s => s.Spec.Armor.BeltInches <= 10f / 25.4f + 0.05f) &&
+            easy.EnemyFleet.All(s => s.Spec.MaxSpeedKnots <= 5f + 1e-4f),
+            "easy/normal limits clamp enemy caliber, belt armor and speed");
+
+        float hullCost = MissionBuilder.PlayerShipOptions(data, catalog, limited, "britain", 1900, 0, 42UL).First().Cost;
+        var boundary = limited with { MoneyLimit = hullCost - 100f, EasyMoney = 500f };
+        var choice = new[] { new MissionShipChoice("b_2") };
+        bool hardOk = MissionBuilder.ValidatePlayerSelection(data, catalog, boundary, choice, out double hardCost, out string? hardProblem,
+            "britain", 1900, 0, 42UL, CampaignDifficulty.Hard);
+        bool normalOk = MissionBuilder.ValidatePlayerSelection(data, catalog, boundary, choice, out double normalCost, out string? normalProblem,
+            "britain", 1900, 0, 42UL, CampaignDifficulty.Normal);
+        bool easyOk = MissionBuilder.ValidatePlayerSelection(data, catalog, boundary, choice, out double easyCost, out string? easyProblem,
+            "britain", 1900, 0, 42UL, CampaignDifficulty.Easy);
+        Assert(!hardOk && normalOk && easyOk,
+            $"easy/normal money bonus is accepted by pre-battle validation (cost {hullCost:F0}/{hardCost:F0}/{normalCost:F0}/{easyCost:F0}; hard={hardProblem}; normal={normalProblem}; easy={easyProblem})");
     }
 
     private static void BlockadeAllianceBlocs()
