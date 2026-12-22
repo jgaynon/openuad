@@ -186,8 +186,22 @@ public sealed partial class CampaignSimulation
         float ShipTonnage(string name) => nation.Fleet.FirstOrDefault(s => s.Name == name)?.Spec.Tonnage ?? 0f;
         float MainTonnage() => main.ShipNames.Sum(ShipTonnage);
         float DetachmentTonnage(TaskForceState force) => force.ShipNames.Sum(ShipTonnage);
+        float DetachmentAssigned(string areaId)
+        {
+            float total = 0f;
+            for (int i = 0; i < detachments.Count && i < detachmentPlans.Count; i++)
+                if (string.Equals(detachmentPlans[i].AreaId, areaId, StringComparison.Ordinal))
+                    total += DetachmentTonnage(detachments[i]);
+            return total;
+        }
         float reserveTonnage = MainTonnage() * Math.Clamp(reserveFraction, 0f, 0.8f);
-        foreach (var plan in plans)
+        var orderedPlans = plans
+            .OrderByDescending(p => p.IsInvasion)
+            .ThenBy(p => p.IsHomePatrol)
+            .ThenByDescending(p => p.NeededTonnage - DetachmentAssigned(p.AreaId))
+            .ThenBy(p => p.AreaId, StringComparer.Ordinal)
+            .ToList();
+        foreach (var plan in orderedPlans)
         {
             var targetIndices = new List<int>();
             for (int i = 0; i < detachments.Count; i++)

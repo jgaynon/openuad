@@ -337,7 +337,13 @@ public sealed partial class CampaignSimulation
         var main = forces.FirstOrDefault(t => t.IsMain);
         if (main is null) return;
         var plans = atWar ? BuildAiFrontPlans(nation, personality, theatre) : new List<AiFrontPlan>();
-        var targets = plans.Select(p => p.AreaId).ToList();
+        var priorityPlans = plans.Count == 0 ? plans : plans
+            .OrderByDescending(p => p.IsInvasion)
+            .ThenBy(p => p.IsHomePatrol)
+            .ThenByDescending(p => p.NeededTonnage)
+            .ThenBy(p => p.AreaId, StringComparer.Ordinal)
+            .ToList();
+        var targets = priorityPlans.Select(p => p.AreaId).ToList();
         var detachments = forces.Where(f => !f.IsMain && f.ShipNames.Count > 0).ToList();
         int maxDetached = Math.Max(1, Params.GetInt("ai_max_detached_squadrons", 3));
         int maxShipsPerDetachment = Math.Max(1, Params.GetInt("ai_max_ships_per_detachment", 6));
@@ -348,7 +354,7 @@ public sealed partial class CampaignSimulation
         float reserveTonnage = MainTonnage() * reserveFraction;
         while (detachments.Count < wantedDetached && main.ShipNames.Count > 2)
         {
-            var plan = plans[detachments.Count % Math.Max(1, plans.Count)];
+            var plan = priorityPlans[detachments.Count % Math.Max(1, priorityPlans.Count)];
             float assigned = detachments.Where(t => TaskForceCoversArea(t, plan.AreaId)).Sum(TaskForceTonnage);
             float remaining = MathF.Max(0f, plan.NeededTonnage - assigned);
             var available = main.ShipNames
@@ -391,8 +397,8 @@ public sealed partial class CampaignSimulation
         {
             var detachmentPlans = new List<AiFrontPlan>();
             for (int i = 0; i < detachments.Count; i++)
-                detachmentPlans.Add(plans[Math.Min(i, plans.Count - 1)]);
-            RebalanceAiDetachments(nation, main, detachments, detachmentPlans, plans,
+                detachmentPlans.Add(priorityPlans[Math.Min(i, priorityPlans.Count - 1)]);
+            RebalanceAiDetachments(nation, main, detachments, detachmentPlans, priorityPlans,
                 maxShipsPerDetachment, reserveFraction);
         }
         if (main.IsMain)
@@ -428,7 +434,7 @@ public sealed partial class CampaignSimulation
                     QueueAiTaskForceMove(nation, force, force.HomePortId);
                 continue;
             }
-            var plan = plans[Math.Min(i, plans.Count - 1)];
+            var plan = priorityPlans[Math.Min(i, priorityPlans.Count - 1)];
             force.RoleIndex = plan.RoleIndex;
             force.PatrolAreaId = plan.AreaId;
             if (force.LocationId != plan.AreaId && force.Route.Count == 0 && !force.InTransit)
